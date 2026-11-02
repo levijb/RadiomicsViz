@@ -21,10 +21,11 @@ def test_project_template_loads(tmp_path):
     written = write_template("project", tmp_path / "project.yaml")
     config = load_project_config(written.path)
     assert config.source == written.path
-    assert config.schema_version == 1
+    assert config.schema_version == 2
     assert [m.name for m in config.modalities] == ["T1", "FLAIR"]
     assert config.sessions.mode == "single"
     assert config.sessions.default_session_id == "ses-01"
+    assert config.regions.analysis_type == "lesion"
     assert config.regions.mode == "per_region_masks"
     assert config.regions.region_type == "lesion"
     assert config.regions.label == 1
@@ -46,7 +47,9 @@ def test_discovered_sessions(project_data):
     }
     for modality in project_data["modalities"].values():
         modality["image_pattern"] = "{subject}/{session}/anat/image.nii.gz"
-    project_data["regions"]["mask_pattern"] = "{subject}/{session}/lesions/*.nii.gz"
+    project_data["regions"]["lesion"]["mask_pattern"] = (
+        "{subject}/{session}/lesions/*.nii.gz"
+    )
     config = parse_project_config(project_data)
     assert config.sessions.mode == "discovered"
     assert config.sessions.default_session_id is None
@@ -63,12 +66,12 @@ def test_discovered_sessions_require_session_placeholder(project_data):
     assert "sessions.default_session_id: must be null when sessions.mode is 'discovered'" in errors
     assert "modalities.T1.image_pattern: must contain the placeholder {session}" in errors
     assert "modalities.FLAIR.image_pattern: must contain the placeholder {session}" in errors
-    assert "regions.mask_pattern: must contain the placeholder {session}" in errors
+    assert "regions.lesion.mask_pattern: must contain the placeholder {session}" in errors
 
 
 def test_every_problem_is_reported_at_once(project_data):
     project_data["threads"] = 4
-    project_data["regions"]["label"] = "1"
+    project_data["regions"]["lesion"]["label"] = "1"
     with pytest.raises(ConfigError) as info:
         parse_project_config(project_data)
     assert len(info.value.errors) == 2
@@ -96,9 +99,9 @@ def _drop(key):
 PROJECT_CASES = [
     (_set("extra", 1), "extra: unknown key (allowed keys: schema_version, "),
     (_drop("space_id"), "space_id: required key is missing"),
-    (_set("regions", "labels", 2), "regions.labels: unknown key (allowed keys: mode, region_type, "),
+    (_set("regions", "labels", 2), "regions.labels: unknown key (allowed keys: analysis_type, "),
     (_set("modalities", "T1", "brain_mask_pattern", None), "modalities.T1.brain_mask_pattern: unknown key"),
-    (_set("schema_version", 2), "schema_version: unsupported version 2 (this release reads version 1)"),
+    (_set("schema_version", 3), "schema_version: unsupported version 3 (this release reads versions 1 and 2)"),
     (_set("schema_version", "1"), "schema_version: must be an integer, not a string"),
     (_set("modalities", "T1", "input_state", "original"), "modalities.T1.input_state: unknown key"),
     (
@@ -111,8 +114,8 @@ PROJECT_CASES = [
     ),
     (_set("modalities", {"T 1": {"image_pattern": "{subject}/t1.nii.gz"}}),
      "modalities.T 1: 'T 1' is not a safe identifier"),
-    (_set("regions", "label", True), "regions.label: must be an integer, not a boolean"),
-    (_set("regions", "label", 0), "regions.label: must be at least 1 (got 0)"),
+    (_set("regions", "lesion", "label", True), "regions.lesion.label: must be an integer, not a boolean"),
+    (_set("regions", "lesion", "label", 0), "regions.lesion.label: must be at least 1 (got 0)"),
     (
         _set("allow_nonreference_spacing", "no"),
         "allow_nonreference_spacing: must be true or false, not a string",
@@ -121,18 +124,21 @@ PROJECT_CASES = [
         _set("subjects", "id_regex", "^sub-.*$"),
         "subjects.id_regex: regular expression must define the named group (?P<subject>...)",
     ),
-    (_set("regions", "id_regex", "(?P<region>lesion_[0-9]+"), "regions.id_regex: invalid regular expression"),
+    (
+        _set("regions", "lesion", "id_regex", "(?P<region>lesion_[0-9]+"),
+        "regions.lesion.id_regex: invalid regular expression",
+    ),
     (
         _set("modalities", "T1", "image_pattern", "{subject}/{visit}/t1.nii.gz"),
         "modalities.T1.image_pattern: unknown placeholder {visit} (allowed: {subject}, {session})",
     ),
     (
-        _set("regions", "mask_pattern", "lesions/*.nii.gz"),
-        "regions.mask_pattern: must contain the placeholder {subject}",
+        _set("regions", "lesion", "mask_pattern", "lesions/*.nii.gz"),
+        "regions.lesion.mask_pattern: must contain the placeholder {subject}",
     ),
     (
-        _set("regions", "mode", "watershed"),
-        "regions.mode: must be one of 'per_region_masks', 'labeled_map', 'connected_components'",
+        _set("regions", "lesion", "mode", "watershed"),
+        "regions.lesion.mode: must be one of 'per_region_masks', 'labeled_map', 'connected_components'",
     ),
     (
         _set("sessions", "mode", "multiple"),
@@ -157,7 +163,7 @@ def test_project_schema_violation(project_data, mutate, expected):
 
 
 def test_labeled_map_configuration(project_data):
-    project_data["regions"].update(
+    project_data["regions"]["lesion"].update(
         mode="labeled_map",
         mask_pattern="{subject}/lesions/labeled.nii.gz",
         id_regex=None,
@@ -172,7 +178,7 @@ def test_labeled_map_configuration(project_data):
 
 
 def test_connected_components_configuration(project_data):
-    project_data["regions"].update(
+    project_data["regions"]["lesion"].update(
         mode="connected_components",
         mask_pattern="{subject}/lesions/combined.nii.gz",
         id_regex=None,
@@ -189,7 +195,7 @@ def test_connected_components_configuration(project_data):
 def test_connected_components_requires_explicit_supported_connectivity(
     project_data, connectivity
 ):
-    project_data["regions"].update(
+    project_data["regions"]["lesion"].update(
         mode="connected_components",
         mask_pattern="{subject}/lesions/combined.nii.gz",
         id_regex=None,
@@ -197,19 +203,75 @@ def test_connected_components_requires_explicit_supported_connectivity(
         connectivity=connectivity,
     )
     errors = errors_of(parse_project_config, project_data)
-    assert any(error.startswith("regions.connectivity:") for error in errors)
+    assert any(error.startswith("regions.lesion.connectivity:") for error in errors)
 
 
 def test_labeled_map_rejects_binary_mode_fields(project_data):
-    project_data["regions"].update(
+    project_data["regions"]["lesion"].update(
         mode="labeled_map",
         mask_pattern="{subject}/lesions/labeled.nii.gz",
         connectivity=26,
     )
     errors = errors_of(parse_project_config, project_data)
-    assert "regions.id_regex: must be null when regions.mode is 'labeled_map'" in errors
-    assert "regions.label: must be null when regions.mode is 'labeled_map'" in errors
-    assert "regions.connectivity: must be null when regions.mode is 'labeled_map'" in errors
+    assert "regions.lesion.id_regex: must be null when regions.lesion.mode is 'labeled_map'" in errors
+    assert "regions.lesion.label: must be null when regions.lesion.mode is 'labeled_map'" in errors
+    assert "regions.lesion.connectivity: must be null when regions.lesion.mode is 'labeled_map'" in errors
+
+
+def test_named_region_configuration(project_data):
+    project_data["regions"] = {
+        "analysis_type": "region",
+        "region_masks": {
+            "thalamus": "{subject}/regions/thalamus.nii.gz",
+            "caudate": "{subject}/regions/caudate.nii.gz",
+        },
+    }
+    regions = parse_project_config(project_data).regions
+    assert regions.analysis_type == "region"
+    assert regions.mode == "named_region_masks"
+    assert regions.region_type == "region"
+    assert regions.label == 1
+    assert [(item.name, item.mask_pattern) for item in regions.region_masks] == [
+        ("thalamus", "{subject}/regions/thalamus.nii.gz"),
+        ("caudate", "{subject}/regions/caudate.nii.gz"),
+    ]
+
+
+def test_named_regions_require_one_binary_mask_mapping(project_data):
+    project_data["regions"] = {"analysis_type": "region", "region_masks": {}}
+    errors = errors_of(parse_project_config, project_data)
+    assert "regions.region_masks: at least one named region is required" in errors
+
+
+def test_region_and_lesion_sections_are_mutually_exclusive(project_data):
+    project_data["regions"]["region_masks"] = {
+        "thalamus": "{subject}/regions/thalamus.nii.gz"
+    }
+    errors = errors_of(parse_project_config, project_data)
+    assert (
+        "regions.region_masks: must be omitted when regions.analysis_type is 'lesion'"
+        in errors
+    )
+
+
+def test_version_1_region_layout_remains_readable(project_data):
+    lesion = project_data["regions"]["lesion"]
+    project_data["schema_version"] = 1
+    project_data["regions"] = {"region_type": "lesion", **lesion}
+    regions = parse_project_config(project_data).regions
+    assert regions.analysis_type == "lesion"
+    assert regions.mode == "per_region_masks"
+
+
+def test_version_1_custom_region_type_keeps_legacy_discovery(project_data):
+    lesion = project_data["regions"]["lesion"]
+    project_data["schema_version"] = 1
+    project_data["regions"] = {"region_type": "organ", **lesion}
+    regions = parse_project_config(project_data).regions
+    assert regions.analysis_type == "region"
+    assert regions.region_type == "organ"
+    assert regions.mode == "per_region_masks"
+    assert regions.input_patterns == ("{subject}/lesions/*.nii.gz",)
 
 
 # Reading files ---------------------------------------------------------------
@@ -273,4 +335,4 @@ def test_invalid_utf8(tmp_path):
 
 def test_utf8_byte_order_mark_is_accepted(tmp_path):
     path = _write(tmp_path, template_text("project"), encoding="utf-8-sig")
-    assert load_project_config(path).schema_version == 1
+    assert load_project_config(path).schema_version == 2

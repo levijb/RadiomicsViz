@@ -8,6 +8,10 @@ This version starts a ground-up rewrite. It is not compatible with the 0.1 serie
 
 ### Added
 
+- Project schema version 2 separates lesion analysis from named-region analysis.
+  `regions.analysis_type: lesion` retains separated, labeled-map and connected-component
+  lesion inputs; `regions.analysis_type: region` accepts a name-to-binary-mask dictionary
+  for multiple anatomical or other ROIs. Schema version 1 remains readable.
 - `radiomicviz view`, a read-only browser dashboard (optional `viewer` extra: Flask) with
   a vendored NiiVue 0.69.0 bundle. It shows images, masks, voxelwise maps, habitat masks,
   feature tables, cohort context, QC and provenance for any partial or complete output

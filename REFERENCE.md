@@ -32,6 +32,15 @@ regions, PyRadiomics 3.0.1 can produce an entirely non-finite
 `original_glcm_JointAverage` map. That known map is retained with a warning and no
 imputation; another entirely non-finite map is a failure.
 
+## Project region configuration
+
+`project init` writes project schema version 2. `regions.analysis_type: lesion` uses a
+nested `regions.lesion` block with `per_region_masks`, `labeled_map`, or
+`connected_components`. `regions.analysis_type: region` instead uses
+`regions.region_masks`, a dictionary whose keys are output `region_id` values and whose
+values are binary 0/1 mask patterns. Every named pattern must match exactly one file per
+subject/session. Schema version 1 remains readable for compatibility.
+
 ## Minimum sizes
 
 | Stage | Behavior |

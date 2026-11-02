@@ -103,8 +103,9 @@ inside the built-in protocol.
 | `subjects` | Folder glob and regex containing a `(?P<subject>...)` group |
 | `sessions.mode` | `single` or `discovered` |
 | `modalities.<name>.image_pattern` | Exactly one analysis-ready image per subject/session |
-| `regions.mode` | `per_region_masks`, `labeled_map`, or `connected_components` |
-| `regions.mask_pattern` | Separated mask glob or one combined-mask path |
+| `regions.analysis_type` | `lesion` or `region` |
+| `regions.lesion` | Lesion discovery/separation settings when `analysis_type: lesion` |
+| `regions.region_masks` | Named mask-path dictionary when `analysis_type: region` |
 | `allow_nonreference_spacing` | Permit non-1-mm input and mark the manifest non-reference |
 
 Patterns are relative to `data_root`, use forward slashes, and may contain `{subject}`.
@@ -116,24 +117,43 @@ overlooked.
 Habitat clustering requires modality keys named `T1` and `FLAIR`, even when the source
 files use names such as T1w or FLAIR3D.
 
-### Region input forms
+### Lesion and named-region inputs
 
-`per_region_masks` reads already-separated binary masks:
+For lesion analysis, set `analysis_type: lesion`. The lesion block retains the three
+input modes: `per_region_masks` reads already-separated binary masks, `labeled_map`
+preserves each positive integer label, and `connected_components` splits one binary
+foreground mask using 6- or 26-connectivity.
 
 ```yaml
 regions:
-  mode: per_region_masks
-  region_type: lesion
-  mask_pattern: '{subject}/lesions/*.nii.gz'
-  id_regex: '^(?P<region>lesion_[0-9]+)\.nii\.gz$'
-  label: 1
-  connectivity: null
+  analysis_type: lesion
+  lesion:
+    mode: per_region_masks
+    mask_pattern: '{subject}/lesions/*.nii.gz'
+    id_regex: '^(?P<region>lesion_[0-9]+)\.nii\.gz$'
+    label: 1
+    connectivity: null
 ```
 
-`labeled_map` preserves every positive integer label as one region. `connected_components`
-splits a configured binary foreground using 6- or 26-connectivity. Connected components
-are numbered by descending voxel count, so the largest is `lesion_001`; touching
-foreground voxels remain one component.
+Connected components are numbered by descending voxel count, so the largest is
+`lesion_001`; touching foreground voxels remain one component.
+
+For anatomical or other named ROI analysis, set `analysis_type: region` and provide a
+dictionary. Each key becomes the `region_id` in every output table. Each value must be a
+binary 0/1 mask pattern matching exactly one file per subject/session:
+
+```yaml
+regions:
+  analysis_type: region
+  region_masks:
+    thalamus: '{subject}/{session}/masks/thalamus.nii.gz'
+    caudate: '{subject}/{session}/masks/caudate.nii.gz'
+    putamen: '{subject}/{session}/masks/putamen.nii.gz'
+```
+
+Named regions are read directly by `manifest`; do not run `lesions materialize` for
+`analysis_type: region`. Schema-version-1 project files remain readable, but
+`radiomicviz project init` writes the clearer version 2 layout above.
 
 Materialization retains components or labels with at least 10 voxels. User-supplied masks
 are checked again by each extraction stage. Whole-region extraction accepts 10 voxels;

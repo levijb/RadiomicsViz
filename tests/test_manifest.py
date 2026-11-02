@@ -80,6 +80,72 @@ def test_valid_manifest_is_deterministic_and_uses_analysis_ready_images(tmp_path
     assert not first.errors
 
 
+def test_named_region_dictionary_builds_one_region_per_key(tmp_path):
+    project_path, data_root, _output_root = _project(tmp_path)
+    subject = data_root / "sub-001"
+    _write_mask(subject / "regions" / "thalamus.nii.gz", np.s_[1:5, 1:5, 1:5])
+    _write_mask(subject / "regions" / "caudate.nii.gz", np.s_[5:9, 5:9, 5:9])
+    data = yaml.safe_load(project_path.read_text(encoding="utf-8"))
+    data["regions"] = {
+        "analysis_type": "region",
+        "region_masks": {
+            "thalamus": "{subject}/regions/thalamus.nii.gz",
+            "caudate": "{subject}/regions/caudate.nii.gz",
+        },
+    }
+    project_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    preview = build_manifest_preview(load_project_config(project_path))
+
+    assert preview.valid
+    assert preview.regions_found == 2
+    assert len(preview.rows) == 4
+    assert [row.region_id for row in preview.rows] == [
+        "caudate", "caudate", "thalamus", "thalamus"
+    ]
+    assert {row.region_type for row in preview.rows} == {"region"}
+    assert {row.label for row in preview.rows} == {1}
+
+
+def test_named_region_dictionary_reports_each_missing_mask(tmp_path):
+    project_path, _data_root, _output_root = _project(tmp_path)
+    data = yaml.safe_load(project_path.read_text(encoding="utf-8"))
+    data["regions"] = {
+        "analysis_type": "region",
+        "region_masks": {
+            "thalamus": "{subject}/regions/thalamus.nii.gz",
+            "caudate": "{subject}/regions/caudate.nii.gz",
+        },
+    }
+    project_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    preview = build_manifest_preview(load_project_config(project_path))
+
+    assert not preview.valid
+    missing = [error for error in preview.errors if error.error_code == "region_mask_missing"]
+    assert {error.region_id for error in missing} == {"thalamus", "caudate"}
+
+
+def test_named_regions_cannot_assign_the_same_mask_twice(tmp_path):
+    project_path, data_root, _output_root = _project(tmp_path)
+    subject = data_root / "sub-001"
+    _write_mask(subject / "regions" / "shared.nii.gz", np.s_[1:5, 1:5, 1:5])
+    data = yaml.safe_load(project_path.read_text(encoding="utf-8"))
+    data["regions"] = {
+        "analysis_type": "region",
+        "region_masks": {
+            "thalamus": "{subject}/regions/shared.nii.gz",
+            "caudate": "{subject}/regions/shared.nii.gz",
+        },
+    }
+    project_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    preview = build_manifest_preview(load_project_config(project_path))
+
+    assert not preview.valid
+    assert "duplicate_region_mask" in {error.error_code for error in preview.errors}
+
+
 def test_progress_reports_each_subject_session_in_order(tmp_path):
     project_path, data_root, _output_root = _project(tmp_path)
     subject = data_root / "sub-002"
@@ -157,7 +223,7 @@ def test_identifiers_extracted_from_paths_must_be_safe(tmp_path):
     source = data_root / "sub-001" / "lesions" / "lesion_001.nii.gz"
     source.rename(source.with_name("lesion bad.nii.gz"))
     data = yaml.safe_load(project_path.read_text(encoding="utf-8"))
-    data["regions"]["id_regex"] = r"^(?P<region>.+)\.nii\.gz$"
+    data["regions"]["lesion"]["id_regex"] = r"^(?P<region>.+)\.nii\.gz$"
     project_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     preview = build_manifest_preview(load_project_config(project_path))
     assert not preview.valid
@@ -345,7 +411,9 @@ def test_discovered_sessions_are_supported(tmp_path):
     }
     data["modalities"]["T1"]["image_pattern"] = "{subject}/{session}/anat/T1.nii.gz"
     data["modalities"]["FLAIR"]["image_pattern"] = "{subject}/{session}/anat/FLAIR.nii.gz"
-    data["regions"]["mask_pattern"] = "{subject}/{session}/lesions/*.nii.gz"
+    data["regions"]["lesion"]["mask_pattern"] = (
+        "{subject}/{session}/lesions/*.nii.gz"
+    )
     project_path = tmp_path / "project.yaml"
     project_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
@@ -371,7 +439,9 @@ def test_single_session_mode_warns_before_ignoring_other_session_folders(tmp_pat
     data["output_root"] = str(output_root)
     data["modalities"]["T1"]["image_pattern"] = "{subject}/{session}/anat/T1.nii.gz"
     data["modalities"]["FLAIR"]["image_pattern"] = "{subject}/{session}/anat/FLAIR.nii.gz"
-    data["regions"]["mask_pattern"] = "{subject}/{session}/lesions/*.nii.gz"
+    data["regions"]["lesion"]["mask_pattern"] = (
+        "{subject}/{session}/lesions/*.nii.gz"
+    )
     project_path = tmp_path / "project.yaml"
     project_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 

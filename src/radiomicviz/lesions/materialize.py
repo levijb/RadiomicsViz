@@ -150,9 +150,14 @@ def build_materialization_plan(
         raise MaterializationError(
             "lesion materialization requires a project configuration loaded from a file"
         )
+    if project.regions.mode == "named_region_masks":
+        raise MaterializationError(
+            "lesion materialization is only available when regions.analysis_type is 'lesion'; "
+            "named region masks are read directly by the manifest"
+        )
     if project.regions.mode == "per_region_masks":
         raise MaterializationError(
-            "regions.mode is 'per_region_masks'; lesion materialization is unnecessary "
+            "regions.lesion.mode is 'per_region_masks'; lesion materialization is unnecessary "
             "because the configured masks are already separated"
         )
 

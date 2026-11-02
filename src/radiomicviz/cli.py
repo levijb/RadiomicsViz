@@ -73,7 +73,10 @@ def lesions() -> None:
     "project_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     required=True,
-    help="Validated project.yaml using labeled_map or connected_components mode.",
+    help=(
+        "Validated lesion-analysis project.yaml using labeled_map or "
+        "connected_components mode."
+    ),
 )
 @click.option(
     "--output-root",

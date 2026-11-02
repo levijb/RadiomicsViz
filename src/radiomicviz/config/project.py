@@ -16,10 +16,12 @@ from typing import Any
 
 from radiomicviz.config._common import Checker, load_yaml_mapping
 
-PROJECT_SCHEMA_VERSION = 1
+PROJECT_SCHEMA_VERSION = 2
+SUPPORTED_PROJECT_SCHEMA_VERSIONS = (1, 2)
 
 SESSION_MODES = ("single", "discovered")
 REGION_MODES = ("per_region_masks", "labeled_map", "connected_components")
+ANALYSIS_TYPES = ("lesion", "region")
 
 _TOP_LEVEL_KEYS = (
     "schema_version",
@@ -67,21 +69,37 @@ class ModalitySpec:
 
 
 @dataclass(frozen=True)
+class NamedRegionSpec:
+    """One named binary region mask in a version 2 project."""
+
+    name: str
+    mask_pattern: str
+
+
+@dataclass(frozen=True)
 class RegionSpec:
     """How region masks are supplied or materialized.
 
-    ``per_region_masks`` reads one existing binary file per region. ``labeled_map``
-    materializes every positive integer in one combined map. ``connected_components``
-    materializes the configured foreground value of one binary mask using explicit
-    6- or 26-connectivity.
+    Version 2 first distinguishes lesion analysis from named-region analysis. Lesions
+    use ``per_region_masks``, ``labeled_map``, or ``connected_components``. Named regions
+    use the ``region_masks`` dictionary and are read directly as binary label-1 masks.
     """
 
+    analysis_type: str
     mode: str
     region_type: str
-    mask_pattern: str
+    mask_pattern: str | None
     id_regex: str | None
     label: int | None
     connectivity: int | None
+    region_masks: tuple[NamedRegionSpec, ...] = ()
+
+    @property
+    def input_patterns(self) -> tuple[str, ...]:
+        """Every configured mask path pattern used during session discovery."""
+        if self.mode == "named_region_masks":
+            return tuple(region.mask_pattern for region in self.region_masks)
+        return (self.mask_pattern,) if self.mask_pattern is not None else ()
 
 
 @dataclass(frozen=True)
@@ -125,10 +143,10 @@ def parse_project_config(data: dict[str, Any], source: Path | None = None) -> Pr
     schema_version = None
     if "schema_version" in data:
         schema_version = check.integer(data["schema_version"], "schema_version")
-        if schema_version is not None and schema_version != PROJECT_SCHEMA_VERSION:
+        if schema_version is not None and schema_version not in SUPPORTED_PROJECT_SCHEMA_VERSIONS:
             check.add(
                 "schema_version",
-                f"unsupported version {schema_version} (this release reads version {PROJECT_SCHEMA_VERSION})",
+                f"unsupported version {schema_version} (this release reads versions 1 and 2)",
             )
             schema_version = None
 
@@ -147,7 +165,11 @@ def parse_project_config(data: dict[str, Any], source: Path | None = None) -> Pr
     modalities = (
         _parse_modalities(check, data["modalities"], session_required) if "modalities" in data else None
     )
-    regions = _parse_regions(check, data["regions"], session_required) if "regions" in data else None
+    regions = (
+        _parse_regions(check, data["regions"], session_required, schema_version)
+        if "regions" in data
+        else None
+    )
 
     check.raise_if_errors(str(source) if source is not None else "project configuration")
     return ProjectConfig(
@@ -239,28 +261,168 @@ def _parse_modalities(check: Checker, value: Any, session_required: bool) -> tup
     return tuple(parsed)
 
 
-def _parse_regions(check: Checker, value: Any, session_required: bool) -> RegionSpec | None:
+def _parse_regions(
+    check: Checker,
+    value: Any,
+    session_required: bool,
+    schema_version: int | None,
+) -> RegionSpec | None:
+    if schema_version == 1:
+        return _parse_regions_v1(check, value, session_required)
+    return _parse_regions_v2(check, value, session_required)
+
+
+def _parse_regions_v2(check: Checker, value: Any, session_required: bool) -> RegionSpec | None:
     section = check.mapping(value, "regions")
     if section is None:
         return None
     check.keys(
         section,
         "regions",
-        required=("mode", "region_type", "mask_pattern", "id_regex", "label"),
+        required=("analysis_type",),
+        optional=("lesion", "region_masks"),
+    )
+    analysis_type = (
+        check.choice(section["analysis_type"], "regions.analysis_type", ANALYSIS_TYPES)
+        if "analysis_type" in section
+        else None
+    )
+    if analysis_type == "lesion":
+        if "region_masks" in section:
+            check.add(
+                "regions.region_masks",
+                "must be omitted when regions.analysis_type is 'lesion'",
+            )
+        if "lesion" not in section:
+            check.add("regions.lesion", "required when regions.analysis_type is 'lesion'")
+            return None
+        return _parse_lesion_regions(check, section["lesion"], session_required)
+    if analysis_type == "region":
+        if "lesion" in section:
+            check.add(
+                "regions.lesion",
+                "must be omitted when regions.analysis_type is 'region'",
+            )
+        if "region_masks" not in section:
+            check.add("regions.region_masks", "required when regions.analysis_type is 'region'")
+            return None
+        return _parse_named_regions(check, section["region_masks"], session_required)
+    return None
+
+
+def _parse_named_regions(
+    check: Checker,
+    value: Any,
+    session_required: bool,
+) -> RegionSpec | None:
+    section = check.mapping(value, "regions.region_masks")
+    if section is None:
+        return None
+    if not section:
+        check.add("regions.region_masks", "at least one named region is required")
+        return None
+    required_placeholders = ("subject", "session") if session_required else ("subject",)
+    parsed: list[NamedRegionSpec] = []
+    names: dict[str, str] = {}
+    for raw_name, raw_pattern in section.items():
+        where = f"regions.region_masks.{raw_name}"
+        name = check.identifier(raw_name, where)
+        pattern = check.path_template(
+            raw_pattern,
+            where,
+            allowed=_PATH_PLACEHOLDERS,
+            required=required_placeholders,
+        )
+        if name is None or pattern is None:
+            continue
+        key = name.casefold()
+        if key in names:
+            check.add(where, f"aliases region name {names[key]!r} on a case-insensitive filesystem")
+            continue
+        names[key] = name
+        parsed.append(NamedRegionSpec(name=name, mask_pattern=pattern))
+    if len(parsed) != len(section):
+        return None
+    return RegionSpec(
+        analysis_type="region",
+        mode="named_region_masks",
+        region_type="region",
+        mask_pattern=None,
+        id_regex=None,
+        label=1,
+        connectivity=None,
+        region_masks=tuple(parsed),
+    )
+
+
+def _parse_lesion_regions(
+    check: Checker,
+    value: Any,
+    session_required: bool,
+) -> RegionSpec | None:
+    section = check.mapping(value, "regions.lesion")
+    if section is None:
+        return None
+    return _parse_lesion_body(
+        check,
+        section,
+        session_required,
+        path="regions.lesion",
+        region_type="lesion",
+        analysis_type="lesion",
+    )
+
+
+def _parse_regions_v1(check: Checker, value: Any, session_required: bool) -> RegionSpec | None:
+    section = check.mapping(value, "regions")
+    if section is None:
+        return None
+    return _parse_lesion_body(
+        check,
+        section,
+        session_required,
+        path="regions",
+        region_type=None,
+        analysis_type=None,
+    )
+
+
+def _parse_lesion_body(
+    check: Checker,
+    section: dict[str, Any],
+    session_required: bool,
+    *,
+    path: str,
+    region_type: str | None,
+    analysis_type: str | None,
+) -> RegionSpec | None:
+    legacy = region_type is None
+    check.keys(
+        section,
+        path,
+        required=(
+            ("mode", "region_type", "mask_pattern", "id_regex", "label")
+            if legacy
+            else ("mode", "mask_pattern", "id_regex", "label")
+        ),
         optional=("connectivity",),
     )
     mode = (
-        check.choice(section["mode"], "regions.mode", REGION_MODES)
+        check.choice(section["mode"], f"{path}.mode", REGION_MODES)
         if "mode" in section
         else None
     )
-    region_type = (
-        check.identifier(section["region_type"], "regions.region_type") if "region_type" in section else None
-    )
+    if legacy:
+        region_type = (
+            check.identifier(section["region_type"], f"{path}.region_type")
+            if "region_type" in section
+            else None
+        )
+        analysis_type = "lesion" if region_type == "lesion" else "region"
     mask = (
         check.path_template(
             section["mask_pattern"],
-            "regions.mask_pattern",
+            f"{path}.mask_pattern",
             allowed=_PATH_PLACEHOLDERS,
             required=("subject", "session") if session_required else ("subject",),
         )
@@ -275,30 +437,30 @@ def _parse_regions(check: Checker, value: Any, session_required: bool) -> Region
     connectivity: int | None = None
 
     if mode == "per_region_masks":
-        id_regex = check.regex(raw_regex, "regions.id_regex", group="region")
-        label = check.integer(raw_label, "regions.label", minimum=1)
+        id_regex = check.regex(raw_regex, f"{path}.id_regex", group="region")
+        label = check.integer(raw_label, f"{path}.label", minimum=1)
         if raw_connectivity is not None:
             check.add(
-                "regions.connectivity",
-                "must be null or omitted when regions.mode is 'per_region_masks'",
+                f"{path}.connectivity",
+                f"must be null or omitted when {path}.mode is 'per_region_masks'",
             )
     elif mode == "labeled_map":
         if raw_regex is not None:
-            check.add("regions.id_regex", "must be null when regions.mode is 'labeled_map'")
+            check.add(f"{path}.id_regex", f"must be null when {path}.mode is 'labeled_map'")
         if raw_label is not None:
-            check.add("regions.label", "must be null when regions.mode is 'labeled_map'")
+            check.add(f"{path}.label", f"must be null when {path}.mode is 'labeled_map'")
         if raw_connectivity is not None:
-            check.add("regions.connectivity", "must be null when regions.mode is 'labeled_map'")
+            check.add(f"{path}.connectivity", f"must be null when {path}.mode is 'labeled_map'")
     elif mode == "connected_components":
         if raw_regex is not None:
             check.add(
-                "regions.id_regex",
-                "must be null when regions.mode is 'connected_components'",
+                f"{path}.id_regex",
+                f"must be null when {path}.mode is 'connected_components'",
             )
-        label = check.integer(raw_label, "regions.label", minimum=1)
-        connectivity = check.integer(raw_connectivity, "regions.connectivity")
+        label = check.integer(raw_label, f"{path}.label", minimum=1)
+        connectivity = check.integer(raw_connectivity, f"{path}.connectivity")
         if connectivity is not None and connectivity not in (6, 26):
-            check.add("regions.connectivity", "must be either 6 or 26")
+            check.add(f"{path}.connectivity", "must be either 6 or 26")
             connectivity = None
 
     if None in (mode, region_type, mask):
@@ -308,6 +470,7 @@ def _parse_regions(check: Checker, value: Any, session_required: bool) -> Region
     if mode == "connected_components" and None in (label, connectivity):
         return None
     return RegionSpec(
+        analysis_type=analysis_type,
         mode=mode,
         region_type=region_type,
         mask_pattern=mask,

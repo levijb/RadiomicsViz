@@ -305,11 +305,39 @@ def build_manifest_preview(
 
             images[modality.name] = (image_path, image_info)
 
-        if project.regions.mode == "per_region_masks":
+        mask_entries: list[tuple[str | None, Path]] = []
+        if project.regions.mode == "named_region_masks":
+            for named_region in project.regions.region_masks:
+                scope = {
+                    "subject_id": session.subject_id,
+                    "session_id": session.session_id,
+                    "region_id": named_region.name,
+                }
+                matches = _match_pattern(
+                    data_root,
+                    named_region.mask_pattern,
+                    session,
+                    collect,
+                    "region_mask",
+                    **scope,
+                )
+                if len(matches) != 1:
+                    _wrong_match_count(
+                        collect,
+                        "region_mask",
+                        named_region.mask_pattern,
+                        matches,
+                        scope,
+                    )
+                    continue
+                mask_entries.append((named_region.name, matches[0]))
+            mask_label = 1
+        elif project.regions.mode == "per_region_masks":
             mask_matches = _match_pattern(
                 data_root, project.regions.mask_pattern, session, collect, "region_mask",
                 subject_id=session.subject_id, session_id=session.session_id,
             )
+            mask_entries = [(None, path) for path in mask_matches]
             mask_label = project.regions.label
         else:
             try:
@@ -331,8 +359,11 @@ def build_manifest_preview(
                     session_id=session.session_id,
                 )
                 continue
+            mask_entries = [(None, path) for path in mask_matches]
             mask_label = 1
-        if not mask_matches:
+        if not mask_entries:
+            if project.regions.mode == "named_region_masks":
+                continue
             if project.regions.mode != "per_region_masks":
                 collect.check(
                     "region_masks_not_found",
@@ -350,9 +381,12 @@ def build_manifest_preview(
 
         seen_regions: dict[str, Path] = {}
         occupancy: np.ndarray | None = None
-        for mask_path in mask_matches:
+        seen_mask_paths: dict[Path, str] = {}
+        for configured_region_id, mask_path in mask_entries:
             region_id = (
-                _extract_id(project.regions.id_regex, "region", mask_path.name)
+                configured_region_id
+                if configured_region_id is not None
+                else _extract_id(project.regions.id_regex, "region", mask_path.name)
                 if project.regions.mode == "per_region_masks"
                 else mask_path.parent.name
             )
@@ -371,6 +405,16 @@ def build_manifest_preview(
                 )
                 continue
             region_scope["region_id"] = region_id
+            previous_region = seen_mask_paths.get(mask_path)
+            if previous_region is not None:
+                collect.fail(
+                    "duplicate_region_mask",
+                    f"the same mask is assigned to regions {previous_region!r} and {region_id!r}",
+                    path=str(mask_path),
+                    **region_scope,
+                )
+                continue
+            seen_mask_paths[mask_path] = region_id
             region_key = region_id.casefold()
             if region_key in seen_regions:
                 collect.fail(
@@ -459,12 +503,22 @@ def build_manifest_preview(
 
             components_6 = _component_count(foreground, fully_connected=False)
             components_26 = _component_count(foreground, fully_connected=True)
+            lesion_components = project.regions.region_type == "lesion"
             collect.check(
-                "mask_components", "PASS" if components_26 == 1 else "WARN", path=str(mask_path),
+                "mask_components",
+                "PASS" if not lesion_components or components_26 == 1 else "WARN",
+                path=str(mask_path),
                 measured_value=f"6-connected={components_6}; 26-connected={components_26}",
-                threshold="recorded; one 26-connected component expected for a lesion",
-                message=("component counts recorded" if components_26 == 1 else
-                         "one region mask contains multiple disconnected components"),
+                threshold=(
+                    "recorded; one 26-connected component expected for a lesion"
+                    if lesion_components
+                    else "recorded for named region"
+                ),
+                message=(
+                    "component counts recorded"
+                    if not lesion_components or components_26 == 1
+                    else "one lesion mask contains multiple disconnected components"
+                ),
                 **region_scope,
             )
 
@@ -548,7 +602,7 @@ def _discover_sessions(
     if project.sessions.mode == "single":
         patterns = [
             *(modality.image_pattern for modality in project.modalities),
-            project.regions.mask_pattern,
+            *project.regions.input_patterns,
         ]
         if any("{session}" in pattern for pattern in patterns):
             selected = str(project.sessions.default_session_id)

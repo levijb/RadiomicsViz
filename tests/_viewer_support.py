@@ -231,8 +231,13 @@ def build_combined_tree(root: Path, stages=("whole",)):
     project = yaml.safe_load(template_text("project"))
     project["data_root"] = str(data_root)
     project["output_root"] = str(root / "output")
-    project["regions"].update(mode="connected_components", mask_pattern="{subject}/lesions/all_lesions.nii.gz",
-                              id_regex=None, label=1, connectivity=26)
+    project["regions"]["lesion"].update(
+        mode="connected_components",
+        mask_pattern="{subject}/lesions/all_lesions.nii.gz",
+        id_regex=None,
+        label=1,
+        connectivity=26,
+    )
     project_path = root / "project.yaml"
     project_path.write_text(yaml.safe_dump(project, sort_keys=False), encoding="utf-8")
     run_materialization(build_materialization_plan(load_project_config(project_path)))

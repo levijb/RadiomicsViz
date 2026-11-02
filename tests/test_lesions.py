@@ -34,7 +34,7 @@ def _project(tmp_path: Path, *, mode: str, connectivity=None):
     data = yaml.safe_load(template_text("project"))
     data["data_root"] = str(data_root)
     data["output_root"] = str(output_root)
-    data["regions"].update(
+    data["regions"]["lesion"].update(
         mode=mode,
         mask_pattern="{subject}/lesions/combined.nii.gz",
         id_regex=None,
@@ -51,6 +51,24 @@ def _labeled_array():
     array[1:3, 1:4, 1:3] = 1
     array[5:7, 4:7, 4:7] = 4
     return array
+
+
+def test_named_region_projects_do_not_use_lesion_materialization(tmp_path):
+    data = yaml.safe_load(template_text("project"))
+    data["data_root"] = str(tmp_path / "data")
+    data["output_root"] = str(tmp_path / "output")
+    data["regions"] = {
+        "analysis_type": "region",
+        "region_masks": {"thalamus": "{subject}/regions/thalamus.nii.gz"},
+    }
+    project_path = tmp_path / "project.yaml"
+    project_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(
+        MaterializationError,
+        match="only available when regions.analysis_type is 'lesion'",
+    ):
+        build_materialization_plan(load_project_config(project_path))
 
 
 def test_labeled_map_dry_run_then_materialize_and_resume(tmp_path):

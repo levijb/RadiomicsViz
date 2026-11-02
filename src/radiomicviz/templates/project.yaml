@@ -32,8 +32,8 @@
 #   keeps backslashes exactly as typed.
 # -----------------------------------------------------------------------------
 
-# Version of this file's layout. Leave at 1.
-schema_version: 1
+# Version of this file's layout. Leave at 2.
+schema_version: 2
 
 # Folder that contains one folder per subject. A flat folder containing all
 # subjects' files is not supported.
@@ -96,31 +96,44 @@ modalities:
 # Regions
 # -----------------------------------------------------------------------------
 regions:
-  # Choose exactly one input mode:
-  #   per_region_masks:      one existing binary file per lesion.
-  #   labeled_map:           one combined integer map; each positive integer
-  #                          is one lesion.
-  #   connected_components: one combined binary mask; connected foreground
-  #                          components become lesions numbered by descending
-  #                          voxel count (largest is lesion_001).
-  mode: per_region_masks
-  # Kind of region, recorded in every output table and used to name
-  # materialized masks (<region_type>_001, <region_type>_002, ...).
-  region_type: lesion
-  # per_region_masks: pattern matching every lesion mask of one subject/session.
-  # labeled_map or connected_components: pattern matching exactly one combined
-  # mask for one subject/session.
-  mask_pattern: '{subject}/lesions/*.nii.gz'
-  # per_region_masks only: applied to each mask file name. The captured text
-  # becomes region_id. Set to null for either combined-mask mode.
-  id_regex: '^(?P<region>lesion_[0-9]+)\.nii\.gz$'
-  # per_region_masks: foreground value in every separated mask.
-  # connected_components: foreground value in the combined binary mask.
-  # labeled_map: set to null because every positive integer is a separate label.
-  label: 1
-  # connected_components only: set explicitly to 6 (faces) or 26 (faces,
-  # edges and corners). Set to null for per_region_masks or labeled_map.
-  connectivity: null
+  # First choose what each mask represents:
+  #   lesion: discover or separate lesions with the lesion settings below.
+  #   region: analyze a named dictionary of binary anatomical/other ROI masks.
+  analysis_type: lesion
+
+  # LESION ANALYSIS ONLY. Remove this entire block when analysis_type is region.
+  lesion:
+    # Choose exactly one lesion input mode:
+    #   per_region_masks:      one existing binary file per lesion.
+    #   labeled_map:           one combined integer map; each positive integer
+    #                          is one lesion.
+    #   connected_components: one combined binary mask; connected foreground
+    #                          components become lesions numbered by descending
+    #                          voxel count (largest is lesion_001).
+    mode: per_region_masks
+    # per_region_masks: pattern matching every lesion mask of one subject/session.
+    # labeled_map or connected_components: pattern matching exactly one combined
+    # mask for one subject/session.
+    mask_pattern: '{subject}/lesions/*.nii.gz'
+    # per_region_masks only: applied to each mask file name. The captured text
+    # becomes region_id. Set to null for either combined-mask mode.
+    id_regex: '^(?P<region>lesion_[0-9]+)\.nii\.gz$'
+    # per_region_masks: foreground value in every separated mask.
+    # connected_components: foreground value in the combined binary mask.
+    # labeled_map: set to null because every positive integer is a separate label.
+    label: 1
+    # connected_components only: set explicitly to 6 (faces) or 26 (faces,
+    # edges and corners). Set to null for per_region_masks or labeled_map.
+    connectivity: null
+
+  # REGION ANALYSIS ALTERNATIVE. When analysis_type is region, remove the lesion
+  # block above and uncomment region_masks. Each key becomes the region_id written
+  # to output tables. Each value is a binary 0/1 mask path pattern and must match
+  # exactly one file per subject/session.
+  # region_masks:
+  #   thalamus: '{subject}/regions/thalamus.nii.gz'
+  #   caudate: '{subject}/regions/caudate.nii.gz'
+  #   putamen: '{subject}/regions/putamen.nii.gz'
 
 # -----------------------------------------------------------------------------
 # Image space and spacing
