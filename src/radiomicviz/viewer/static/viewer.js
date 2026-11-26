@@ -4,7 +4,7 @@
   const BLIND = document.body.dataset.blind === "true";
   const STAGES = ["whole", "voxelwise", "habitats", "habitat_features"];
   const STAGE_LABEL = { whole: "whole", voxelwise: "voxelwise", habitats: "habitats", habitat_features: "habitat-features" };
-  const STATUSES = ["complete", "skipped", "failed", "blocked", "in-progress", "missing", "not-applicable"];
+  const STATUSES = ["complete", "complete_with_failures", "skipped", "failed", "blocked", "not recorded"];
   const MAP_COLORMAPS = ["viridis", "plasma", "inferno", "hot", "warm", "cool", "gray"];
   const LABEL_COLORS = [[0, 0, 0], [230, 75, 53], [77, 187, 213], [0, 160, 135], [243, 155, 18]];
   const state = {
@@ -89,21 +89,17 @@
   async function loadProject() {
     state.project = await api("/api/project");
     const project = state.project;
-    $("project-line").textContent = project.protocol.id + " " + project.protocol.version + ", variant " + project.variant +
+    $("project-line").textContent = "Variant " + project.variant +
       ", " + project.counts.regions + " regions";
     const table = clear($("project-table"));
     const rows = [
       ["Subjects", project.counts.subjects], ["Sessions", project.counts.sessions],
       ["Regions", project.counts.regions], ["Region types", project.counts.region_types.join(", ")],
       ["Modalities", project.counts.modalities.join(", ")],
-      ["Protocol", project.protocol.id + " " + project.protocol.version], ["Variant", project.variant],
+      ["Variant", project.variant],
       ["Manifest input status", project.manifest.reference_status || "unknown"],
       ["Output folder", project.roots.output_root], ["Data folder", project.roots.data_root],
     ];
-    for (const [kind, preset] of Object.entries(project.presets)) {
-      const ok = preset.expected_sha256 === preset.file_sha256;
-      rows.push([kind + " preset", preset.preset_id + (ok ? " (SHA-256 matches the frozen value)" : " (SHA-256 MISMATCH)")]);
-    }
     for (const [label, value] of rows) table.append(el("tr", null, el("td", { text: label }), el("td", { text: value })));
     renderBanners();
   }
@@ -538,7 +534,7 @@
     if (!data) return;
     const zones = el("table", { class: "grid" }, el("tr", null, ...["Zone", "Status", "Voxels (source grid)", "Voxels (habitat grid)", "Small", "Label", "Error"].map((text) => el("th", { text }))));
     for (const zone of data.zones) {
-      zones.append(el("tr", null, el("td", { text: zone.zone_name }), el("td", null, statusChip(zone.zone_status === "skipped" ? "skipped" : zone.zone_status === "failed" ? "failed" : "complete", zone.error)),
+      zones.append(el("tr", null, el("td", { text: zone.zone_name }), el("td", null, statusChip(zone.zone_status || "not recorded", zone.error)),
         el("td", { text: zone.source_zone_voxels }), el("td", { text: zone.habitat_grid_voxels }), el("td", { text: zone.zone_flagged_small }),
         el("td", { text: zone.mask_label_value }), el("td", { text: zone.error })));
     }
@@ -571,10 +567,10 @@
   }
   function renderUnits() {
     const table = clear($("t-units"));
-    table.append(el("tr", null, ...["Stage", "Modality", "Method", "Status", "Reason", "Reference status", "Voxels", "Finished (UTC)"].map((text) => el("th", { text }))));
+    table.append(el("tr", null, ...["Stage", "Modality", "Method", "Recorded status", "Recorded reason", "Current observation", "Evidence", "Reference status", "Voxels", "Finished (UTC)"].map((text) => el("th", { text }))));
     for (const unit of state.detail.units) {
       table.append(el("tr", null, el("td", { text: STAGE_LABEL[unit.stage] }), el("td", { text: unit.modality || "" }), el("td", { text: unit.method || "" }),
-        el("td", null, statusChip(unit.status, unit.reason)), el("td", { text: unit.reason }),
+        el("td", null, statusChip(unit.status, unit.reason)), el("td", { text: unit.reason }), el("td", { text: unit.observation }), el("td", { text: unit.evidence }),
         el("td", { class: unit.reference_status && unit.reference_status !== "reference-compatible" ? "badge-nonref" : "", text: unit.reference_status }),
         el("td", { text: unit.mask_voxels === null || unit.mask_voxels === undefined ? "" : unit.mask_voxels }), el("td", { text: unit.finished_utc || "" })));
     }
@@ -607,7 +603,7 @@
       const result = await api("/api/region/" + state.rid + "/verify", { method: "POST" });
       clear(box).append(el("p", { class: result.failed ? "fail-text" : "", text: result.checked + " files checked, " + result.failed + " did not match. " + result.method }));
       const table = el("table", { class: "grid" }, el("tr", null, ...["Stage", "Modality", "Method", "File", "Matches"].map((text) => el("th", { text }))));
-      for (const item of result.results) table.append(el("tr", null, ...[STAGE_LABEL[item.stage], item.modality || "", item.method || "", item.file, item.verified ? "yes" : "NO"].map((text) => el("td", { text }))));
+      for (const item of result.results) table.append(el("tr", null, ...[STAGE_LABEL[item.stage] || item.stage, item.modality || "", item.method || "", item.file, item.verified ? "yes" : "NO"].map((text) => el("td", { text }))));
       box.append(table);
     } catch (error) { showError(box, error); }
   });
@@ -701,20 +697,20 @@
   function renderSoftware() {
     const project = state.project; if (!project) return;
     const table = clear($("q-software"));
-    table.append(el("tr", null, ...["Stage", "Ran", "Status", "Reference compatible", "Deviations", "Preset SHA-256", "Software", "Finished (UTC)"].map((text) => el("th", { text }))));
+    table.append(el("tr", null, ...["Stage", "Ran", "Status", "Recorded protocol", "Reference compatible", "Deviations", "Preset SHA-256", "Software", "Finished (UTC)"].map((text) => el("th", { text }))));
     for (const stage of STAGES) {
       const info = project.stages[stage];
       const software = info.software ? Object.entries(info.software).map(([name, version]) => name + " " + version).join(", ") : "";
-      table.append(el("tr", null, el("td", { text: STAGE_LABEL[stage] }), el("td", { text: info.ran ? "yes" : "no" }), el("td", { text: info.status || "" }),
+      table.append(el("tr", null, el("td", { text: STAGE_LABEL[stage] }), el("td", { text: info.ran ? "yes" : "no" }), el("td", { text: info.status || "not recorded" }), el("td", { text: [info.protocol_id, info.protocol_version].filter(Boolean).join(" ") || "not recorded" }),
         el("td", { class: info.reference_compatible === false ? "badge-nonref" : "", text: info.reference_compatible === null || info.reference_compatible === undefined ? "" : String(info.reference_compatible) }),
-        el("td", { text: (info.reference_deviations || []).join("; ") }), el("td", { text: info.preset_sha256 || "" }), el("td", { text: software }), el("td", { text: info.finished_utc || "" })));
+        el("td", { text: (info.reference_deviations || []).join("; ") }), el("td", { text: info.preset_sha256 || "not recorded" }), el("td", { text: software || "not recorded" }), el("td", { text: info.finished_utc || "" })));
     }
   }
   function summaryButtons() {
     const box = clear($("q-summary-buttons"));
     for (const stage of STAGES) {
       box.append(el("button", { type: "button", text: STAGE_LABEL[stage], onclick: async () => {
-        $("q-summary").textContent = "Computing...";
+        $("q-summary").textContent = "Reading saved report...";
         try {
           const data = await api("/api/summary/" + stage);
           $("q-summary").textContent = data.available ? data.note + "\n\n" + data.markdown : "No summary: " + data.message;

@@ -1,4 +1,4 @@
-"""Read-only discovery of one RadiomicsViz output tree for the viewer.
+"""Read-only adapter for the November manifest and output layout.
 
 This is the only viewer module that knows where the pipeline stages write their outputs.
 It never writes, never opens staging (``.tmp``), archive (``.bak-*``) or lock files, and
@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from radiomicviz._summary import canonical_output_root
 
 STAGES = ("whole", "voxelwise", "habitats", "habitat_features")
 STAGE_COMMANDS = {
@@ -35,11 +34,13 @@ COMPLETE = "complete"
 SKIPPED = "skipped"
 FAILED = "failed"
 BLOCKED = "blocked"
+PARTIAL = "complete_with_failures"
+UNRECORDED = "not recorded"
 IN_PROGRESS = "in-progress"
 MISSING = "missing"
 NOT_APPLICABLE = "not-applicable"
 # Worst first: a region is reported with the worst status of its units.
-STATUS_ORDER = (FAILED, BLOCKED, IN_PROGRESS, MISSING, SKIPPED, COMPLETE, NOT_APPLICABLE)
+STATUS_ORDER = (FAILED, BLOCKED, PARTIAL, UNRECORDED, IN_PROGRESS, MISSING, SKIPPED, COMPLETE, NOT_APPLICABLE)
 
 _TABLE_LIMIT_BYTES = 512 * 1024 * 1024
 _JSON_LIMIT_BYTES = 16 * 1024 * 1024
@@ -187,6 +188,8 @@ class ManifestEntry:
     label: int | None
     image_sha256: str
     mask_sha256: str
+    image_size: int | None
+    mask_size: int | None
     space_id: str
 
 
@@ -202,6 +205,8 @@ class UnitState:
     completion: Mapping[str, Any] | None = None
     output_dir: Path | None = None
     completion_path: Path | None = None
+    observation: str = ""
+    evidence: str = ""
 
 
 @dataclass
@@ -229,7 +234,7 @@ class Region:
         units = self.units.get(stage, [])
         if not units:
             return NOT_APPLICABLE, ""
-        worst = min(units, key=lambda unit: STATUS_ORDER.index(unit.status))
+        worst = min(units, key=lambda unit: STATUS_ORDER.index(unit.status) if unit.status in STATUS_ORDER else 0)
         return worst.status, worst.reason
 
     def reference_statuses(self) -> set[str]:
@@ -259,16 +264,23 @@ class Snapshot:
 
 
 # ----------------------------------------------------------------------------- catalog
+SUMMARY_FILES = {
+    "whole": "whole_summary.md", "voxelwise": "voxelwise_summary.md",
+    "habitats": "habitat_summary.md", "habitat_features": "habitat_feature_summary.md",
+}
+
+
 class Catalog:
     """Thread-safe, rescannable view of one output tree. Never writes."""
 
     def __init__(self, manifest_path: str | Path, *, variant: str = "b32") -> None:
-        try:
-            manifest, output_root = canonical_output_root(manifest_path)
-        except ValueError as exc:
-            raise CatalogError(_safe_message(str(exc))) from None
+        manifest = Path(manifest_path).expanduser().resolve()
+        if manifest.name != "regions_manifest.csv" or manifest.parent.name != "manifest":
+            raise CatalogError("expected the canonical <output_root>/manifest/regions_manifest.csv path")
+        if not manifest.is_file():
+            raise CatalogError("manifest does not exist")
         self.manifest_path = manifest
-        self.output_root = output_root
+        self.output_root = output_root = manifest.parent.parent
         self.variant = _part(variant)
         self._root_resolved = output_root.resolve(strict=False)
         self._component_ok: dict[Path, bool] = {}
@@ -469,6 +481,8 @@ class Catalog:
                 label=_int(row.get("label")),
                 image_sha256=row.get("image_sha256", ""),
                 mask_sha256=row.get("mask_sha256", ""),
+                image_size=_int(row.get("image_size_bytes")),
+                mask_size=_int(row.get("mask_size_bytes")),
                 space_id=row.get("space_id", ""),
             )
         order = sorted(regions, key=lambda rid: regions[rid].key)
@@ -502,7 +516,7 @@ class Catalog:
                 region = regions[rid]
                 if region.unsafe:
                     region.units[stage] = [
-                        UnitState(stage, None, None, "", BLOCKED, "unsafe identifier in the manifest")
+                        UnitState(stage, None, None, "", UNRECORDED, observation="unsafe identifier in the manifest")
                     ]
                     continue
                 region.units[stage] = self._stage_units(region, stage, errors_by_unit, staging)
@@ -558,8 +572,8 @@ class Catalog:
         if not all(modality in region.entries for modality in HABITAT_MODALITIES):
             return [
                 UnitState(
-                    stage, None, None, unit_key(*key), NOT_APPLICABLE,
-                    "habitats need both T1 and FLAIR modalities",
+                    stage, None, None, unit_key(*key), UNRECORDED,
+                    observation="not applicable: habitats need both T1 and FLAIR modalities",
                 )
             ]
         if stage == "habitats":
@@ -598,46 +612,43 @@ class Catalog:
         output_marker: Path | None = None,
     ) -> UnitState:
         state = UnitState(
-            stage, modality, method, key, MISSING,
+            stage, modality, method, key, UNRECORDED,
             output_dir=output_dir, completion_path=completion_path,
         )
+        marker = output_marker or output_dir
+        if self._exists(completion_path):
+            state.observation = "completion record present"
+        elif any(name.startswith(staging_names(stage, key)) for name in staging):
+            state.observation = "staging folder present"
+        elif self._exists(marker):
+            state.observation = "outputs exist without a completion record"
+        else:
+            state.observation = "output missing"
+
         completion = self.read_json(completion_path)
         if isinstance(completion, Mapping):
             state.completion = completion
-            state.reference_status = str(completion.get("reference_status", ""))
-            status = str(completion.get("status", ""))
-            if status == "skipped":
-                state.status = SKIPPED
-                state.reason = str(
-                    completion.get("skip_reason") or completion.get("reason")
-                    or completion.get("skip_code") or "skipped"
+            state.evidence = completion_path.relative_to(self.output_root).as_posix()
+            state.reference_status = str(completion.get("reference_status") or "")
+            state.status = str(completion.get("status") or UNRECORDED)
+            state.reason = str(completion.get("skip_reason") or completion.get("reason")
+                               or completion.get("skip_code") or "")
+            zones = completion.get("zones")
+            if state.status == PARTIAL and not state.reason and isinstance(zones, list):
+                state.reason = "; ".join(
+                    str(zone["error"]) for zone in zones
+                    if isinstance(zone, Mapping) and zone.get("status") == FAILED and zone.get("error")
                 )
-            elif status in {"complete", "complete_with_failures"}:
-                state.status = COMPLETE
-                if status == "complete_with_failures":
-                    state.reason = "completed with failed habitat zones"
-            else:
-                state.status = BLOCKED
-                state.reason = f"unrecognised completion status {status!r}"
         errors = errors_by_unit.get(key, [])
         if errors:
-            codes = {row.get("error_code", "") for row in errors}
-            state.status = BLOCKED if any(code.endswith("_blocked") for code in codes) else FAILED
-            state.reason = "; ".join(
-                sorted({f"{row.get('error_code', '')}: {row.get('message', '')}" for row in errors})
-            )
-            return state
-        if state.completion is not None:
-            return state
-        prefixes = staging_names(stage, key)
-        if any(name.startswith(prefixes) for name in staging):
-            state.status = IN_PROGRESS
-            state.reason = "a staging folder for this unit exists"
-            return state
-        marker = output_marker or output_dir
-        if self._exists(marker):
-            state.status = BLOCKED
-            state.reason = "outputs exist without a completion record"
+            if state.status == UNRECORDED:
+                codes = {row.get("error_code", "") for row in errors}
+                state.status = BLOCKED if any(code.endswith("_blocked") for code in codes) else FAILED
+                state.evidence = stage_report_paths(self.output_root, stage, self.variant)["errors"].relative_to(self.output_root).as_posix()
+            if not state.reason:
+                state.reason = "; ".join(sorted({
+                    f"{row.get('error_code', '')}: {row.get('message', '')}" for row in errors
+                }))
         return state
 
 
@@ -689,9 +700,3 @@ def _int(value: object) -> int | None:
         return int(str(value))
     except (TypeError, ValueError):
         return None
-
-
-def _safe_message(message: str) -> str:
-    """Drop anything after a colon that may hold an absolute path."""
-    head = message.split(":", 1)[0]
-    return head.strip() or "invalid manifest"

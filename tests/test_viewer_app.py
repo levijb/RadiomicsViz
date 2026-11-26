@@ -15,7 +15,7 @@ import pytest
 
 pytest.importorskip("flask")
 
-import _viewer_support as support  # noqa: E402
+from acceptance import fixtures as support  # noqa: E402
 from radiomicviz.viewer import create_app  # noqa: E402
 from radiomicviz.viewer import catalog as layout  # noqa: E402
 
@@ -25,7 +25,7 @@ TOKEN = "test-token"
 @pytest.fixture(scope="module")
 def tree(tmp_path_factory):
     root = tmp_path_factory.mktemp("tree")
-    manifest, output_root, _ = support.build_tree(root)
+    manifest, output_root = support.build_tree(root)
     return manifest, output_root, root / "data"
 
 
@@ -138,7 +138,7 @@ def test_explicit_remote_mode_accepts_the_reachable_host_name(tree):
 
 
 def test_link_escape_out_of_the_roots_is_refused(tmp_path):
-    manifest, output_root, _ = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise", "habitats"))
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise", "habitats"))
     region = next(r for r in layout.Catalog(manifest).snapshot.regions.values() if r.region == "lesion_002")
     method_dir = layout.habitat_mask_path(output_root, region.key, "fixed_k2", "b32", source_grid=False).parent
     outside = tmp_path / "outside"
@@ -162,7 +162,7 @@ def test_link_escape_out_of_the_roots_is_refused(tmp_path):
 
 
 def test_cohort_table_link_escape_is_not_read(tmp_path):
-    manifest, output_root, _ = support.build_tree(tmp_path / "t", stages=("whole",))
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole",))
     table = layout.stage_table_paths(output_root, "whole", "b32")["whole_region"]
     outside = tmp_path / "outside-table"
     shutil.copytree(table.parent, outside)
@@ -181,12 +181,12 @@ def test_cohort_table_link_escape_is_not_read(tmp_path):
     response = client.get(f"/api/region/{rid}/features/whole?modality=T1")
     assert response.status_code == 404 and response.get_json()["error"] == "no_whole_row"
     summary = client.get("/api/summary/whole").get_json()
-    assert summary["available"] is False and "outside output_root" in summary["message"]
+    assert summary["error"] == "outside_roots"
     assert not any(item["name"] == "whole_region.csv" for item in client.get("/api/downloads").get_json()["files"])
 
 
 def test_bad_files_and_vanishing_files_keep_the_server_up(tmp_path):
-    manifest, output_root, _ = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise"))
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise"))
     client = _client(manifest)
     rid = _first_region(client)
     detail = client.get(f"/api/region/{rid}").get_json()
@@ -215,7 +215,7 @@ def test_bad_files_and_vanishing_files_keep_the_server_up(tmp_path):
 
 
 def test_missing_data_root_degrades_to_output_layers(tmp_path):
-    manifest, output_root, _ = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise"))
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise"))
     (tmp_path / "t" / "data").rename(tmp_path / "t" / "data-moved")
     client = _client(manifest)
     rid = _first_region(client)
@@ -320,7 +320,7 @@ def test_blind_mode_hides_identifiers_and_disables_downloads(tree):
 
 
 def test_project_collapses_repeated_upstream_reference_deviations(tmp_path):
-    manifest, output_root, _ = support.build_tree(tmp_path, stages=("whole",))
+    manifest, output_root = support.build_tree(tmp_path, stages=("whole",))
     metadata_path = layout.stage_report_paths(output_root, "whole", "b32")["run_metadata"]
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     reason = "platform is Windows-x86_64; reference platform is Linux-x86_64"

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import SimpleITK as sitk
 
-import _viewer_support as support
+from acceptance import fixtures as support
 from radiomicviz.viewer._volumes import (
     VolumeError,
     VolumeStore,
@@ -58,9 +58,11 @@ def test_cropped_map_keeps_its_own_origin_and_lies_on_the_region(tmp_path):
                                  origin=(-5.0, 7.0, 3.0), direction=_rotation(20, 0))
     mask = support.write_volume(tmp_path / "mask.nii.gz", support.block_mask((5, 3, 2), 40), spacing=(0.9, 1.2, 2.0),
                                 origin=(-5.0, 7.0, 3.0), direction=_rotation(20, 0))
-    maps = support.FakeVoxelExtractor().execute(str(image), str(mask), label=1, voxelBased=True)
+    # Crop a masked image independently of the viewer, retaining the physical origin.
+    source = sitk.Mask(sitk.ReadImage(str(image)), sitk.ReadImage(str(mask)), outsideValue=float("nan"))
+    crop = sitk.RegionOfInterest(source, [6, 6, 6], [1, 2, 4])
     map_path = tmp_path / "original_firstorder_Mean.nrrd"
-    sitk.WriteImage(maps["original_firstorder_Mean"], str(map_path))
+    sitk.WriteImage(crop, str(map_path))
     converted, _ = _converted(map_path)
     data = np.asanyarray(converted.dataobj)
     finite = np.argwhere(np.isfinite(data))

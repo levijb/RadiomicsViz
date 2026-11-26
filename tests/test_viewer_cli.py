@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-import _viewer_support as support
+from acceptance import fixtures as support
 from radiomicviz.cli import main
 
 VIEWER = Path(__import__("radiomicviz.viewer", fromlist=["x"]).__file__).parent
@@ -63,8 +63,7 @@ def test_busy_port_remote_host_and_printed_url(tmp_path, monkeypatch):
     pytest.importorskip("flask")
     from radiomicviz.viewer import server
 
-    project = support.build_inputs(tmp_path)
-    manifest = support.write_manifest(project)
+    manifest = support.write_handmade_manifest(tmp_path, support.KEYS)
     with socket.socket() as busy:
         busy.bind(("127.0.0.1", 0))
         busy.listen(1)

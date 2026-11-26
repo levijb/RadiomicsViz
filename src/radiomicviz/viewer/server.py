@@ -18,8 +18,12 @@ class ViewerStartError(Exception):
 
 
 def run_server(
-    manifest_path: str | Path,
+    manifest_path: str | Path | None,
     *,
+    image: Path | None = None,
+    masks: tuple[Path, ...] = (),
+    labels: tuple[Path, ...] = (),
+    maps: tuple[Path, ...] = (),
     host: str = "127.0.0.1",
     port: int = 0,
     open_browser: bool = True,
@@ -43,6 +47,7 @@ def run_server(
     token = secrets.token_urlsafe(32)
     app = build_app(
         manifest_path,
+        image=image, masks=masks, labels=labels, maps=maps,
         variant=variant,
         cache_mb=cache_mb,
         verify_integrity=verify_integrity,

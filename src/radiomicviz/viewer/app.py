@@ -13,17 +13,14 @@ import json
 import logging
 import re
 import secrets
-import shutil
-import tempfile
 import threading
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file
 from flask.json.provider import DefaultJSONProvider
 
 from radiomicviz import __version__
-from radiomicviz._integrity import fingerprint_matches
 from radiomicviz.viewer import catalog as layout
 import numpy as np
 
@@ -56,8 +53,12 @@ class ApiError(Exception):
 
 
 def build_app(
-    manifest_path: str | Path,
+    manifest_path: str | Path | None,
     *,
+    image: Path | None = None,
+    masks: tuple[Path, ...] = (),
+    labels: tuple[Path, ...] = (),
+    maps: tuple[Path, ...] = (),
     variant: str = "b32",
     cache_mb: int = 512,
     verify_integrity: bool = False,
@@ -65,20 +66,19 @@ def build_app(
     access_token: str | None = None,
     allowed_hosts: tuple[str, ...] = (),
 ) -> Flask:
-    catalog = layout.Catalog(manifest_path, variant=variant)
+    catalog = layout.Catalog(manifest_path, variant=variant) if manifest_path is not None else None
     volumes = VolumeStore(cache_mb)
     tables = TableStore()
     token = access_token or secrets.token_urlsafe(32)
     cookie_name = "radiomicviz_" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
     hosts = {host.strip("[]").casefold() for host in (*LOOPBACK_HOSTS, *allowed_hosts) if host}
-    summaries: dict[str, tuple[tuple, dict[str, Any]]] = {}
-    summary_lock = threading.Lock()
     cohort_cache: dict[tuple, Any] = {}
     cohort_lock = threading.Lock()
 
     app = Flask(__name__, static_folder="static", template_folder="templates")
     app.json = _HtmlSafeJSONProvider(app)
     app.config.update(
+        SESSION_COOKIE_NAME=cookie_name + "_space",
         MAX_CONTENT_LENGTH=64 * 1024,
         RADIOMICVIZ_CATALOG=catalog,
         RADIOMICVIZ_BLIND=blind,
@@ -92,6 +92,8 @@ def build_app(
     def scrub(text: object) -> str:
         """Remove machine paths and, in blind mode, identifiers from free text."""
         value = str(text)
+        if catalog is None:
+            return value
         snapshot = catalog.snapshot
         roots = [(snapshot.output_root, "<output_root>")]
         if snapshot.data_root is not None:
@@ -220,7 +222,7 @@ def build_app(
             response.set_cookie(cookie_name, token, httponly=True, samesite="Strict", path="/")
             return response
         return render_template(
-            "index.html",
+            "direct.html" if image is not None else "index.html",
             title="RadiomicsViz viewer",
             blind=blind,
             disclaimer=DISCLAIMER,
@@ -230,6 +232,12 @@ def build_app(
     @app.get("/favicon.ico")
     def favicon():
         return Response(status=204)
+
+    if image is not None:
+        from radiomicviz.viewer.inputs import register_direct_files
+
+        register_direct_files(app, volumes, image, masks, labels, maps, blind=blind)
+        return app
 
     # ------------------------------------------------------------------ helpers
     def region_or_404(rid: str) -> layout.Region:
@@ -274,7 +282,7 @@ def build_app(
                 masks_seen.add(entry.mask_path)
                 add("region_mask", Path(entry.mask_path), modality=modality, stage="input", label=entry.label)
         for unit in region.units.get("voxelwise", []):
-            if unit.status != layout.COMPLETE or not isinstance(unit.completion, Mapping):
+            if unit.status not in (layout.COMPLETE, layout.PARTIAL) or not isinstance(unit.completion, Mapping):
                 continue
             names = unit.completion.get("map_names") or []
             for name in names:
@@ -282,7 +290,7 @@ def build_app(
                     add("feature_map", unit.output_dir / f"{name}.nrrd", modality=unit.modality,
                         feature=name, stage="voxelwise")
         habitat_units = region.units.get("habitats", [])
-        if habitat_units and habitat_units[0].status == layout.COMPLETE:
+        if habitat_units and habitat_units[0].status in (layout.COMPLETE, layout.PARTIAL):
             for method in layout.HABITAT_METHODS:
                 for source_grid in (False, True):
                     path = layout.habitat_mask_path(
@@ -318,26 +326,14 @@ def build_app(
     # ------------------------------------------------------------------ API: project and status
     @app.get("/api/project")
     def api_project():
-        from radiomicviz.protocols import load_protocol
-
         snapshot = catalog.snapshot
-        protocol = load_protocol()
-        presets = {}
-        for kind, getter in (("roi", protocol.roi_preset), ("voxelwise", protocol.voxelwise_preset)):
-            try:
-                preset = getter(snapshot.variant)
-            except Exception:  # noqa: BLE001 - an unknown variant is reported, not raised
-                continue
-            presets[kind] = {
-                "preset_id": preset.preset_id,
-                "expected_sha256": preset.parameter_sha256,
-                "file_sha256": _sha256(Path(preset.parameter_path)),
-            }
         stages = {}
         for stage in layout.STAGES:
             metadata = snapshot.stage_metadata.get(stage) or {}
             stages[stage] = {
                 "command": layout.STAGE_COMMANDS[stage],
+                "protocol_id": metadata.get("protocol_id"),
+                "protocol_version": metadata.get("protocol_version"),
                 "ran": bool(metadata),
                 "status": metadata.get("status"),
                 "reference_compatible": metadata.get("reference_compatible"),
@@ -357,9 +353,6 @@ def build_app(
         return jsonify({
             "package_version": __version__,
             "variant": snapshot.variant,
-            "protocol": {"id": protocol.protocol_id, "version": protocol.protocol_version,
-                         "sha256": protocol.sha256},
-            "presets": presets,
             "roots": {
                 "output_root": "hidden" if blind else snapshot.output_root.name,
                 "data_root": "hidden" if blind or snapshot.data_root is None else snapshot.data_root.name,
@@ -459,6 +452,8 @@ def build_app(
                     "method": unit.method,
                     "status": unit.status,
                     "reason": scrub(unit.reason),
+                    "observation": unit.observation,
+                    "evidence": scrub(unit.evidence),
                     "reference_status": unit.reference_status,
                     "variant": completion.get("variant", catalog.snapshot.variant),
                     "mask_voxels": completion.get("mask_voxels"),
@@ -468,7 +463,7 @@ def build_app(
                 })
         habitat_units = region.units.get("habitats", [])
         habitat_rows = []
-        if habitat_units and habitat_units[0].status == layout.COMPLETE:
+        if habitat_units and habitat_units[0].status in (layout.COMPLETE, layout.PARTIAL):
             index = load_table(layout.stage_table_paths(catalog.output_root, "habitats", catalog.variant)["habitat_index"])
             if index is not None:
                 for number in range(index.n_rows):
@@ -598,7 +593,7 @@ def build_app(
             raise ApiError(404, "unknown_modality", "unknown modality for this region")
         row, fields, source = whole_row(region, modality)
         if row is None:
-            raise ApiError(404, "no_whole_row", "no whole-region row for this region and modality; run 'radiomicviz whole' first")
+            raise ApiError(404, "no_whole_row", "no whole-region row for this region and modality")
         grouped = group_row(row, fields)
         table = load_table(layout.stage_table_paths(catalog.output_root, "whole", catalog.variant)["whole_region"])
         if table is not None:
@@ -641,7 +636,7 @@ def build_app(
         path = layout.stage_table_paths(catalog.output_root, "habitat_features", catalog.variant)["habitat_features"]
         table = load_table(path)
         if table is None:
-            raise ApiError(404, "no_habitat_features", "no habitat-feature table; run 'radiomicviz habitat-features' first")
+            raise ApiError(404, "no_habitat_features", "no habitat-feature table")
         keys = [table.text(column) for column in ("subject_id", "session_id", "region_id", "method", "modality")]
         zones = []
         for number in range(table.n_rows):
@@ -779,53 +774,18 @@ def build_app(
     def api_summary(stage: str):
         if stage not in layout.STAGES:
             raise ApiError(404, "unknown_stage", "unknown stage")
-        snapshot = catalog.snapshot
-        key = (id(snapshot), catalog.current_signature())
-        with summary_lock:
-            cached = summaries.get(stage)
-            if cached is not None and cached[0] == key:
-                return jsonify(cached[1])
-        result = compute_summary(stage)
-        with summary_lock:
-            summaries[stage] = (key, result)
-        return jsonify(result)
-
-    def compute_summary(stage: str) -> dict[str, Any]:
-        sources = [
-            *layout.stage_table_paths(catalog.output_root, stage, catalog.variant).values(),
-            *layout.stage_report_paths(catalog.output_root, stage, catalog.variant).values(),
-        ]
-        if any(path.exists() and not catalog.contained(path) for path in sources):
-            return {
-                "stage": stage,
-                "available": False,
-                "message": "a summary input resolves outside output_root",
-                "viewer_computed": True,
-            }
-        function: Callable[..., Any]
-        if stage == "whole":
-            from radiomicviz.whole import summarize_whole as function
-        elif stage == "voxelwise":
-            from radiomicviz.voxelwise import summarize_voxelwise as function
-        elif stage == "habitats":
-            from radiomicviz.habitats import summarize_habitats as function
-        else:
-            from radiomicviz.habitat_features import summarize_habitat_features as function
-        temporary = Path(tempfile.mkdtemp(prefix="radiomicviz-viewer-"))
+        path = layout.summary_dir(catalog.output_root, stage, catalog.variant) / layout.SUMMARY_FILES[stage]
+        if not path.resolve().is_relative_to(catalog.output_root):
+            raise ApiError(403, "outside_roots", "report resolves outside output_root")
+        if not path.is_file():
+            return jsonify(stage=stage, available=False, message="not recorded")
         try:
-            result = function(catalog.manifest_path, variant=catalog.variant, summary_dir=temporary / "summary")
-            report = json.loads(Path(result.json_path).read_text(encoding="utf-8"))
-            markdown = Path(result.markdown_path).read_text(encoding="utf-8")
-        except Exception as exc:  # noqa: BLE001 - the stage explains why no summary exists
-            return {"stage": stage, "available": False, "message": scrub(str(exc)), "viewer_computed": True}
-        finally:
-            shutil.rmtree(temporary, ignore_errors=True)
-        return {
-            "stage": stage, "available": True, "viewer_computed": True,
-            "note": "Computed now by the stage's own summary engine into a temporary folder; nothing was saved.",
-            "report": json.loads(scrub(json.dumps(report))),
-            "markdown": scrub(markdown),
-        }
+            if path.stat().st_size > 16 * 1024 * 1024:
+                raise ApiError(422, "too_large", "saved report exceeds the display limit")
+            markdown = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            raise ApiError(422, "unreadable", "saved report cannot be read") from None
+        return jsonify(stage=stage, available=True, note="Recorded report", markdown=scrub(markdown))
 
     def download_targets() -> dict[str, tuple[str, Path]]:
         snapshot = catalog.snapshot
@@ -895,6 +855,16 @@ def build_app(
 
     def verify_region(region: layout.Region) -> list[dict[str, Any]]:
         results = []
+        for entry in region.entries.values():
+            for name, filename, size, digest in (
+                ("image", entry.image_path, entry.image_size, entry.image_sha256),
+                ("mask", entry.mask_path, entry.mask_size, entry.mask_sha256),
+            ):
+                if digest and size is not None:
+                    path = Path(filename)
+                    ok = catalog.inside_roots(path) and fingerprint_matches({"size_bytes": size, "sha256": digest}, path)
+                    results.append({"stage": "manifest", "modality": entry.modality, "method": None,
+                                    "file": name, "verified": ok})
         for stage, units in region.units.items():
             for unit in units:
                 completion = unit.completion
@@ -989,11 +959,17 @@ def _int_arg(value: object) -> int | None:
         return None
 
 
-def _sha256(path: Path) -> str | None:
+def fingerprint_matches(recorded: Mapping[str, Any], path: Path) -> bool:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        if path.stat().st_size != recorded.get("size_bytes"):
+            return False
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest() == recorded.get("sha256")
     except OSError:
-        return None
+        return False
 
 
 def _host_name(host: str) -> str:

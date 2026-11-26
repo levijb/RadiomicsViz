@@ -1,14 +1,15 @@
 """Volume access for the viewer: header checks, conversion, display windows and caching.
 
-Nothing here writes to disk. NIfTI sources are served byte for byte; other formats
-(the voxelwise NRRD maps) are converted in memory to float32 NIfTI whose affine is built
-from the SimpleITK geometry with an explicit LPS-to-RAS flip, so every cropped map keeps
-its own origin. Display windows are computed from finite voxels and are viewer-derived.
+Nothing here writes to disk. NIfTI sources are usually served byte for byte. NRRD
+volumes and direct label maps are converted to float32 NIfTI in memory. The affine
+uses the SimpleITK geometry and an explicit LPS-to-RAS flip, so every cropped map
+keeps its own origin. Display windows are computed from finite voxels and are viewer-derived.
 """
 
 from __future__ import annotations
 
 import gzip
+import math
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ import numpy as np
 LOWER_PERCENTILE = 2.0
 UPPER_PERCENTILE = 98.0
 _NIFTI_SUFFIXES = (".nii", ".nii.gz")
+_MAX_EXACT_LABEL = 2**24  # Last integer in the contiguous exact range of float32.
 
 
 class VolumeError(Exception):
@@ -61,11 +63,8 @@ def is_nifti(path: Path) -> bool:
     return path.name.casefold().endswith(_NIFTI_SUFFIXES)
 
 
-def max_input_voxels() -> int:
-    """The manifest stage's safety limit on header-declared volume size."""
-    from radiomicviz.manifest.builder import MAX_INPUT_VOXELS
-
-    return int(MAX_INPUT_VOXELS)
+# November's limit is checked before allocating or decompressing voxel data.
+MAX_INPUT_VOXELS = 256_000_000
 
 
 def read_geometry(path: Path) -> Geometry:
@@ -83,7 +82,7 @@ def read_geometry(path: Path) -> Geometry:
     if reader.GetNumberOfComponents() != 1:
         raise VolumeError("unsupported", "only scalar volumes can be displayed")
     size = tuple(int(value) for value in reader.GetSize())
-    if int(np.prod(size, dtype=np.int64)) > max_input_voxels():
+    if math.prod(size) > MAX_INPUT_VOXELS:
         raise VolumeError("too_large", "the volume header exceeds the package safety limit")
     direction = tuple(float(value) for value in reader.GetDirection())
     matrix = np.asarray(direction, dtype=np.float64).reshape(3, 3)
@@ -110,7 +109,7 @@ def ras_affine(geometry: Geometry) -> np.ndarray:
 
 
 def read_array(path: Path) -> tuple[np.ndarray, Geometry]:
-    """Return the voxel array in (x, y, z) order as float64 plus the geometry."""
+    """Return the decoded array in (x, y, z) order plus the geometry."""
     import SimpleITK as sitk
 
     geometry = read_geometry(path)
@@ -137,9 +136,9 @@ def nifti_bytes_from_array(array_xyz: np.ndarray, geometry: Geometry, dtype=np.f
     return image.to_bytes()
 
 
-def check_nifti_source(path: Path) -> Geometry:
-    """Validate a NIfTI that will be served unchanged: header limit plus full decode."""
-    geometry = read_geometry(path)
+def _read_nifti_array(path: Path) -> tuple[np.ndarray, Geometry]:
+    """Check the header and compressed stream before decoding voxel data."""
+    read_geometry(path)
     if path.name.casefold().endswith(".gz"):
         try:
             with gzip.open(path, "rb") as handle:
@@ -147,8 +146,22 @@ def check_nifti_source(path: Path) -> Geometry:
                     pass
         except (OSError, EOFError):
             raise VolumeError("unreadable", "the compressed volume is truncated or corrupt") from None
-    read_array(path)
-    return geometry
+    return read_array(path)
+
+
+def _check_label_values(array: np.ndarray) -> None:
+    # Validate the decoded values before either NIfTI conversion or WebGL sampling
+    # can round them. Compare extrema in the original dtype.
+    if (
+        array.dtype.kind not in "iuf"
+        or not (-_MAX_EXACT_LABEL <= array.min() and array.max() <= _MAX_EXACT_LABEL)
+        or (array.dtype.kind == "f" and not np.equal(array, np.trunc(array)).all())
+    ):
+        raise VolumeError(
+            "unsupported_labels",
+            f"Unsupported labels: the renderer requires integer values from "
+            f"{-_MAX_EXACT_LABEL:,} through {_MAX_EXACT_LABEL:,}.",
+        )
 
 
 def display_window(array: np.ndarray, *, kind: str) -> dict[str, Any]:
@@ -243,7 +256,7 @@ class ByteLRU:
 
 
 def signature(path: Path) -> tuple[str, int, int]:
-    """Cache key that changes when the file is replaced in place."""
+    """Filesystem metadata used for volume cache keys."""
     try:
         stat = path.stat()
     except OSError:
@@ -251,31 +264,44 @@ def signature(path: Path) -> tuple[str, int, int]:
     return (str(path), stat.st_mtime_ns, stat.st_size)
 
 
+def _require_geometry(actual: Geometry, expected: Geometry | None) -> None:
+    if expected is not None and actual != expected:
+        raise VolumeError("changed", "File geometry changed. Select the layer again to review its geometry.")
+
+
 class VolumeStore:
     """Serve layer bytes and display statistics with a byte-capped memory cache."""
 
     def __init__(self, cache_mb: int = 512) -> None:
         self._cache = ByteLRU(max(16, int(cache_mb)) * 1024 * 1024)
-        self._validated: dict[tuple[str, int, int], Geometry] = {}
+        self._validated: dict[tuple[tuple[str, int, int], Geometry | None], Geometry] = {}
         self._lock = threading.Lock()
 
-    def layer(self, path: Path) -> tuple[str, bytes | Path, Geometry]:
+    def layer(
+        self, path: Path, *, expected_geometry: Geometry | None = None, label_map: bool = False,
+    ) -> tuple[str, bytes | Path, Geometry]:
         """Return ``("file", path, geometry)`` for NIfTI or ``("bytes", data, geometry)``."""
-        key = signature(path)
-        if is_nifti(path):
+        key = (signature(path), expected_geometry)
+        source_is_nifti = is_nifti(path)
+        if source_is_nifti and not label_map:
             with self._lock:
                 geometry = self._validated.get(key)
             if geometry is None:
-                geometry = check_nifti_source(path)
+                _, geometry = _read_nifti_array(path)
+                _require_geometry(geometry, expected_geometry)
                 with self._lock:
                     self._validated[key] = geometry
             return "file", path, geometry
-        cached = self._cache.get(("nifti", key))
+        cache_key = ("nifti", key, label_map)
+        cached = self._cache.get(cache_key)
         if cached is not None:
             return "bytes", cached[0], cached[1]
-        array, geometry = read_array(path)
+        array, geometry = _read_nifti_array(path) if source_is_nifti else read_array(path)
+        _require_geometry(geometry, expected_geometry)
+        if label_map:
+            _check_label_values(array)
         data = nifti_bytes_from_array(array, geometry)
-        self._cache.put(("nifti", key), (data, geometry), len(data))
+        self._cache.put(cache_key, (data, geometry), len(data))
         return "bytes", data, geometry
 
     def centroid(self, path: Path, label: int | None) -> list[float] | None:

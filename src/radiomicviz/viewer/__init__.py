@@ -1,8 +1,4 @@
-"""Read-only browser viewer for RadiomicsViz output trees.
-
-Flask is imported only when an app is created, so ``radiomicviz --help`` and every
-pipeline command work without the optional ``viewer`` extra.
-"""
+"""Public manifest-based viewer adapters."""
 
 from __future__ import annotations
 
@@ -22,7 +18,7 @@ def create_app(
     access_token: str | None = None,
     allowed_hosts: tuple[str, ...] = (),
 ) -> Any:
-    """Build the Flask application for one output tree (requires the viewer extra)."""
+    """Build the Flask application for one output tree."""
     from radiomicviz.viewer.app import build_app
 
     return build_app(
@@ -48,7 +44,7 @@ def serve(
     blind: bool = False,
     allow_remote: bool = False,
 ) -> None:
-    """Serve the viewer until interrupted (requires the viewer extra)."""
+    """Serve the viewer until interrupted."""
     from radiomicviz.viewer.server import run_server
 
     run_server(

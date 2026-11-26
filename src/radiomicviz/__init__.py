@@ -1,4 +1,4 @@
-"""RadiomicsViz: a stage-wise, manifest-driven MRI radiomics pipeline.
+"""RadiomicsViz: a local viewer for images and recorded results.
 
 The distribution is named ``radiomicsviz``; the import package and the command-line
 program are named ``radiomicviz``.
