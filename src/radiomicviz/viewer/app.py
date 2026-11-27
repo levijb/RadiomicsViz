@@ -24,8 +24,9 @@ from radiomicviz import __version__
 from radiomicviz.viewer import catalog as layout
 import numpy as np
 
-from radiomicviz.viewer._tables import TableStore, distribution, feature_parts, group_row, percentile_ranks
+from radiomicviz.viewer._tables import RowLookupError, TableStore, distribution, feature_parts, group_row, percentile_ranks
 from radiomicviz.viewer._volumes import VolumeError, VolumeStore, is_nifti
+from radiomicviz.viewer.zones import ZONE_KEY, ZoneBinding, ZoneScope
 
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
@@ -59,6 +60,7 @@ def build_app(
     masks: tuple[Path, ...] = (),
     labels: tuple[Path, ...] = (),
     maps: tuple[Path, ...] = (),
+    results: Path | None = None,
     variant: str = "b32",
     cache_mb: int = 512,
     verify_integrity: bool = False,
@@ -221,8 +223,9 @@ def build_app(
             response = redirect("/", code=303)
             response.set_cookie(cookie_name, token, httponly=True, samesite="Strict", path="/")
             return response
+        template = "direct.html" if image is not None else "results.html" if results is not None else "index.html"
         return render_template(
-            "direct.html" if image is not None else "index.html",
+            template,
             title="RadiomicsViz viewer",
             blind=blind,
             disclaimer=DISCLAIMER,
@@ -237,6 +240,12 @@ def build_app(
         from radiomicviz.viewer.inputs import register_direct_files
 
         register_direct_files(app, volumes, image, masks, labels, maps, blind=blind)
+        return app
+
+    if results is not None:
+        from radiomicviz.viewer.results_index import ResultsIndex, register_results
+
+        register_results(app, ResultsIndex(results), volumes, tables, blind=blind)
         return app
 
     # ------------------------------------------------------------------ helpers
@@ -322,6 +331,15 @@ def build_app(
         info["available"] = exists
         info["name"] = f"{layer['id']}{suffix}"
         return info
+
+    def recorded_habitats(region: layout.Region):
+        path = layout.stage_table_paths(catalog.output_root, "habitats", catalog.variant)["habitat_index"]
+        index = load_table(path)
+        if index is None:
+            return []
+        return [row for row in (index.row(number) for number in range(index.n_rows))
+                if tuple(row.get(field) for field in ZONE_KEY[:3]) == region.key and
+                row.get("variant", catalog.variant) == catalog.variant]
 
     # ------------------------------------------------------------------ API: project and status
     @app.get("/api/project")
@@ -464,17 +482,12 @@ def build_app(
         habitat_units = region.units.get("habitats", [])
         habitat_rows = []
         if habitat_units and habitat_units[0].status in (layout.COMPLETE, layout.PARTIAL):
-            index = load_table(layout.stage_table_paths(catalog.output_root, "habitats", catalog.variant)["habitat_index"])
-            if index is not None:
-                for number in range(index.n_rows):
-                    row = index.row(number)
-                    if (row.get("subject_id"), row.get("session_id"), row.get("region_id")) == region.key:
-                        habitat_rows.append({
-                            key: row.get(key, "") for key in (
-                                "method", "zone_id", "zone_name", "n_voxels", "chosen_k",
-                                "silhouette_score", "habitat_valid", "mask_label_value",
-                            )
-                        })
+            habitat_rows = [{
+                key: row.get(key, "") for key in (
+                    "method", "zone_id", "zone_name", "n_voxels", "chosen_k",
+                    "silhouette_score", "habitat_valid", "mask_label_value",
+                )
+            } for row in recorded_habitats(region)]
         checks = [
             {key: scrub(check.get(key, "")) for key in ("check_id", "status", "modality", "measured_value", "threshold", "message")}
             for check in region.checks
@@ -575,6 +588,35 @@ def build_app(
         })
 
     # ------------------------------------------------------------------ API: tables
+    @app.get("/api/region/<rid>/layer/<lid>/zone")
+    def api_zone(rid: str, lid: str):
+        region = region_or_404(rid)
+        layer = layer_or_404(region, lid)
+        if not layer["kind"].startswith("habitat_mask_"):
+            raise ApiError(404, "unknown_layer", "The selected layer has no habitat bindings.")
+        modality = request.args.get("modality")
+        if modality not in region.entries:
+            raise ApiError(404, "unknown_modality", "Unknown measurement modality.")
+        bindings = []
+        for row in recorded_habitats(region):
+            label = _int_arg(row.get("mask_label_value"))
+            if row.get("method") == layer["method"] and label and row.get("zone_id"):
+                bindings.append(ZoneBinding(label, row["zone_id"], row.get("zone_name") or f"Label {label}"))
+        scope = ZoneScope(region.key, layer["method"], catalog.variant, tuple(bindings))
+        path = layout.stage_table_paths(catalog.output_root, "habitat_features", catalog.variant)["habitat_features"]
+
+        def lookup(key):
+            table = load_table(path)
+            if table is None:
+                raise RowLookupError("The recorded table is unavailable.")
+            return table.exact_row(ZONE_KEY, tuple(key[name] for name in ZONE_KEY))
+
+        try:
+            return jsonify(scope.select(request.args.get("label"), modality, lookup,
+                           visible_region=tuple(identity(region).values()), scrub_text=scrub))
+        except RowLookupError as error:
+            raise ApiError(422, "zone_selection", str(error)) from None
+
     def whole_row(region: layout.Region, modality: str) -> tuple[dict[str, str] | None, tuple[str, ...], str]:
         path = layout.stage_table_paths(catalog.output_root, "whole", catalog.variant)["whole_region"]
         table = load_table(path)

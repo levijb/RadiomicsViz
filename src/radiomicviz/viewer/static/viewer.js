@@ -13,6 +13,7 @@
     featureLayers: [], featureIndex: -1, lockedRange: null, statsCache: {}, readoutNames: {},
     wholeData: null, habitatData: null, loadToken: 0,
   };
+  const zoneSelection = createZoneSelection(document.getElementById("gl"));
 
   // ------------------------------------------------------------------ helpers
   function $(id) { return document.getElementById(id); }
@@ -205,7 +206,8 @@
     if (!window.niivue || !window.niivue.Niivue) throw new Error("the bundled NiiVue library did not load");
     const nv = new window.niivue.Niivue({
       backColor: [0, 0, 0, 1], show3Dcrosshair: true, isOrientationTextVisible: true,
-      isNearestInterpolation: true, crosshairColor: [1, 0.85, 0, 1], crosshairWidth: 0.5, isColorbar: true,
+      isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true,
+      crosshairColor: [1, 0.85, 0, 1], crosshairWidth: 0.5, isColorbar: true,
     });
     nv.attachToCanvas($("gl"));
     nv.setInterpolation(true);
@@ -239,6 +241,7 @@
     state.nv.updateGLVolume();
   }
   async function loadBackground() {
+    zoneSelection.setLayer(null);
     const layer = state.detail.layers.find((item) => item.id === $("c-background").value);
     if (!layer || !layer.available) { await removeVolume("background"); return; }
     const stats = await layerStats(layer);
@@ -248,6 +251,7 @@
     await loadMask();
     await loadHabitat();
     await loadFeature();
+    state.nv.createOnLocationChange();
   }
   async function loadMask() {
     const layer = state.detail.layers.find((item) => item.kind === "region_mask" && item.available);
@@ -256,6 +260,7 @@
     applyWindow(volume, 0.5, 1);
   }
   async function loadHabitat() {
+    zoneSelection.setLayer(null);
     const method = $("c-habitat").value;
     const kind = $("c-habitat-grid").value === "source" ? "habitat_mask_source_grid" : "habitat_mask_cropped";
     const layer = state.detail.layers.find((item) => item.kind === kind && item.method === method && item.available);
@@ -263,6 +268,13 @@
     if (!method || !layer) { await removeVolume("habitat"); return; }
     const volume = await addVolume("habitat", layer, { colormap: "gray", opacity: Number($("c-habitat-opacity").value), colorbarVisible: false });
     const zones = state.detail.habitat_index.filter((row) => row.method === method);
+    zoneSelection.setLayer({
+      viewer: state.nv, volume, url: layerUrl(layer) + "/zone",
+      modalities: state.detail.modalities.map(value => ({id: value, name: value})),
+      bindings: zones.filter(row => Number(row.mask_label_value) && row.zone_id).map(row => ({
+        label: Number(row.mask_label_value), zone_id: row.zone_id, name: row.zone_name,
+      })),
+    });
     const maxLabel = Math.max(1, ...zones.map((row) => Number(row.mask_label_value) || 0));
     const lut = { R: [], G: [], B: [], A: [], I: [], labels: [] };
     for (let value = 0; value <= maxLabel; value++) {
@@ -273,6 +285,7 @@
     }
     volume.setColormapLabel(lut);
     state.nv.updateGLVolume();
+    state.nv.createOnLocationChange();
     const legend = $("habitat-legend");
     for (let value = 1; value <= maxLabel; value++) {
       const swatch = el("i");
@@ -320,6 +333,7 @@
 
   // ------------------------------------------------------------------ region view
   async function openRegion(rid, keepTab) {
+    zoneSelection.setLayer(null);
     state.rid = rid;
     for (const item of document.querySelectorAll("#region-items li")) item.classList.toggle("selected", item.dataset.rid === rid);
     if (!keepTab) { state.pendingRid = null; selectTab("regions"); }

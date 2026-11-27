@@ -41,11 +41,16 @@ def server(exe, args, work):
             if process.poll() is None:
                 if os.name == "nt":
                     # pip's console-script launcher starts a child interpreter on Windows.
-                    subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                                   check=True, stdout=subprocess.DEVNULL)
+                    stopped = subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                                             capture_output=True, text=True)
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        stopped.check_returncode()
+                        raise
                 else:
                     process.terminate()
-                process.wait(timeout=10)
+                    process.wait(timeout=10)
 
 
 @contextmanager

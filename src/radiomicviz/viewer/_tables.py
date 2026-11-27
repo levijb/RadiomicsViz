@@ -22,6 +22,10 @@ _IMAGE_TYPE_PREFIXES = (
 _TABLE_LIMIT_BYTES = 1024 * 1024 * 1024
 
 
+class RowLookupError(ValueError):
+    """A recorded key cannot identify one CSV row."""
+
+
 def feature_parts(name: str) -> tuple[str, str, str] | None:
     """Split ``<image type>_<class>_<feature>``; ``None`` for non-feature columns."""
     if name.startswith("diagnostics_"):
@@ -90,6 +94,7 @@ class ColumnTable:
         self.n_rows = len(rows)
         self._rows = rows
         self._numeric: dict[str, np.ndarray] = {}
+        self._keys: dict[tuple[str, ...], dict[tuple[str, ...], list[int]]] = {}
         self._lock = threading.Lock()
 
     def text(self, name: str) -> list[str]:
@@ -126,6 +131,28 @@ class ColumnTable:
         values = self._rows[row_number]
         return {name: (values[position] if position < len(values) else "")
                 for name, position in self.index.items()}
+
+    def exact_row(self, columns: tuple[str, ...], key: tuple[str, ...]) -> dict[str, str]:
+        if len(columns) != len(key) or len(set(columns)) != len(columns):
+            raise RowLookupError("Invalid table row key.")
+        with self._lock:
+            index = self._keys.get(columns)
+            if index is None:
+                if any(self.fields.count(name) != 1 for name in columns):
+                    raise RowLookupError("Missing or repeated key column in the table.")
+                positions = [self.index[name] for name in columns]
+                index = {}
+                for number, row in enumerate(self._rows):
+                    if any(position >= len(row) for position in positions):
+                        raise RowLookupError("A table row is missing key cells.")
+                    index.setdefault(tuple(row[pos] for pos in positions), []).append(number)
+                self._keys[columns] = index
+        rows = index.get(key, [])
+        if not rows:
+            raise RowLookupError("No recorded row matches the selected key.")
+        if len(rows) != 1:
+            raise RowLookupError("Duplicate rows match the selected key.")
+        return self.row(rows[0])
 
 
 class TableStore:

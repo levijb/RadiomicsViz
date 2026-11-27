@@ -41,6 +41,8 @@ def main() -> None:
     help="Canonical regions_manifest.csv of the output tree to open.",
 )
 @click.option("--image", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Open a 3D image directly.")
+@click.option("--results", type=click.Path(exists=True, path_type=Path),
+              help="Open a version 1 results bundle directory or its results.json.")
 @click.option("--mask", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="Binary mask overlay. Repeat to add more masks.")
 @click.option("--labels", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -92,6 +94,7 @@ def main() -> None:
 def view_command(
     manifest_path: Path | None,
     image: Path | None,
+    results: Path | None,
     mask: tuple[Path, ...],
     labels: tuple[Path, ...],
     maps: tuple[Path, ...],
@@ -104,9 +107,9 @@ def view_command(
     verify_integrity: bool,
     blind: bool,
 ) -> None:
-    """Open an image with overlays or a November manifest."""
-    if (image is None) == (manifest_path is None):
-        raise click.UsageError("Choose exactly one of --image and --manifest.")
+    """Open an image with overlays, an indexed bundle, or a November manifest."""
+    if sum(source is not None for source in (image, manifest_path, results)) != 1:
+        raise click.UsageError("Choose exactly one of --image, --results, and --manifest.")
     if image is None and (mask or labels or maps):
         raise click.UsageError("Overlay options require --image.")
     try:
@@ -121,7 +124,7 @@ def view_command(
     try:
         run_server(
             manifest_path,
-            image=image, masks=mask, labels=labels, maps=maps,
+            image=image, masks=mask, labels=labels, maps=maps, results=results,
             host=host,
             port=port,
             open_browser=not no_browser,

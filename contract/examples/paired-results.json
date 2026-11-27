@@ -1,0 +1,45 @@
+{
+  "format": "radiomics-results",
+  "version": 1,
+  "run": {
+    "id": "synthetic-paired",
+    "producer": "synthetic-producer",
+    "producer_version": "1",
+    "protocol": {"id": "synthetic-brain", "version": "1"}
+  },
+  "artifacts": [
+    {
+      "id": "zone-features",
+      "role": "table",
+      "stage": "habitat-features",
+      "path": "tables/habitat_features.csv",
+      "row_key": ["subject_id", "session_id", "region_id", "method", "variant", "zone_id", "modality"]
+    }
+  ],
+  "regions": [
+    {
+      "subject": "sub-demo",
+      "session": "ses-01",
+      "roi": "lesion-01",
+      "artifacts": [
+        {"id": "t1", "role": "image", "modality": "T1", "space": "native", "path": "images/t1.nii.gz"},
+        {"id": "flair", "role": "image", "modality": "FLAIR", "space": "native", "path": "images/flair.nii.gz"},
+        {
+          "id": "zones",
+          "role": "labels",
+          "method": "fixed_k2",
+          "variant": "b32",
+          "space": "native",
+          "sources": ["t1", "flair"],
+          "path": "maps/zones.nii.gz",
+          "labels": {"0": "Background", "2": "Central"},
+          "zone_bindings": [{"mask_label_value": 2, "zone_id": "017"}]
+        }
+      ],
+      "table_rows": [
+        {"table": "zone-features", "source": "zones", "key": ["sub-demo", "ses-01", "lesion-01", "fixed_k2", "b32", "017", "T1"]},
+        {"table": "zone-features", "source": "zones", "key": ["sub-demo", "ses-01", "lesion-01", "fixed_k2", "b32", "017", "FLAIR"]}
+      ]
+    }
+  ]
+}

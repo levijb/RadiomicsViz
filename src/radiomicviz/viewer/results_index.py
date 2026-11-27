@@ -1,0 +1,442 @@
+"""Read version 1 results metadata and resolve paths and selectors within a bundle."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
+
+from flask import Response, jsonify, request, send_file
+
+from ._tables import RowLookupError
+from ._volumes import VolumeError
+from .catalog import CatalogError, stable_id
+from .inputs import overlaps, spatial_grid
+from .zones import ZONE_KEY, ZoneBinding, ZoneScope
+
+_VOLUMES = {"image", "mask", "labels", "map"}
+_REPORTS = {"recorded_qc", "summary", "provenance"}
+_MAX_RECORD = 16 * 1024 * 1024
+
+
+class ResultsIndexError(CatalogError):
+    """The index is structurally invalid."""
+
+
+class TableChoiceRequired(RowLookupError):
+    """The click matches selectors in more than one declared table."""
+
+
+def _require(condition, message):
+    if not condition:
+        raise ResultsIndexError("Results index: " + message)
+
+
+def _object(value, field):
+    _require(isinstance(value, dict), f"{field} must be an object.")
+    return value
+
+
+def _list(value, field):
+    _require(isinstance(value, list), f"{field} must be an array.")
+    return value
+
+
+def _text(value, field):
+    _require(isinstance(value, str) and bool(value.strip()), f"{field} must be a nonempty string.")
+    return value
+
+
+def _relative(value):
+    value = _text(value, "artifact path")
+    _require(not any(char in value for char in "\\:\0") and
+             all(part not in ("", ".", "..") for part in value.split("/")),
+             "artifact paths must be contained relative paths using forward slashes.")
+    return value
+
+
+def _contained(root, relative):
+    try:
+        path = (root / relative).resolve()
+    except (OSError, RuntimeError, ValueError):
+        raise ResultsIndexError("Results index: artifact path cannot be resolved.") from None
+    _require(path.is_relative_to(root), "artifact path resolves outside the bundle.")
+    return path
+
+
+@dataclass(frozen=True)
+class Artifact:
+    id: str
+    role: str
+    relative: str | None
+    sources: tuple[str, ...]
+    fields: dict
+    labels: dict[str, str]
+    bindings: tuple[ZoneBinding, ...]
+
+    @property
+    def frames(self):
+        return self.fields.get("frames", 1)
+
+    def display_name(self, scrub_text):
+        if "name" in self.fields:
+            return scrub_text(self.fields["name"])
+        return self.fields.get("modality") or scrub_text(self.id)
+
+
+def _artifacts(records, root):
+    result = {}
+    for fields in _list(records, "artifacts"):
+        fields = _object(fields, "artifact")
+        aid = _text(fields.get("id"), "artifact id")
+        role = _text(fields.get("role"), "artifact role")
+        for field in ("name", "modality", "method", "variant"):
+            if field in fields:
+                _text(fields[field], "artifact " + field)
+        _require(aid not in result, "duplicate artifact ID within its scope.")
+        relative = None
+        has_path, has_external = "path" in fields, "external" in fields
+        _require(not (has_path and has_external), "an artifact cannot have both path and external.")
+        if role in _VOLUMES | _REPORTS | {"table"}:
+            _require(has_path or has_external, "a known artifact role requires a locator.")
+        if has_path:
+            relative = _relative(fields["path"])
+            _contained(root, relative)
+        if has_external:
+            locator = _object(fields["external"], "external locator")
+            _text(locator.get("root"), "external root")
+            _relative(locator.get("path"))
+        _require(not ("source" in fields and "sources" in fields), "use source or sources for an artifact.")
+        sources = [fields["source"]] if "source" in fields else _list(fields.get("sources", []), "sources")
+        sources = tuple(_text(source, "source ID") for source in sources)
+        _require(len(set(sources)) == len(sources), "duplicate source reference.")
+        labels, bindings = {}, []
+        if role in _VOLUMES:
+            _text(fields.get("space"), "volume space")
+            frames = fields.get("frames", 1)
+            _require(type(frames) is int and frames > 0, "frames must be a positive integer.")
+        if role == "image":
+            _text(fields.get("modality"), "image modality")
+        if role == "labels":
+            labels = _object(fields.get("labels", {}), "labels")
+            _require(all(re.fullmatch(r"-?(0|[1-9][0-9]*)", key) and isinstance(value, str)
+                         for key, value in labels.items()), "labels must map integer strings to names.")
+            for item in _list(fields.get("zone_bindings", []), "zone_bindings"):
+                item = _object(item, "zone binding")
+                label = item.get("mask_label_value")
+                _require(type(label) is int and label != 0, "a zone binding needs a nonzero integer label.")
+                zone = _text(item.get("zone_id"), "zone ID")
+                bindings.append(ZoneBinding(label, zone, labels.get(str(label), f"Label {label}")))
+            if bindings:
+                _text(fields.get("method"), "label method")
+                _text(fields.get("variant"), "label variant")
+        result[aid] = Artifact(aid, role, relative, sources, fields, labels, tuple(bindings))
+    return result
+
+
+def _check_sources(artifacts):
+    pending = {aid: set(artifact.sources) for aid, artifact in artifacts.items()}
+    _require(all(deps <= artifacts.keys() for deps in pending.values()), "dangling artifact reference.")
+    try:
+        TopologicalSorter(pending).prepare()
+    except CycleError:
+        raise ResultsIndexError("Results index: cyclic artifact references.") from None
+    for artifact in artifacts.values():
+        if "frame_map" not in artifact.fields:
+            continue
+        mapping = _object(artifact.fields["frame_map"], "frame map")
+        driver = _text(mapping.get("source"), "frame map source")
+        _require(driver in artifact.sources and artifacts[driver].role == "image",
+                 "frame map driver must be a declared source image.")
+        frames = _list(mapping.get("overlay_frame_by_source_frame"), "frame mapping")
+        _require(len(frames) == artifacts[driver].frames and
+                 all(item is None or type(item) is int and 0 <= item < artifact.frames for item in frames),
+                 "frame mapping length or indices do not match declared frames.")
+
+
+@dataclass(frozen=True)
+class Selector:
+    table: Artifact
+    source: str
+    key: dict[str, str]
+
+    def read(self, index, tables):
+        path = index.path(self.table)
+        table = tables.get(path) if path is not None else None
+        if table is None:
+            raise RowLookupError("The recorded table is unavailable.")
+        return table.exact_row(tuple(self.key), tuple(self.key.values()))
+
+
+@dataclass(frozen=True)
+class Region:
+    key: tuple[str, str, str]
+    artifacts: dict[str, Artifact]
+    selectors: tuple[Selector, ...]
+
+    def zone_selectors(self, artifact, key):
+        return (item for item in self.selectors if item.source == artifact.id and
+                all(item.key.get(name) == value for name, value in key.items()))
+
+
+class ResultsIndex:
+    def __init__(self, path: Path):
+        self.root = (path if path.is_dir() else path.parent).resolve()
+        _require(path.is_dir() or path.name == "results.json", "expected a results folder or results.json.")
+        index = _contained(self.root, "results.json")
+        try:
+            _require(index.stat().st_size <= _MAX_RECORD, "index exceeds the size limit.")
+            data = json.loads(index.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError) as exc:
+            if isinstance(exc, ResultsIndexError):
+                raise
+            raise ResultsIndexError("Results index: cannot read results.json as JSON.") from None
+        data = _object(data, "index")
+        _require(data.get("format") == "radiomics-results" and type(data.get("version")) is int and
+                 data["version"] == 1, "unsupported format or version.")
+        run = _object(data.get("run"), "run")
+        self.run = {key: _text(run.get(key), "run " + key) for key in ("id", "producer", "producer_version")}
+        protocol = _object(run.get("protocol"), "protocol")
+        self.run["protocol"] = {key: _text(protocol.get(key), "protocol " + key) for key in ("id", "version")}
+        self.artifacts = _artifacts(data.get("artifacts", []), self.root)
+        _check_sources(self.artifacts)
+        row_keys = {}
+        for artifact in self.artifacts.values():
+            if artifact.role == "table":
+                fields = tuple(_text(value, "row_key column") for value in _list(
+                    artifact.fields.get("row_key"), "row_key"))
+                _require(bool(fields) and len(set(fields)) == len(fields), "row_key must contain unique columns.")
+                row_keys[artifact.id] = fields
+        self.regions = {}
+        for value in _list(data.get("regions"), "regions"):
+            entry = _object(value, "region")
+            key = tuple(_text(entry.get(field), field) for field in ("subject", "session", "roi"))
+            rid = stable_id(*key, length=24)
+            _require(rid not in self.regions, "duplicate subject/session/ROI.")
+            artifacts = _artifacts(entry.get("artifacts"), self.root)
+            _check_sources(artifacts)
+            selectors = []
+            for item in _list(entry.get("table_rows", []), "table_rows"):
+                item = _object(item, "table selector")
+                table = _text(item.get("table"), "selector table")
+                source = _text(item.get("source"), "selector source")
+                _require(table in row_keys and source in artifacts, "table selector has an unknown table or source.")
+                columns = row_keys[table]
+                values = _list(item.get("key"), "selector key")
+                _require(len(values) == len(columns) and all(isinstance(value, str) for value in values),
+                         "selector key must supply one string per key column.")
+                by_name = dict(zip(columns, values))
+                _require(tuple(by_name.get(field) for field in ZONE_KEY[:3]) == key,
+                         "table selector key does not belong to its region.")
+                if artifacts[source].bindings:
+                    _require(set(ZONE_KEY) <= by_name.keys(), "a zone table needs every zone key column.")
+                selectors.append(Selector(self.artifacts[table], source, by_name))
+            self.regions[rid] = Region(key, artifacts, tuple(selectors))
+
+    def path(self, artifact):
+        return _contained(self.root, artifact.relative) if artifact.relative is not None else None
+
+    def availability(self, artifact):
+        if artifact.role not in _VOLUMES | _REPORTS | {"table"}:
+            return "unsupported role"
+        if artifact.relative is None:
+            return "external root unbound"
+        if artifact.role in _VOLUMES and artifact.frames != 1:
+            return "volume requires frame navigation"
+        try:
+            path = self.path(artifact)
+        except ResultsIndexError:
+            return "path outside bundle"
+        return "present" if path.is_file() else "missing"
+
+
+def _indexed_text_scrubber(regions, visible_keys):
+    """Build a scrubber for free text containing recorded region identifiers."""
+    role_index = {"subject": 0, "session": 1, "roi": 2, "region": 2}
+    scoped_aliases = {region.key: visible_keys[rid] for rid, region in regions.items()}
+    replacements = {}
+    aliases_by_role = ({}, {}, {})
+    for rid in sorted(regions):
+        for slot, (original, alias) in enumerate(zip(regions[rid].key, visible_keys[rid])):
+            replacements.setdefault(original, alias)
+            aliases_by_role[slot].setdefault(original, alias)
+
+    # Consider letters and digits part of a token. Allow separators such as
+    # underscores in paths, while keeping T1 and 017 intact when the ID is 1.
+    start, end = r"(?<![^\W_])", r"(?![^\W_])"
+    identifiers = "|".join(map(re.escape, sorted(replacements, key=len, reverse=True)))
+    token = re.compile(rf"{start}(?:{identifiers}){end}")
+    scope = re.compile(start + r"[ \t]*/[ \t]*".join([f"({identifiers})"] * 3) + end)
+    tagged = re.compile(
+        rf"{start}(?i:(subject|session|roi|region)(?:[ _]id)?)"
+        rf"(?:[ \t]*[:=#][ \t]*|[ \t]+)[\"']?({identifiers})(?![^\W_]|\.\d)"
+    )
+
+    def scrub_for(rid=None):
+        key = regions[rid].key if rid is not None else None
+        aliases = visible_keys[rid] if rid is not None else ()
+        local = dict(zip(key, aliases)) if key is not None else {}
+
+        def scrub(value):
+            text = str(value)
+            # A bare number is ambiguous in prose. Replace it only in a
+            # recorded subject/session/ROI path or after an explicit ID label.
+            references = {}
+            for match in tagged.finditer(text):
+                role, identifier = match.groups()
+                slot = role_index[role.lower()]
+                alias = aliases[slot] if key and key[slot] == identifier else aliases_by_role[slot].get(identifier)
+                if alias is not None:
+                    references[match.span(2)] = alias
+            for match in scope.finditer(text):
+                region_aliases = scoped_aliases.get(match.groups())
+                if region_aliases is not None:
+                    for group, alias in enumerate(region_aliases, start=1):
+                        references[match.span(group)] = alias
+
+            def replace(match):
+                identifier = match[0]
+                if match.span() in references:
+                    return references[match.span()]
+                return identifier if identifier.isdecimal() else local.get(identifier, replacements[identifier])
+
+            return token.sub(replace, text)
+
+        return scrub
+
+    return scrub_for
+
+
+def register_results(app, index, volumes, tables, *, blind):
+    """Expose only declared, region-scoped artifact IDs through the shared server."""
+    visible_keys = {
+        rid: tuple("R-" + stable_id(*region.key[:i])[:6] for i in (1, 2, 3)) if blind else region.key
+        for rid, region in index.regions.items()
+    }
+    scrub_for = _indexed_text_scrubber(index.regions, visible_keys) if blind and index.regions else lambda _rid=None: str
+
+    region_layers = {
+        rid: {stable_id(rid, artifact.id): artifact for artifact in region.artifacts.values()}
+        for rid, region in index.regions.items()
+    }
+    run_artifacts = {stable_id("run", item.id): item for item in index.artifacts.values()}
+
+    def describe(lid, artifact, rid=None):
+        scrub = scrub_for(rid)
+        selectors = index.regions[rid].selectors if rid is not None else ()
+        modalities = sorted({item.key["modality"] for item in selectors
+                             if item.source == artifact.id and "modality" in item.key})
+        scientific_fields = {field: artifact.fields.get(field) for field in ("modality", "method", "variant")}
+        return {
+            "id": lid, "name": artifact.display_name(scrub),
+            "role": artifact.role if artifact.role in _VOLUMES | _REPORTS | {"table"} else scrub(artifact.role),
+            **scientific_fields, "availability": index.availability(artifact),
+            "labels": {label: scrub(name) for label, name in artifact.labels.items()},
+            "bindings": [binding.public(scrub) for binding in artifact.bindings],
+            "measurement_modalities": [{"id": modality, "name": modality} for modality in modalities],
+        }
+
+    @app.get("/api/results")
+    def results():
+        scrub = scrub_for()
+        run = {**index.run, "id": scrub(index.run["id"]), "producer": scrub(index.run["producer"])}
+        protocol = index.run["protocol"]
+        run["protocol"] = {**protocol, "id": scrub(protocol["id"])}
+        return jsonify(run=run, artifacts=[
+            describe(lid, artifact) for lid, artifact in run_artifacts.items()
+        ], regions=[
+            {"id": rid, "key": visible_keys[rid], "layers": [
+                describe(lid, artifact, rid) for lid, artifact in layers.items()
+            ]}
+            for rid, layers in region_layers.items()
+        ])
+
+    @app.get("/api/results/<rid>/layer/<lid>")
+    def result_layer(rid, lid):
+        artifact = region_layers.get(rid, {}).get(lid)
+        if artifact is None or artifact.role not in _VOLUMES:
+            return jsonify(message="Unknown volume artifact."), 404
+        availability = index.availability(artifact)
+        if availability != "present":
+            return jsonify(message=availability), 404
+        path = index.path(artifact)
+        grid = spatial_grid(path)
+        background_id = request.args.get("background")
+        if background_id:
+            background = region_layers[rid].get(background_id)
+            if (background is None or background.role != "image" or
+                    index.availability(background) != "present" or
+                    artifact.fields["space"] != background.fields["space"] or
+                    (artifact.sources and background.id not in artifact.sources)):
+                raise VolumeError("space", "The layer has no common declared space with this image.")
+            mapping = artifact.fields.get("frame_map")
+            if mapping and (mapping["source"] != background.id or mapping["overlay_frame_by_source_frame"] != [0]):
+                raise VolumeError("frame", "The layer is unavailable for this source frame.")
+            other = spatial_grid(index.path(background))
+            if grid[2] != other[2] or not overlaps(grid, other):
+                raise VolumeError("space", "The layer has incompatible units or disjoint physical extents.")
+        kind, payload, _ = volumes.layer(path, expected_geometry=grid[0], label_map=artifact.role == "labels")
+        return send_file(payload, mimetype="application/octet-stream", conditional=False) if kind == "file" else (
+            Response(payload, mimetype="application/octet-stream")
+        )
+
+    @app.get("/api/results/<rid>/layer/<lid>/zone")
+    def result_zone(rid, lid):
+        artifact = region_layers.get(rid, {}).get(lid)
+        if artifact is None or artifact.role != "labels" or index.availability(artifact) != "present":
+            return jsonify(message="The selected label layer is unavailable."), 404
+        region = index.regions[rid]
+        scrub = scrub_for(rid)
+        modality = request.args.get("modality")
+        requested_table = request.args.get("table")
+        scope = ZoneScope(region.key, artifact.fields.get("method", ""), artifact.fields.get("variant", ""),
+                          artifact.bindings)
+        context = {}
+
+        def lookup(key):
+            matches = {}
+            for selector in region.zone_selectors(artifact, key):
+                matches.setdefault(stable_id("run", selector.table.id), []).append(selector)
+            if not matches:
+                raise RowLookupError("No recorded row selector matches the selected key.")
+            names = {tid: selectors[0].table.display_name(scrub) for tid, selectors in matches.items()}
+            choices = {}
+            for tid, name in sorted(names.items(), key=lambda item: (item[1], item[0])):
+                label = f"{name} ({tid})" if list(names.values()).count(name) > 1 else name
+                choices[tid] = {"id": tid, "name": label}
+            context["tables"] = list(choices.values())
+            if requested_table is None and len(choices) > 1:
+                raise TableChoiceRequired("Choose a table for the selected zone.")
+            selected = requested_table if requested_table is not None else next(iter(choices))
+            if selected not in matches:
+                raise RowLookupError("The selected table has no recorded row selector for this key.")
+            context["table"] = choices[selected]
+            selectors = matches[selected]
+            if len(selectors) != 1:
+                raise RowLookupError("Multiple recorded row selectors match the selected key in this table.")
+            return selectors[0].read(index, tables)
+
+        try:
+            selection = scope.select(request.args.get("label"), modality, lookup,
+                                     visible_region=visible_keys[rid], scrub_text=scrub)
+            return jsonify(**selection, **context)
+        except TableChoiceRequired as error:
+            return jsonify(message=str(error), **context), 409
+        except (RowLookupError, ResultsIndexError) as error:
+            return jsonify(message=scrub(error), **context), 422
+
+    @app.get("/api/results/report/<rid>/<lid>")
+    def result_report(rid, lid):
+        records = run_artifacts if rid == "run" else region_layers.get(rid, {})
+        artifact = records.get(lid)
+        if blind or artifact is None or artifact.role not in _REPORTS or index.availability(artifact) != "present":
+            return jsonify(message="Recorded report is unavailable."), 404
+        path = index.path(artifact)
+        try:
+            if path.stat().st_size <= _MAX_RECORD:
+                return jsonify(text=path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            pass
+        return jsonify(message="Recorded report cannot be read or exceeds the size limit."), 422

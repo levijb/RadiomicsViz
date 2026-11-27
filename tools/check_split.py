@@ -21,6 +21,8 @@ OWNED = {
     "viewer/templates/direct.html", "viewer/static/viewer.js", "viewer/static/viewer.css",
     "viewer/static/direct.js", "viewer/static/vendor/niivue/LICENSE",
     "viewer/static/vendor/niivue/VENDOR.json", "viewer/static/vendor/niivue/niivue.umd.js",
+    "viewer/results_index.py", "viewer/zones.py", "viewer/static/results.js",
+    "viewer/static/zone_selection.js", "viewer/templates/results.html", "viewer/templates/zone_selection.html",
 }
 
 
@@ -79,7 +81,7 @@ def check_migrations(exe, work, env):
             print(f"Exit {result.returncode}, empty stdout, correct replacement, unchanged tree")
 
 
-def viewer_wheel():
+def check_installed_wheel(check):
     if sys.version_info[:2] != (3, 10):
         raise SystemExit("Run the controller with Python 3.10.")
     sys.path.insert(0, str(TESTS))  # Fixture helpers for the controller only.
@@ -90,7 +92,7 @@ def viewer_wheel():
     env.update(PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1", PIP_DISABLE_PIP_VERSION_CHECK="1",
                PYTHONUTF8="1")
     controller = Path(sys.executable)
-    with tempfile.TemporaryDirectory(prefix="radiomicsviz-m1-") as temp:
+    with tempfile.TemporaryDirectory(prefix="radiomicsviz-" + check + "-") as temp:
         work = Path(temp).resolve()
         assert not work.is_relative_to(ROOT), "Use a temporary directory outside the checkout."
         build = work / "dist"
@@ -108,11 +110,14 @@ def viewer_wheel():
         run([python, "-I", TESTS / "acceptance/probe.py"], cwd=work, env=env)
         run([exe, "--help"], cwd=work, env=env)
         run([python, "-m", "radiomicviz", "view", "--help"], cwd=work, env=env)
-        check_migrations(exe, work, env)
-        run([controller, TESTS / "acceptance/browser.py", exe], cwd=work, env=env)
-        # The viewer and browser proof above runs before installing any test-only dependencies.
-        run([*pip, "pytest>=7.4"], cwd=work, env=env)
-        run([python, "-m", "pytest", "-q", "-ra", *sorted(TESTS.glob("test_viewer_*.py"))], cwd=work, env=env)
+        if check == "zone-click":
+            run([controller, TESTS / "acceptance/zone_click.py", exe], cwd=work, env=env)
+        else:
+            check_migrations(exe, work, env)
+            run([controller, TESTS / "acceptance/browser.py", exe], cwd=work, env=env)
+            # The viewer and browser proof above runs before installing any test-only dependencies.
+            run([*pip, "pytest>=7.4"], cwd=work, env=env)
+            run([python, "-m", "pytest", "-q", "-ra", *sorted(TESTS.glob("test_viewer_*.py"))], cwd=work, env=env)
         destination = ROOT / "dist" / wheel.name
         destination.parent.mkdir(exist_ok=True)
         shutil.copyfile(wheel, destination)
@@ -123,6 +128,5 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled.")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=["viewer-wheel"])
-    parser.parse_args()
-    viewer_wheel()
+    parser.add_argument("check", choices=["viewer-wheel", "zone-click"])
+    check_installed_wheel(parser.parse_args().check)

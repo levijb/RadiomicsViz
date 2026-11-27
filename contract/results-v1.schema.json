@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Radiomics results index, version 1",
+  "type": "object",
+  "required": ["format", "version", "run", "regions"],
+  "properties": {
+    "format": {"const": "radiomics-results"},
+    "version": {"const": 1},
+    "run": {
+      "type": "object",
+      "required": ["id", "producer", "producer_version", "protocol"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "producer": {"$ref": "#/$defs/name"},
+        "producer_version": {"$ref": "#/$defs/name"},
+        "protocol": {
+          "type": "object",
+          "required": ["id", "version"],
+          "properties": {
+            "id": {"$ref": "#/$defs/name"},
+            "version": {"$ref": "#/$defs/name"}
+          }
+        }
+      }
+    },
+    "artifacts": {"$ref": "#/$defs/artifacts"},
+    "regions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["subject", "session", "roi", "artifacts"],
+        "properties": {
+          "subject": {"$ref": "#/$defs/name"},
+          "session": {"$ref": "#/$defs/name"},
+          "roi": {"$ref": "#/$defs/name"},
+          "artifacts": {"$ref": "#/$defs/artifacts"},
+          "table_rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["table", "source", "key"],
+              "properties": {
+                "table": {"$ref": "#/$defs/name"},
+                "source": {"$ref": "#/$defs/name"},
+                "key": {"type": "array", "items": {"type": "string"}}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "minLength": 1},
+    "artifacts": {"type": "array", "items": {"$ref": "#/$defs/artifact"}},
+    "artifact": {
+      "type": "object",
+      "required": ["id", "role"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "name": {"$ref": "#/$defs/name"},
+        "role": {"$ref": "#/$defs/name"},
+        "path": {"type": "string", "minLength": 1, "description": "Bundle-relative path with forward slashes."},
+        "external": {
+          "type": "object",
+          "required": ["root", "path"],
+          "properties": {
+            "root": {"$ref": "#/$defs/name"},
+            "path": {"type": "string", "minLength": 1}
+          }
+        },
+        "source": {"$ref": "#/$defs/name"},
+        "sources": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "space": {"$ref": "#/$defs/name"},
+        "modality": {"$ref": "#/$defs/name"},
+        "method": {"$ref": "#/$defs/name"},
+        "variant": {"$ref": "#/$defs/name"},
+        "frames": {"type": "integer", "minimum": 1, "default": 1},
+        "frame_map": {
+          "type": "object",
+          "required": ["source", "overlay_frame_by_source_frame"],
+          "description": "A static overlay restricted to one frame declares frames=1 and maps only the chosen source frame to 0. Other entries are null.",
+          "properties": {
+            "source": {"$ref": "#/$defs/name"},
+            "overlay_frame_by_source_frame": {
+              "type": "array",
+              "items": {"type": ["integer", "null"], "minimum": 0}
+            }
+          }
+        },
+        "row_key": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "zone_bindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["mask_label_value", "zone_id"],
+            "properties": {
+              "mask_label_value": {"type": "integer", "not": {"const": 0}},
+              "zone_id": {"$ref": "#/$defs/name"}
+            }
+          }
+        }
+      },
+      "allOf": [
+        {"not": {"required": ["source", "sources"]}},
+        {"not": {"required": ["path", "external"]}},
+        {
+          "if": {"properties": {"role": {"enum": ["image", "mask", "labels", "map", "table", "recorded_qc", "summary", "provenance"]}}},
+          "then": {"anyOf": [{"required": ["path"]}, {"required": ["external"]}]}
+        },
+        {
+          "if": {"properties": {"role": {"enum": ["image", "mask", "labels", "map"]}}},
+          "then": {"required": ["space"]}
+        },
+        {"if": {"properties": {"role": {"const": "image"}}}, "then": {"required": ["modality"]}},
+        {"if": {"properties": {"role": {"const": "table"}}}, "then": {"required": ["row_key"]}},
+        {
+          "if": {"required": ["zone_bindings"], "properties": {"zone_bindings": {"minItems": 1}}},
+          "then": {"required": ["method", "variant"]}
+        }
+      ]
+    }
+  }
+}
