@@ -40,7 +40,8 @@ def main() -> None:
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Canonical regions_manifest.csv of the output tree to open.",
 )
-@click.option("--image", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Open a 3D image directly.")
+@click.option("--image", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+              help="Open a 3D image or a 4D NIfTI sequence directly.")
 @click.option("--results", type=click.Path(exists=True, path_type=Path),
               help="Open a version 1 results bundle directory or its results.json.")
 @click.option("--mask", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),

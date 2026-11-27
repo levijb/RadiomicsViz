@@ -5,6 +5,7 @@
   const canvas = get("gl");
   const picker = createZoneSelection(canvas);
   const regions = get("results-region"), images = get("results-image"), overlays = get("results-overlay");
+  const rois = get("results-roi"), independent = get("independent-overlay");
   const refresh = get("results-rescan"), message = get("results-message");
   const reports = new Set(["recorded_qc", "summary", "provenance"]);
   const blind = document.body.dataset.blind === "true";
@@ -14,6 +15,8 @@
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
   });
+  const renderer = createFrameRenderer(nv, names, get("readout"));
+  const nav = createFrameNavigation(nv, () => renderVolumes());
 
   async function request(url) {
     const response = await fetch(url);
@@ -65,41 +68,70 @@
     return "/api/results/" + region.id + "/layer/" + layer.id;
   }
 
-  async function draw(layer, background) {
-    const url = layerUrl(layer) + (background ? "?background=" + background.id : "");
-    const bytes = await (await request(url)).arrayBuffer();
-    const color = {image: "gray", labels: "warm", mask: "red", map: "viridis"};
-    const volume = await nv.addVolumeFromUrl({url: bytes, name: "artifact.nii", colormap: color[layer.role],
-      opacity: background ? 0.65 : 1, colorbarVisible: false});
-    names.set(volume.id, layer.name);
-    if (layer.role === "labels" || layer.role === "mask") {
-      volume.cal_min = 0.5;
-      volume.cal_max = Math.max(1, volume.global_max);
-      nv.updateGLVolume();
-    }
-    nv.createOnLocationChange();
-    return volume;
+  function draw(render, layer, frame, background = null) {
+    const query = "?revision=" + layer.revision + (background
+      ? "&background=" + background.id + "&source_frame=" + frame + "&source_revision=" + background.revision
+      : "&frame=" + frame);
+    return render.load(layer, layerUrl(layer) + query, Boolean(background));
   }
 
   async function renderVolumes() {
+    const render = renderer.next();
     picker.setLayer(null);
-    for (const volume of nv.volumes.slice()) nv.removeVolume(volume);
-    names.clear();
-    get("readout").textContent = "";
     get("results-legend").textContent = "";
-    if (!region) return;
-    const image = region.layers.find(layer => layer.id === images.value);
-    const overlay = region.layers.find(layer => layer.id === overlays.value);
-    const background = image?.availability === "present" ? image : null;
-    if (background) await draw(background);
-    if (image && !background) message.textContent = image.name + " — " + image.availability;
-    if (!overlay) return;
-    if (overlay.availability !== "present") {
-      message.textContent = overlay.name + " — " + overlay.availability;
-      return;
+    message.textContent = "";
+    const layers = region?.layers || [];
+    const selectedImage = layers.find(layer => layer.id === images.value);
+    const image = selectedImage?.availability === "present" ? selectedImage : null;
+    const overlay = layers.find(layer => layer.id === overlays.value);
+    const roi = layers.find(layer => layer.id === rois.value);
+    const solo = overlay?.sequence && independent.checked;
+    const driver = solo ? overlay : image || overlay;
+    get("independent-control").hidden = !image || !overlay?.sequence;
+    if (selectedImage && !image) message.textContent = selectedImage.name + " — " + selectedImage.availability;
+    const frame = nav.choose(driver);
+    nav.pending();
+    const drawn = [];
+    let label;
+    try {
+      if (driver && driver.availability !== "present") {
+        throw new Error(driver.name + " — " + driver.availability);
+      }
+      if (driver) drawn.push(await draw(render, driver, frame));
+      if (!render.current()) return;
+      for (const layer of [!solo && image && roi !== overlay ? roi : null, overlay]) {
+        if (!layer) continue;
+        if (layer === driver) {
+          if (layer.role === "labels") label = drawn[0];
+          continue;
+        }
+        if (layer.availability !== "present") {
+          message.textContent = layer.name + " — " + layer.availability;
+          continue;
+        }
+        const mapping = layer.frame_map?.source === image.id ? layer.frame_map.overlay_frame_by_source_frame : null;
+        if (mapping && mapping[frame] === null) {
+          message.textContent = "No overlay for this frame.";
+          continue;
+        }
+        if (!mapping && (layer.sequence || layer.frame_map)) {
+          message.textContent = "No declared frame correspondence. Inspect this layer independently.";
+          continue;
+        }
+        const item = await draw(render, layer, frame, image);
+        if (!render.current()) return;
+        drawn.push(item);
+        if (layer.role === "labels") label = item;
+      }
+    } catch (error) {
+      if (!render.current()) return;
+      message.textContent = error.message;
     }
-    const volume = await draw(overlay, background);
-    if (overlay.role !== "labels") return;
+    if (!render.commit(drawn)) return;
+    if (driver && !drawn.length) nav.failed();
+    else nav.display(frame);
+    if (!label) return;
+    const volume = label.volume;
     const labels = new Map(Object.entries(overlay.labels));
     if (!labels.size) {
       for (const label of volume.img) {
@@ -108,8 +140,18 @@
       }
     }
     get("results-legend").textContent = [...labels].map(([label, name]) => name ? label + " " + name : "Label " + label).join(" · ");
+    const source = image && overlay !== driver ? {id: image.id, frame, revision: image.revision} : null;
     picker.setLayer({viewer: nv, volume, url: layerUrl(overlay) + "/zone", bindings: overlay.bindings,
-      modalities: overlay.measurement_modalities});
+      modalities: overlay.measurement_modalities, source});
+  }
+
+  function chooseRois(defaultRoi) {
+    const image = region?.layers.find(layer => layer.id === images.value);
+    const choices = image?.sequence ? region.layers.filter(layer => layer.role === "mask" &&
+      !layer.sequence && layer.sources.includes(image.id) && !layer.frame_map && layer.availability === "present") : [];
+    options(rois, choices, "None");
+    if (defaultRoi && !rois.value && choices.length) rois.value = choices[0].id;
+    get("results-roi-control").hidden = !choices.length;
   }
 
   function chooseRegion() {
@@ -120,6 +162,7 @@
     options(overlays, layers.filter(layer => ["labels", "mask", "map"].includes(layer.role)), "None");
     if (!images.value) images.value = (sources.find(layer => layer.modality === "T1" && layer.availability === "present")
       || sources.find(layer => layer.availability === "present"))?.id || "";
+    chooseRois(true);
     listFiles();
   }
 
@@ -137,7 +180,8 @@
         regions.replaceChildren(...results.regions.map(item => new Option(item.key.join(" / "), item.id)));
         if (results.regions.some(item => item.id === prior)) regions.value = prior;
       }
-      if (change !== "layer") chooseRegion();
+      independent.checked = false;
+      chooseRegion();
       await renderVolumes();
     } catch (error) {
       message.textContent = error.message;
@@ -147,8 +191,17 @@
   }
 
   regions.addEventListener("change", () => update("region"));
-  images.addEventListener("change", () => update("layer"));
-  overlays.addEventListener("change", () => update("layer"));
+  images.addEventListener("change", () => {
+    independent.checked = false;
+    chooseRois(true);
+    renderVolumes();
+  });
+  overlays.addEventListener("change", () => {
+    independent.checked = false;
+    renderVolumes();
+  });
+  rois.addEventListener("change", () => renderVolumes());
+  independent.addEventListener("change", () => renderVolumes());
   refresh.addEventListener("click", () => update("refresh"));
   try {
     await nv.attachToCanvas(canvas);

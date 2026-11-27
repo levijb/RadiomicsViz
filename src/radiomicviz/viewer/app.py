@@ -239,13 +239,13 @@ def build_app(
     if image is not None:
         from radiomicviz.viewer.inputs import register_direct_files
 
-        register_direct_files(app, volumes, image, masks, labels, maps, blind=blind)
+        register_direct_files(app, volumes, image, masks, labels, maps, blind=blind, cache_mb=cache_mb)
         return app
 
     if results is not None:
         from radiomicviz.viewer.results_index import ResultsIndex, register_results
 
-        register_results(app, ResultsIndex(results), volumes, tables, blind=blind)
+        register_results(app, ResultsIndex(results), volumes, tables, blind=blind, cache_mb=cache_mb)
         return app
 
     # ------------------------------------------------------------------ helpers

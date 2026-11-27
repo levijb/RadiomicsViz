@@ -10,10 +10,11 @@ from pathlib import Path
 
 from flask import Response, jsonify, request, send_file
 
+from ._frames import FrameStore, frame_metadata, frame_number
 from ._tables import RowLookupError
 from ._volumes import VolumeError
 from .catalog import CatalogError, stable_id
-from .inputs import overlaps, spatial_grid
+from .inputs import _inspect_source, overlaps
 from .zones import ZONE_KEY, ZoneBinding, ZoneScope
 
 _VOLUMES = {"image", "mask", "labels", "map"}
@@ -79,6 +80,12 @@ class Artifact:
     @property
     def frames(self):
         return self.fields.get("frames", 1)
+
+    @property
+    def frame_source(self):
+        if mapping := self.fields.get("frame_map"):
+            return mapping["source"]
+        return self.sources[0] if len(self.sources) == 1 else None
 
     def display_name(self, scrub_text):
         if "name" in self.fields:
@@ -243,8 +250,6 @@ class ResultsIndex:
             return "unsupported role"
         if artifact.relative is None:
             return "external root unbound"
-        if artifact.role in _VOLUMES and artifact.frames != 1:
-            return "volume requires frame navigation"
         try:
             path = self.path(artifact)
         except ResultsIndexError:
@@ -309,8 +314,9 @@ def _indexed_text_scrubber(regions, visible_keys):
     return scrub_for
 
 
-def register_results(app, index, volumes, tables, *, blind):
+def register_results(app, index, volumes, tables, *, blind, cache_mb):
     """Expose only declared, region-scoped artifact IDs through the shared server."""
+    frames = FrameStore(cache_mb)
     visible_keys = {
         rid: tuple("R-" + stable_id(*region.key[:i])[:6] for i in (1, 2, 3)) if blind else region.key
         for rid, region in index.regions.items()
@@ -323,16 +329,62 @@ def register_results(app, index, volumes, tables, *, blind):
     }
     run_artifacts = {stable_id("run", item.id): item for item in index.artifacts.values()}
 
+    def inspect(artifact):
+        grid, revision = _inspect_source(index.path(artifact))
+        if artifact.frames != grid.frames:
+            raise VolumeError("frame", "Declared frame count differs from the NIfTI header.")
+        return grid, revision
+
+    def paired_frame(rid, artifact, grid, background_id):
+        background = region_layers[rid].get(background_id)
+        if (background is None or background.role != "image" or
+                index.availability(background) != "present" or
+                artifact.fields["space"] != background.fields["space"] or
+                (artifact.sources and background.id not in artifact.sources)):
+            raise VolumeError("space", "The layer has no common declared space with this image.")
+        other, revision = inspect(background)
+        if request.args.get("source_revision", revision) != revision:
+            raise VolumeError("changed", "Source geometry changed. Refresh files before viewing this frame.")
+        if (grid.series or other.series) and background.id not in artifact.sources:
+            raise VolumeError("space", "The overlay has no declared source image for this sequence.")
+        if grid.units != other.units or not overlaps(grid, other):
+            raise VolumeError("space", "The layer has incompatible units or disjoint physical extents.")
+        source_frame = frame_number(request.args.get("source_frame"), other.frames)
+        mapping = artifact.fields.get("frame_map")
+        frame = 0
+        if mapping and mapping["source"] == background.id:
+            frame = mapping["overlay_frame_by_source_frame"][source_frame]
+            if frame is None:
+                raise VolumeError("frame", "No overlay for this frame.")
+        elif grid.series or mapping:
+            raise VolumeError("frame", "No declared frame correspondence. Inspect this layer independently.")
+        return background, revision, source_frame, frame
+
     def describe(lid, artifact, rid=None):
         scrub = scrub_for(rid)
         selectors = index.regions[rid].selectors if rid is not None else ()
         modalities = sorted({item.key["modality"] for item in selectors
                              if item.source == artifact.id and "modality" in item.key})
         scientific_fields = {field: artifact.fields.get(field) for field in ("modality", "method", "variant")}
+        availability = index.availability(artifact)
+        frame_info = {}
+        if artifact.role in _VOLUMES:
+            frame_info = {"frames": artifact.frames, "sources": [stable_id(rid, source) for source in artifact.sources]}
+            if availability == "present":
+                try:
+                    grid, revision = inspect(artifact)
+                    frame_info.update(frame_metadata(grid.series), revision=revision)
+                except VolumeError as error:
+                    availability = error.message
+            if mapping := artifact.fields.get("frame_map"):
+                frame_info["frame_map"] = {
+                    "source": stable_id(rid, mapping["source"]),
+                    "overlay_frame_by_source_frame": mapping["overlay_frame_by_source_frame"],
+                }
         return {
             "id": lid, "name": artifact.display_name(scrub),
             "role": artifact.role if artifact.role in _VOLUMES | _REPORTS | {"table"} else scrub(artifact.role),
-            **scientific_fields, "availability": index.availability(artifact),
+            **scientific_fields, **frame_info, "availability": availability,
             "labels": {label: scrub(name) for label, name in artifact.labels.items()},
             "bindings": [binding.public(scrub) for binding in artifact.bindings],
             "measurement_modalities": [{"id": modality, "name": modality} for modality in modalities],
@@ -362,22 +414,25 @@ def register_results(app, index, volumes, tables, *, blind):
         if availability != "present":
             return jsonify(message=availability), 404
         path = index.path(artifact)
-        grid = spatial_grid(path)
+        grid, revision = inspect(artifact)
+        if request.args.get("revision", revision) != revision:
+            raise VolumeError("changed", "File geometry changed. Refresh files before viewing this frame.")
+        frame = frame_number(request.args.get("frame"), grid.frames)
         background_id = request.args.get("background")
+        background = None
+        background_revision = None
         if background_id:
-            background = region_layers[rid].get(background_id)
-            if (background is None or background.role != "image" or
-                    index.availability(background) != "present" or
-                    artifact.fields["space"] != background.fields["space"] or
-                    (artifact.sources and background.id not in artifact.sources)):
-                raise VolumeError("space", "The layer has no common declared space with this image.")
-            mapping = artifact.fields.get("frame_map")
-            if mapping and (mapping["source"] != background.id or mapping["overlay_frame_by_source_frame"] != [0]):
-                raise VolumeError("frame", "The layer is unavailable for this source frame.")
-            other = spatial_grid(index.path(background))
-            if grid[2] != other[2] or not overlaps(grid, other):
-                raise VolumeError("space", "The layer has incompatible units or disjoint physical extents.")
-        kind, payload, _ = volumes.layer(path, expected_geometry=grid[0], label_map=artifact.role == "labels")
+            background, background_revision, _, frame = paired_frame(rid, artifact, grid, background_id)
+
+        def validate():
+            if inspect(artifact)[1] != revision or (background and inspect(background)[1] != background_revision):
+                raise VolumeError("changed", "File geometry changed. Refresh files before viewing this frame.")
+
+        if grid.series:
+            return frames.response(path, lid, grid.series, frame,
+                                   discrete=artifact.role in {"mask", "labels"}, validate=validate)
+        kind, payload, _ = volumes.layer(path, expected_geometry=grid.geometry, label_map=artifact.role == "labels")
+        validate()
         return send_file(payload, mimetype="application/octet-stream", conditional=False) if kind == "file" else (
             Response(payload, mimetype="application/octet-stream")
         )
@@ -391,15 +446,31 @@ def register_results(app, index, volumes, tables, *, blind):
         scrub = scrub_for(rid)
         modality = request.args.get("modality")
         requested_table = request.args.get("table")
+        background_id = request.args.get("background")
         scope = ZoneScope(region.key, artifact.fields.get("method", ""), artifact.fields.get("variant", ""),
                           artifact.bindings)
         context = {}
+        selected_source_frame = None
 
         def lookup(key):
+            nonlocal selected_source_frame
+            frame_key = None
+            if background_id and request.args.get("source_frame") is not None:
+                grid, _ = inspect(artifact)
+                source, _, source_frame, _ = paired_frame(rid, artifact, grid, background_id)
+                if source.id == artifact.frame_source:
+                    frame_key = str(source_frame)
             matches = {}
+            requires_frame = False
             for selector in region.zone_selectors(artifact, key):
+                recorded_frame = selector.key.get("source_frame")
+                if recorded_frame is not None and recorded_frame != frame_key:
+                    requires_frame = True
+                    continue
                 matches.setdefault(stable_id("run", selector.table.id), []).append(selector)
             if not matches:
+                if requires_frame and frame_key is None:
+                    raise RowLookupError("Frame-specific rows require the declared source image and frame.")
                 raise RowLookupError("No recorded row selector matches the selected key.")
             names = {tid: selectors[0].table.display_name(scrub) for tid, selectors in matches.items()}
             choices = {}
@@ -416,11 +487,15 @@ def register_results(app, index, volumes, tables, *, blind):
             selectors = matches[selected]
             if len(selectors) != 1:
                 raise RowLookupError("Multiple recorded row selectors match the selected key in this table.")
-            return selectors[0].read(index, tables)
+            selector = selectors[0]
+            selected_source_frame = selector.key.get("source_frame")
+            return selector.read(index, tables)
 
         try:
             selection = scope.select(request.args.get("label"), modality, lookup,
                                      visible_region=visible_keys[rid], scrub_text=scrub)
+            if selected_source_frame is not None:
+                selection["identity"]["source_frame"] = selected_source_frame
             return jsonify(**selection, **context)
         except TableChoiceRequired as error:
             return jsonify(message=str(error), **context), 409

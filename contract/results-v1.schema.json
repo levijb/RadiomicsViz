@@ -88,7 +88,13 @@
             }
           }
         },
-        "row_key": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "row_key": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/name"},
+          "description": "Named CSV key columns. For zone tables, source_frame is the zero-based index of the frame map's source image or the label layer's sole declared source image, written as a canonical decimal string such as \"0\" or \"2\"."
+        },
         "labels": {"type": "object", "additionalProperties": {"type": "string"}},
         "zone_bindings": {
           "type": "array",

@@ -44,6 +44,9 @@ function createZoneSelection(canvas) {
     const keys = {subject_id: "Subject", session_id: "Session", region_id: "ROI",
       method: "Method", variant: "Variant", zone_id: "Zone ID", modality: "Modality"};
     for (const [field, title] of Object.entries(keys)) row(table, title, selection.identity[field], field);
+    if (Object.hasOwn(selection.identity, "source_frame")) {
+      row(table, "Source frame (0-based)", selection.identity.source_frame, "source_frame");
+    }
     if (selection.table) row(table, "Recorded table", selection.table.name, "table");
     row(table, "Mask label", selection.label, "label");
     row(table, "Zone name", selection.name, "name");
@@ -69,6 +72,11 @@ function createZoneSelection(canvas) {
     message.textContent = "Reading recorded row…";
     const query = new URLSearchParams({label: String(label), modality: modality.value});
     if (table) query.set("table", table);
+    if (layer.source) {
+      query.set("background", layer.source.id);
+      query.set("source_frame", String(layer.source.frame));
+      query.set("source_revision", layer.source.revision);
+    }
     try {
       const response = await fetch(layer.url + "?" + query);
       const data = await response.json();

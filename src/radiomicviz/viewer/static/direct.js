@@ -2,6 +2,7 @@
 (async function () {
   const get = (id) => document.getElementById(id);
   const chooser = get("overlay"), confirm = get("confirm-space"), message = get("relationship");
+  const order = get("confirm-order"), independent = get("independent-overlay");
   async function checked(url, options) {
     const response = await fetch(url, options);
     if (!response.ok) throw new Error((await response.json()).message);
@@ -35,81 +36,78 @@
       }
       get("readout").textContent = rows.join("\n");
     };
-    const url = layer => "/api/files/" + layer.id + "?revision=" + layer.revision;
-    async function load(layer) {
-      const bytes = await (await checked(url(layer))).arrayBuffer();
-      const map = {image: "gray", mask: "red", labels: "warm", map: "viridis"};
-      const discrete = layer.kind === "mask" || layer.kind === "labels";
-      const volume = await nv.addVolumeFromUrl({url: bytes, name: layer.name, colormap: map[layer.kind],
-        opacity: layer.kind === "image" ? 1 : 0.65, colorbarVisible: false, ignoreZeroVoxels: discrete});
-      if (discrete) {
-        volume.cal_min = 0.5;
-        volume.cal_max = Math.max(1, volume.global_max);
-        nv.updateGLVolume();
-      }
-      names.set(volume.id, layer.title);
-      nv.createOnLocationChange();
-      return volume;
-    }
-    function remove(volume) {
-      names.delete(volume.id);
-      nv.removeVolume(volume);
-    }
-    let background = null;
-    let backgroundRevision = null;
-    let overlay = null;
+    const renderer = createFrameRenderer(nv, names, get("readout"));
+    const nav = createFrameNavigation(nv, () => select());
+    const url = (layer, frame = 0, solo = false) => "/api/files/" + layer.id + "?revision="
+      + (solo ? layer.standalone_revision : layer.revision) + "&frame=" + frame + (solo ? "&independent=1" : "");
     let offeredRevision = null;
     for (const layer of overlays) chooser.add(new Option(layer.kind + " · " + layer.title, layer.id));
-    async function select(approve, initialEntries) {
-      chooser.disabled = true;
+    async function select(approval, initialEntries) {
+      const render = renderer.next();
+      const approvedRevision = approval ? offeredRevision : null;
       confirm.hidden = true;
-      const approval = approve ? offeredRevision : null;
+      order.hidden = true;
       offeredRevision = null;
+      const drawn = [];
+      let frame;
       try {
-        if (overlay) {
-          remove(overlay);
-          overlay = null;
-          nv.createOnLocationChange();
-        }
         const [currentBase, ...currentOverlays] = initialEntries || await files();
+        if (!render.current()) return;
         const layer = currentOverlays.find(item => item.id === chooser.value);
+        const solo = layer?.sequence && independent.checked;
+        get("independent-control").hidden = !layer?.sequence;
         get("geometry").textContent = [currentBase, ...(layer ? [layer] : [])].map(geometry).join("\n\n");
         message.textContent = "";
-        if (backgroundRevision !== currentBase.revision || currentBase.error) {
-          if (background) remove(background);
-          background = null;
-          backgroundRevision = null;
-          get("readout").textContent = "";
-          if (currentBase.error) throw new Error(currentBase.error);
-          background = await load(currentBase);
-          backgroundRevision = currentBase.revision;
-        }
-        if (!layer) return;
-        if (layer.error) {
+        const driver = solo ? layer : currentBase;
+        frame = nav.choose(driver);
+        nav.pending();
+        if (!solo && driver.error) throw new Error(driver.error);
+        drawn.push(await render.load(driver, url(driver, frame, solo), false));
+        if (!render.current()) return;
+        if (solo) {
+          message.textContent = "Inspecting " + layer.title + " independently";
+        } else if (layer?.error) {
           message.textContent = "Overlay unavailable — " + layer.error;
-          return;
-        }
-        if (approval === layer.revision) {
-          await checked(url(layer), {method: "POST"});
-          layer.confirmed = true;
-        }
-        if (!layer.confirmed) {
-          message.textContent = "Common physical space is uncertain. Compare the spatial geometry before confirming.";
+        } else if (layer) {
+          if (approvedRevision === layer.revision) {
+            await checked(url(layer) + (approval === "order" ? "&same_order=1" : ""), {method: "POST"});
+            if (!render.current()) return;
+            if (approval === "space") layer.confirmed = true;
+            if (approval === "order") layer.same_order = true;
+          }
           offeredRevision = layer.revision;
-          confirm.hidden = false;
-          return;
+          if (!layer.confirmed) {
+            message.textContent = "Common physical space is uncertain. Compare the spatial geometry before confirming.";
+            confirm.hidden = false;
+          } else if (layer.sequence && !layer.same_order) {
+            message.textContent = layer.can_pair
+              ? "No confirmed frame correspondence. Inspect the overlay independently or confirm same-order correspondence."
+              : "No confirmed frame correspondence. Inspect the overlay independently.";
+            order.hidden = !layer.can_pair;
+          } else {
+            drawn.push(await render.load(layer, url(layer, layer.sequence ? frame : 0), true));
+            if (!render.current()) return;
+            message.textContent = "Showing " + layer.title;
+          }
         }
-        overlay = await load(layer);
-        message.textContent = "Showing " + layer.title;
+        if (render.commit(drawn)) nav.display(frame);
       } catch (error) {
+        if (!render.current()) return;
+        render.commit(drawn);
+        if (drawn.length) nav.display(frame);
+        else nav.failed();
         message.textContent = error.message;
-      } finally {
-        chooser.disabled = false;
       }
     }
-    chooser.addEventListener("change", () => select(false));
-    confirm.addEventListener("click", () => select(true));
-    await select(false, entries);
+    chooser.addEventListener("change", () => {
+      independent.checked = false;
+      select();
+    });
+    independent.addEventListener("change", () => select());
+    confirm.addEventListener("click", () => select("space"));
+    order.addEventListener("click", () => select("order"));
+    await select(null, entries);
+    chooser.disabled = false;
   } catch (error) {
     message.textContent = error.message;
   }

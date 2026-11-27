@@ -23,6 +23,7 @@ OWNED = {
     "viewer/static/vendor/niivue/VENDOR.json", "viewer/static/vendor/niivue/niivue.umd.js",
     "viewer/results_index.py", "viewer/zones.py", "viewer/static/results.js",
     "viewer/static/zone_selection.js", "viewer/templates/results.html", "viewer/templates/zone_selection.html",
+    "viewer/_frames.py", "viewer/static/frames.js", "viewer/templates/frame_controls.html",
 }
 
 
@@ -112,6 +113,9 @@ def check_installed_wheel(check):
         run([python, "-m", "radiomicviz", "view", "--help"], cwd=work, env=env)
         if check == "zone-click":
             run([controller, TESTS / "acceptance/zone_click.py", exe], cwd=work, env=env)
+        elif check == "frames-4d":
+            run([controller, TESTS / "acceptance/frames_4d.py", exe], cwd=work, env=env)
+            run([python, "-I", TESTS / "acceptance/frame_limits.py"], cwd=work, env=env)
         else:
             check_migrations(exe, work, env)
             run([controller, TESTS / "acceptance/browser.py", exe], cwd=work, env=env)
@@ -128,5 +132,5 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled.")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=["viewer-wheel", "zone-click"])
+    parser.add_argument("check", choices=["viewer-wheel", "zone-click", "frames-4d"])
     check_installed_wheel(parser.parse_args().check)

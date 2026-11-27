@@ -7,11 +7,23 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
-import nibabel as nib
 import numpy as np
 from flask import Response, abort, jsonify, request, send_file, session
 
-from ._volumes import VolumeError, is_nifti, ras_affine, read_geometry, signature
+from ._frames import FrameSeries, FrameStore, frame_metadata, frame_number, nifti_header, nifti_transform
+from ._volumes import Geometry, VolumeError, is_nifti, ras_affine, read_geometry, signature
+
+
+@dataclass(frozen=True)
+class SpatialGrid:
+    geometry: Geometry
+    affine: np.ndarray
+    units: str
+    series: FrameSeries | None = None
+
+    @property
+    def frames(self):
+        return self.series.count if self.series else 1
 
 
 def spatial_grid(path):
@@ -20,46 +32,44 @@ def spatial_grid(path):
         raise VolumeError("unsupported", "choose a scalar NIfTI or NRRD volume")
     if path.resolve() != path:
         raise VolumeError("changed", "the selected file was replaced by a link")
-    geometry = read_geometry(path)
-    affine = ras_affine(geometry)
+    series = None
     if is_nifti(path):
-        try:
-            header = nib.load(path).header
-            sform, scode = header.get_sform(coded=True)
-            qform, qcode = header.get_qform(coded=True)
-            transform = qform if qcode > scode else sform
-            units = header.get_xyzt_units()[0]
-        except (ValueError, OSError, nib.filebasedimages.ImageFileError, nib.spatialimages.HeaderDataError):
-            raise VolumeError("geometry", "invalid NIfTI transform") from None
-        if units not in {"unknown", "mm"}:
-            raise VolumeError("units", "the viewer requires millimetre coordinates")
-        if transform is None or not np.allclose(affine, transform, atol=1e-4, rtol=1e-6):
-            raise VolumeError("geometry", "missing or inconsistent spatial transform")
-        affine = transform
+        header = nifti_header(path)
+        if int(header["dim"][0]) == 4:
+            affine, units = nifti_transform(header)
+            series = FrameSeries.from_header(header, affine)
+            geometry = series.geometry
+        else:
+            geometry = read_geometry(path)
+            affine, units = nifti_transform(header)
+            if not np.allclose(ras_affine(geometry), affine, atol=1e-4, rtol=1e-6):
+                raise VolumeError("geometry", "missing or inconsistent spatial transform")
     else:
+        geometry = read_geometry(path)
+        affine = ras_affine(geometry)
         units = "mm"
     if (not np.isfinite(affine).all() or geometry.sheared or min(geometry.spacing) <= 0
             or np.linalg.matrix_rank(affine[:3, :3]) < 3):
         raise VolumeError("geometry", "invalid spatial transform")
-    return geometry, affine, units
+    return SpatialGrid(geometry, affine, units, series)
 
 
 def _inspect_source(path):
     grid = spatial_grid(path)
-    geometry, affine, units = grid
-    revision = hashlib.sha256(repr((signature(path), geometry, units)).encode("utf-8"))
-    revision.update(affine.tobytes())
+    revision = hashlib.sha256(repr((signature(path), grid.geometry, grid.units)).encode("utf-8"))
+    revision.update(grid.affine.tobytes())
+    if grid.series:
+        revision.update(grid.series.header.binaryblock)
     return grid, revision.hexdigest()
 
 
 def overlaps(first, second):
     """Separating-axis test of two oriented voxel boxes, including half-voxel extents."""
     def box(grid):
-        geometry, affine, _ = grid
-        basis = affine[:3, :3]
-        size = np.array(geometry.size)
-        return (affine[:3, 3] + basis @ ((size - 1) / 2),
-                basis.T * size[:, None] / 2, basis.T / np.array(geometry.spacing)[:, None])
+        basis = grid.affine[:3, :3]
+        size = np.array(grid.geometry.size)
+        return (grid.affine[:3, 3] + basis @ ((size - 1) / 2),
+                basis.T * size[:, None] / 2, basis.T / np.array(grid.geometry.spacing)[:, None])
 
     c1, edges1, axes1 = box(first)
     c2, edges2, axes2 = box(second)
@@ -85,8 +95,9 @@ class FileLayer:
         return self.id + suffix
 
 
-def register_direct_files(app, volumes, image, masks, labels, maps, *, blind):
+def register_direct_files(app, volumes, image, masks, labels, maps, *, blind, cache_mb):
     app.secret_key = secrets.token_bytes(32)
+    frames = FrameStore(cache_mb)
     layers = {}
     for kind, paths in (("image", (image,)), ("mask", masks), ("labels", labels), ("map", maps)):
         for number, path in enumerate(paths, start=1):
@@ -95,15 +106,17 @@ def register_direct_files(app, volumes, image, masks, labels, maps, *, blind):
             layers[lid] = FileLayer(lid, kind, path.resolve(), title)
     base = next(iter(layers.values()))
 
-    def inspect(layer):
+    def inspect(layer, *, independent=False):
         grid, revision = _inspect_source(layer.path)
-        if layer == base:
-            return grid, revision
+        if layer == base or independent:
+            return grid, revision, None
         base_grid, base_revision = _inspect_source(base.path)
+        if base_grid.units != grid.units and "unknown" not in (base_grid.units, grid.units):
+            raise VolumeError("units", "incompatible spatial units")
         if not overlaps(base_grid, grid):
             raise VolumeError("disjoint", "disjoint physical extents")
         pair_revision = hashlib.sha256((base_revision + revision).encode("ascii")).hexdigest()
-        return grid, pair_revision
+        return grid, pair_revision, base_grid
 
     @app.get("/api/files")
     def files():
@@ -111,9 +124,13 @@ def register_direct_files(app, volumes, image, masks, labels, maps, *, blind):
         for layer in layers.values():
             info = dict(id=layer.id, name=layer.name, kind=layer.kind, title=layer.title)
             try:
-                (geometry, affine, units), revision = inspect(layer)
-                info.update(size=geometry.size, affine=affine[:3].tolist(), units=units,
-                            revision=revision, confirmed=session.get(layer.id) == revision)
+                grid, standalone_revision = _inspect_source(layer.path)
+                info.update(size=grid.geometry.size, affine=grid.affine[:3].tolist(), units=grid.units,
+                            **frame_metadata(grid.series), standalone_revision=standalone_revision)
+                _, revision, driver = inspect(layer) if layer != base else (grid, standalone_revision, None)
+                info.update(revision=revision, confirmed=session.get(layer.id) == revision,
+                            same_order=session.get(layer.id + "_order") == revision,
+                            can_pair=bool(driver and grid.series and driver.series and driver.frames == grid.frames))
             except VolumeError as error:
                 info.update(error=error.message)
             entries.append(info)
@@ -124,17 +141,35 @@ def register_direct_files(app, volumes, image, masks, labels, maps, *, blind):
         layer = layers.get(lid)
         if layer is None:
             abort(404)
-        (geometry, _, _), revision = inspect(layer)
+        independent = request.args.get("independent") == "1" and layer != base
+        grid, revision, driver = inspect(layer, independent=independent)
         if request.args.get("revision") != revision:
             return jsonify(message="File geometry changed. Select the layer again to review its geometry."), 409
         if request.method == "POST":
-            session[lid] = revision
+            if request.args.get("same_order") == "1":
+                if (driver is None or grid.series is None or driver.series is None or grid.frames != driver.frames
+                        or session.get(lid) != revision):
+                    raise VolumeError("frame", "Confirm common space and use sequences with the same frame count.")
+                session[lid + "_order"] = revision
+            elif not independent and layer != base:
+                session[lid] = revision
             return Response(status=204)
-        if layer != base and session.get(lid) != revision:
-            return jsonify(message="Confirm common physical space for this overlay."), 409
-        kind, payload, _ = volumes.layer(layer.path, expected_geometry=geometry, label_map=layer.kind == "labels")
-        if inspect(layer)[1] != revision:
-            return jsonify(message="File geometry changed. Select the layer again to review its geometry."), 409
+        if driver is not None:
+            if session.get(lid) != revision:
+                return jsonify(message="Confirm common physical space for this overlay."), 409
+            if grid.series and session.get(lid + "_order") != revision:
+                raise VolumeError("frame", "Confirm same-order frame correspondence or inspect independently.")
+        frame = frame_number(request.args.get("frame"), grid.frames)
+
+        def validate():
+            if inspect(layer, independent=independent)[1] != revision:
+                raise VolumeError("changed", "File geometry changed. Select the layer again to review its geometry.")
+
+        if grid.series:
+            return frames.response(layer.path, lid, grid.series, frame,
+                                   discrete=layer.kind in {"mask", "labels"}, validate=validate)
+        kind, payload, _ = volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels")
+        validate()
         if kind == "file":
             return send_file(payload, mimetype="application/octet-stream", conditional=False, max_age=0)
         return Response(payload, mimetype="application/octet-stream")

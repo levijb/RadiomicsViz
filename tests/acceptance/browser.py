@@ -18,14 +18,14 @@ from fixtures import (PARTIAL_REASON, REPORT, direct_files, geometry_edit_files,
 
 
 @contextmanager
-def server(exe, args, work):
+def server(exe, args, work, *, env=None):
     with tempfile.TemporaryFile(mode="w+b", dir=work) as log:
         # A named stdout log lets us poll for readiness without blocking on a pipe.
         output = work / "server.stdout"
         command = [str(exe), "view", *map(str, args), "--no-browser"]
         print("+", subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command), flush=True)
         with output.open("wb") as stdout:
-            process = subprocess.Popen(command, cwd=work,
+            process = subprocess.Popen(command, cwd=work, env=env,
                                        stdin=subprocess.DEVNULL, stdout=stdout, stderr=log)
         try:
             deadline = time.monotonic() + 30

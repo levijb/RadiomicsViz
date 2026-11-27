@@ -1,0 +1,472 @@
+"""Verify frame placement, correspondence, and scrubbing in real Chromium."""
+
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+
+import nibabel as nib
+import numpy as np
+from playwright.sync_api import expect, sync_playwright
+
+from browser import page_at, server
+from fixtures import snapshot_tree, write_csv, write_json
+from zone_click import assert_clear, assert_selected, assert_voxel, click_label, field, setup
+from zone_fixtures import BLOCKED, KEY, fingerprint, indexed as indexed_zones
+
+
+SHAPE = (13, 11, 9)
+POINT = (8, 3, 4)
+COS, SIN = math.sqrt(3) / 2, 0.5
+WORLD = (11 + 8 * 1.4 * COS - 3 * 2.2 * SIN, -22 + 8 * 1.4 * SIN + 3 * 2.2 * COS, 30 + 4 * 3.1)
+AFFINE = [[1.4 * COS, -2.2 * SIN, 0, 11], [1.4 * SIN, 2.2 * COS, 0, -22],
+          [0, 0, 3.1, 30], [0, 0, 0, 1]]
+WORLD_TEXT = ", ".join(str(round(axis, 3)) for axis in WORLD)
+
+
+def write_volume(path, data, affine=AFFINE, *, timing=False, image_type=nib.Nifti1Image):
+    image = image_type(data, affine)
+    image.header.set_xyzt_units("mm", "sec" if timing else "unknown")
+    if timing:
+        image.header.set_zooms((*image.header.get_zooms()[:3], 2.5))
+        image.header["toffset"] = 1.25
+    image.to_filename(path)
+    return path
+
+
+def write_index(path, artifacts):
+    document = {
+        "format": "radiomics-results", "version": 1,
+        "run": {"id": "synthetic-frames", "producer": "fixture", "producer_version": "1",
+                "protocol": {"id": "synthetic", "version": "1"}},
+        "regions": [{"subject": "sub-001", "session": "ses-1", "roi": "roi-1", "artifacts": artifacts}],
+    }
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def fixtures(root):
+    root.mkdir()
+    t1 = np.zeros((*SHAPE, 3), np.int16)
+    for frame, value in enumerate((10, 20, 30)):
+        t1[(*POINT, frame)] = value
+    roi = np.zeros(SHAPE, np.uint8)
+    roi[6:11, 2:7, 4] = 1
+    labels = np.zeros((*SHAPE, 2), np.uint16)
+    labels[7:10, 2:5, 4, 0] = 2
+    labels[8:12, 3:7, 4, 1] = 7
+    solo = np.repeat(labels[..., :1], 3, axis=3)
+    solo[(*POINT, 2)] = 9
+    limited = roi * 5
+    write_volume(root / "t1.nii.gz", t1, timing=True)
+    write_volume(root / "flair.nii", t1[..., 0] + 41)
+    write_volume(root / "roi.nii", roi)
+    write_volume(root / "zones.nii.gz", labels)
+    write_volume(root / "unmapped.nii", solo)
+    write_volume(root / "limited.nii", limited)
+
+    def layer(aid, path, role, count=1, **fields):
+        return {"id": aid, "path": path, "role": role, "frames": count, "space": "native", **fields}
+
+    def mapping(values):
+        return {"source": "t1", "overlay_frame_by_source_frame": values}
+
+    layers = [
+        layer("t1", "t1.nii.gz", "image", 3, modality="T1"),
+        layer("flair", "flair.nii", "image", modality="FLAIR"),
+        layer("roi", "roi.nii", "mask", name="Static ROI", sources=["t1"]),
+        layer("zones", "zones.nii.gz", "labels", 2, name="Mapped labels", sources=["t1"],
+              frame_map=mapping([0, None, 1])),
+        layer("unmapped", "unmapped.nii", "labels", 3, name="Unmapped labels", sources=["t1"]),
+        layer("limited", "limited.nii", "mask", name="Frame-specific mask", sources=["t1"],
+              frame_map=mapping([None, 0, None])),
+        layer("miscount", "zones.nii.gz", "labels", 3, name="Header count mismatch", sources=["t1"]),
+    ]
+    index = write_index(root / "results.json", layers)
+    bad = [{**layer, "frame_map": mapping([0, None, 2])} if layer["id"] == "zones" else layer for layer in layers]
+    invalid = write_index(shutil.copytree(root, root.with_name("invalid")) / "results.json", bad)
+    return index, invalid
+
+
+def go_to_landmark(page):
+    for axis, value in zip("ras", WORLD):
+        page.locator("#world-" + axis).fill(str(value))
+    page.locator("#world-go").click()
+    expect(page.locator("#readout")).to_contain_text(WORLD_TEXT)
+
+
+def frame(page, index):
+    page.locator("#frame-index").fill(str(index))
+
+
+def read(page, value, *overlays, direct=False, image=None):
+    locator = page.locator("#readout")
+    if direct:
+        expected = [f"World (RAS mm)  {WORLD_TEXT}", f"{image or 't1.nii.gz'}  {value}", *overlays]
+        expect(locator).to_have_text("\n".join(expected), use_inner_text=True)
+    else:
+        expected = [f"World (RAS mm) {WORLD_TEXT}", f"{image or 'T1'}: {value}", *overlays]
+        expect(locator).to_have_text(" · ".join(expected))
+
+
+def direct(page):
+    slider, position = page.locator("#frame-index"), page.locator("#frame-position")
+    expect(position).to_have_text("1 / 3 · 1.25 sec")
+    chooser = page.locator("#overlay")
+    chooser.select_option(label="mask · roi.nii")
+    expect(page.locator("#relationship")).to_contain_text("Common physical space is uncertain")
+    page.locator("#confirm-space").click()
+    expect(page.locator("#relationship")).to_have_text("Showing roi.nii")
+    go_to_landmark(page)
+    for index, value in enumerate((10, 20, 30)):
+        frame(page, index)
+        read(page, value, "roi.nii  1", direct=True)
+        expect(position).to_have_text(f"{index + 1} / 3 · {1.25 + 2.5 * index} sec")
+    print(f"Direct RAS ({WORLD_TEXT}): T1 10, 20, 30 and ROI 1; NIfTI time 1.25, 3.75, 6.25 sec.")
+    canvas = page.locator("#gl")
+    roi_pixels = canvas.screenshot()
+    chooser.select_option("")
+    read(page, 30, direct=True)
+    assert canvas.screenshot() != roi_pixels, "The direct ROI did not change the rendered pixels."
+    chooser.select_option(label="labels · unmapped.nii")
+    page.locator("#confirm-space").click()
+    expect(page.locator("#relationship")).to_contain_text("No confirmed frame correspondence")
+    read(page, 30, direct=True)
+    page.locator("#independent-overlay").check()
+    expect(position).to_have_text("1 / 3")
+    expect(slider).to_have_value("0")
+    go_to_landmark(page)
+    frame(page, 2)
+    read(page, 9, direct=True, image="unmapped.nii")
+    page.locator("#independent-overlay").uncheck()
+    page.locator("#confirm-order").click()
+    expect(page.locator("#relationship")).to_have_text("Showing unmapped.nii")
+    go_to_landmark(page)
+    frame(page, 2)
+    read(page, 30, "unmapped.nii  9", direct=True)
+    print("Direct equal lengths: independence until separate same-order confirmation, then paired 30 / 9.")
+
+
+def indexed(page):
+    position, chooser = page.locator("#frame-position"), page.locator("#results-overlay")
+    message, canvas = page.locator("#results-message"), page.locator("#gl")
+    expect(position).to_have_text("1 / 3 · 1.25 sec")
+    go_to_landmark(page)
+    only_roi = []
+    for index, value in enumerate((10, 20, 30)):
+        frame(page, index)
+        read(page, value, "Static ROI: 1")
+        only_roi.append(canvas.screenshot())
+
+    chooser.select_option(label="Mapped labels")
+    read(page, 30, "Static ROI: 1", "Mapped labels: 7")
+    final_pixels = canvas.screenshot()
+    assert final_pixels != only_roi[2], "Mapped frame 1 did not affect the rendered canvas."
+    frame(page, 1)
+    read(page, 20, "Static ROI: 1")
+    expect(message).to_have_text("No overlay for this frame.")
+    assert canvas.screenshot() == only_roi[1], "Null correspondence left overlay pixels."
+    frame(page, 0)
+    read(page, 10, "Static ROI: 1", "Mapped labels: 2")
+    assert canvas.screenshot() != only_roi[0], "Mapped frame 0 did not affect the rendered canvas."
+    print(f"Indexed RAS ({WORLD_TEXT}): T1 10, 20, 30; ROI 1, 1, 1; mapped label 2, absent, 7.")
+    print("Null-frame canvas matched the identical frame with only the static ROI.")
+
+    data = page.request.get(urljoin(page.url, "/api/results")).json()["regions"][0]
+    keys = {item["name"]: item["id"] for item in data["layers"]}
+    layer_url = f"/api/results/{data['id']}/layer/{keys['Mapped labels']}"
+    middle = page.request.get(urljoin(page.url, layer_url + f"?background={keys['T1']}&source_frame=1"))
+    assert middle.status == 422 and middle.json()["message"] == "No overlay for this frame."
+    assert "Declared frame count differs" in next(x["availability"] for x in data["layers"]
+                                                  if x["id"] == keys["Header count mismatch"])
+
+    chooser.select_option(label="Frame-specific mask")
+    read(page, 10, "Static ROI: 1")
+    expect(message).to_have_text("No overlay for this frame.")
+    frame(page, 1)
+    read(page, 20, "Static ROI: 1", "Frame-specific mask: 5")
+    assert canvas.screenshot() != only_roi[1]
+    frame(page, 2)
+    read(page, 30, "Static ROI: 1")
+    assert canvas.screenshot() == only_roi[2]
+    print("Static restriction [null, 0, null]: only middle frame displayed mask value 5 and changed pixels.")
+
+    chooser.select_option(label="Unmapped labels")
+    expect(message).to_contain_text("No declared frame correspondence.")
+    read(page, 30, "Static ROI: 1")
+    assert canvas.screenshot() == only_roi[2]
+    page.locator("#independent-overlay").check()
+    expect(position).to_have_text("1 / 3")
+    go_to_landmark(page)
+    frame(page, 2)
+    read(page, 9, image="Unmapped labels")
+    page.locator("#results-image").select_option(label="FLAIR")
+    expect(position).to_be_hidden()
+    expect(page.locator("#readout")).to_contain_text("FLAIR:")
+    # Switch back to the 4D source and restore the same independently known point.
+    page.locator("#results-image").select_option(label="T1")
+    chooser.select_option(label="Mapped labels")
+    try:
+        expect(position).to_have_text("1 / 3 · 1.25 sec")
+    except AssertionError as error:
+        raise AssertionError(message.inner_text()) from error
+    go_to_landmark(page)
+    read(page, 10, "Static ROI: 1", "Mapped labels: 2")
+    print("Equal-length indexed overlay stayed separate and independently displayed label 9. Static FLAIR hid frame controls.")
+
+    frame(page, 1)
+    read(page, 20, "Static ROI: 1")
+    # Keep the actual network response from the viewer until the last frame has
+    # rendered. Reading a clone confirms that the earlier server body finished.
+    page.evaluate("""path => {
+      const fetchFrame = window.fetch;
+      window.delayedFrame = {restore: () => { window.fetch = fetchFrame; }};
+      window.fetch = async (input, ...options) => {
+        const response = await fetchFrame(input, ...options);
+        const url = new URL(input, location.href);
+        const state = window.delayedFrame;
+        if (url.pathname === path && url.searchParams.get("source_frame") === "0" && !state.held) {
+          state.held = true;
+          state.status = response.status;
+          state.bytes = (await response.clone().arrayBuffer()).byteLength;
+          await new Promise(resolve => { state.release = resolve; });
+          state.delivered = true;
+        }
+        return response;
+      };
+    }""", layer_url)
+    try:
+        frame(page, 0)
+        page.wait_for_function("() => Boolean(window.delayedFrame.release)", polling=25, timeout=6000)
+        assert page.evaluate("[window.delayedFrame.status, window.delayedFrame.bytes]") == [200, 352 + 2 * math.prod(SHAPE)]
+        frame(page, 2)
+        read(page, 30, "Static ROI: 1", "Mapped labels: 7")
+        assert canvas.screenshot() == final_pixels
+        page.evaluate("() => { window.delayedFrame.release(); }")
+        page.wait_for_function("() => window.delayedFrame.delivered", polling=25, timeout=6000)
+        page.wait_for_timeout(150)
+        read(page, 30, "Static ROI: 1", "Mapped labels: 7")
+        assert canvas.screenshot() == final_pixels, "A delayed earlier overlay changed the final pixels."
+    finally:
+        page.evaluate("() => { window.delayedFrame.release?.(); window.delayedFrame.restore(); }")
+    print("Delivered the delayed frame-0 overlay after frame 2 rendered; final pixels and values stayed at 30 / 1 / 7.")
+
+
+def frame_zone_fixture(root):
+    fixture = indexed_zones(root)
+    document = json.loads(fixture.source.read_text(encoding="utf-8"))
+    region = document["regions"][1]
+    t1, _, labels, _ = region["artifacts"]
+    for artifact, count in ((t1, 3), (labels, 2)):
+        path = root / artifact["path"]
+        original = nib.load(path)
+        data = np.asarray(original.dataobj).copy()
+        sequence = np.stack([data + 10 * frame if artifact == t1 else data for frame in range(count)], axis=-1)
+        write_volume(path, sequence, original.affine)
+        artifact.update(frames=count, producer_fingerprint=fingerprint(path))
+    labels["frame_map"] = {"source": "t1", "overlay_frame_by_source_frame": [0, None, 1]}
+    table, = document["artifacts"]
+    independent = fixture.table.with_name("frame-independent.csv")
+    document["artifacts"].append({**table, "id": "frame-independent", "path": independent.relative_to(root).as_posix(),
+                                  "row_key": table["row_key"].copy()})
+    table["row_key"].append("source_frame")
+    selector, flair_selector, _ = region["table_rows"]
+    region["table_rows"] = [{**selector, "key": [*selector["key"], frame]} for frame in ("2", "0")]
+    region["table_rows"].append({**flair_selector, "table": "frame-independent"})
+    write_json(fixture.source, document)
+    base, flair, *_ = fixture.rows()
+    early = {"source_frame": "0", **base}
+    late = {**early, "source_frame": "2", fixture.feature: "18.75"}
+    write_csv(fixture.table, [late, early])
+    write_csv(independent, [flair])
+    return fixture, early, late
+
+
+def frame_zones(page, fixture, early, late):
+    setup(page, fixture)
+    data = page.request.get(urljoin(page.url, "/api/results")).json()
+    region = next(region for region in data["regions"] if tuple(region["key"]) == KEY)
+    ids = {layer["name"]: layer["id"] for layer in region["layers"]}
+    zone_path = f"/api/results/{region['id']}/layer/{ids['Fixed k2']}/zone"
+
+    def recorded(index, *, source="T1", modality="T1"):
+        query = urlencode({"label": 2, "modality": modality, "background": ids[source], "source_frame": index})
+        return page.request.get(urljoin(page.url, zone_path + "?" + query))
+
+    def assert_value(index, value):
+        result = recorded(index)
+        assert result.status == 200, result.text()
+        row = result.json()
+        assert row["identity"]["source_frame"] == str(index)
+        assert row["measurements"] == [{"feature": fixture.feature, "value": value}]
+
+    def assert_error(response, diagnostic):
+        assert response.status == 422, response.text()
+        row = response.json()
+        assert diagnostic in row["message"] and "measurements" not in row, row
+
+    def click(index, value):
+        click_label(page, 3)
+        assert_voxel(page, 2, 3)
+        assert_selected(page, zone=fixture.zone, name="central_habitat", label=2, modality="T1",
+                        status="Complete", reason="", value=value)
+        expect(field(page, "source_frame")).to_have_text(str(index))
+
+    assert_value(0, "12.5")
+    assert_value(2, "18.75")
+    assert_error(recorded(1), "No overlay for this frame")
+    assert_error(recorded(0, source="FLAIR"), "No declared frame correspondence")
+    unscoped = page.request.get(urljoin(page.url, zone_path + "?label=2&modality=T1"))
+    assert_error(unscoped, "require the declared source image and frame")
+    click(0, "12.5")
+    frame(page, 1)
+    expect(page.locator("#results-message")).to_have_text("No overlay for this frame.")
+    expect(page.locator("#zone-selection")).to_be_hidden()
+    expect(page.locator("#zone-result")).to_be_empty()
+    frame(page, 2)
+    expect(page.locator("#zone-selection")).to_be_visible()
+    click(2, "18.75")
+    print("API and canvas at RAS (3, 3, 4), label 2: source frame 0 gives 12.5; source frame 2 gives 18.75.")
+
+    first = recorded(0, modality="FLAIR")
+    last = recorded(2, modality="FLAIR")
+    assert first.ok and last.ok and first.json() == last.json()
+    assert "source_frame" not in last.json()["identity"]
+    page.locator("#zone-modality").select_option("FLAIR")
+    assert_selected(page, zone=fixture.zone, name="central_habitat", label=2, modality="FLAIR",
+                    status="Blocked", reason=BLOCKED, value="")
+    expect(field(page, "source_frame")).to_have_count(0)
+    page.locator("#zone-modality").select_option("T1")
+    click(2, "18.75")
+    print("The frame-independent FLAIR row kept its Blocked status and reason on the 4D source.")
+
+    missing = "No recorded row matches the selected key."
+    write_csv(fixture.table, [early])
+    assert_error(recorded(2), missing)
+    assert_value(0, "12.5")
+    click_label(page, 3)
+    assert_clear(page, missing)
+    assert_voxel(page, 2, 3)
+
+    held = []
+
+    def hold_early(route):
+        query = parse_qs(urlsplit(route.request.url).query)
+        if query.get("source_frame") == ["0"]:
+            assert query.get("background") == [ids["T1"]], query
+            result = route.fetch(timeout=6000)
+            assert result.ok and result.json()["measurements"][0]["value"] == "12.5", result.text()
+            held.append((route, result))
+        else:
+            route.continue_()
+
+    page.route("**/zone?*", hold_early)
+    try:
+        frame(page, 0)
+        expect(page.locator("#zone-selection")).to_be_visible()
+        click_label(page, 3)
+        expect(page.locator("#zone-message")).to_have_text("Reading recorded row…")
+        frame(page, 2)
+        expect(page.locator("#zone-selection")).to_be_visible()
+        click_label(page, 3)
+        assert_clear(page, missing)
+        assert len(held) == 1
+        route, result = held.pop()
+        with page.expect_response(lambda response: response.url == route.request.url, timeout=6000) as pending:
+            route.fulfill(response=result)
+        pending.value.finished()
+        page.wait_for_timeout(150)
+        assert_clear(page, missing)
+        assert_voxel(page, 2, 3)
+    finally:
+        for route, _ in held:
+            route.abort()
+        page.unroute("**/zone?*", hold_early)
+    print("After deleting only the frame-2 CSV row, the API and canvas reported no matching row. Delayed 12.5 stayed cleared.")
+
+    write_csv(fixture.table, [late, early, late])
+    duplicate = "Duplicate rows match the selected key."
+    assert_error(recorded(2), duplicate)
+    assert_value(0, "12.5")
+    click_label(page, 3)
+    assert_clear(page, duplicate)
+    assert_voxel(page, 2, 3)
+    print("A duplicate full frame-2 key cleared the selection; the frame-0 key still returned 12.5.")
+
+
+def budgets(exe, browser, work, root):
+    data = np.stack([np.full((8, 8, 8), value, np.uint8) for value in range(12)], axis=3)
+    compressed = write_volume(root / "long.nii.gz", data, np.eye(4), image_type=nib.Nifti2Image)
+    env = dict(os.environ, RADIOMICVIZ_FRAME_FRAME_BYTES="1024", RADIOMICVIZ_FRAME_EXPANDED_BYTES="4096",
+               RADIOMICVIZ_FRAME_LIVE_BYTES="70000", RADIOMICVIZ_FRAME_CACHE_BYTES="2200")
+    with server(exe, ["--image", compressed], work, env=env) as url, page_at(browser, url) as page:
+        readout, position = page.locator("#readout"), page.locator("#frame-position")
+        print("Gzip limits in bytes: 1024 per frame, 4096 expanded, 70000 live, 2200 retained.")
+        expect(position).to_have_text("1 / 12")
+        expect(readout).to_contain_text("long.nii.gz  0")
+        layer = page.request.get(urljoin(page.url, "/api/files")).json()[0]
+        uri = urljoin(page.url, f"/api/files/{layer['id']}?revision={layer['revision']}&frame=")
+
+        def measured(index, *, hit):
+            response = page.request.get(uri + str(index))
+            assert response.ok, response.text()
+            headers = response.headers
+            size = len(response.body())
+            assert size == 1056
+            result = [int(headers["x-frame-" + name]) for name in ("expanded", "live-bound", "cache-bytes", "cache-hit")]
+            expanded, live, cache, cached = result
+            assert expanded == (0 if hit else 544 + (index + 1) * 512)
+            assert size <= live <= 70000 and size <= cache <= 2200 and cached == hit, result
+            print(f"Gzip frame {index}: packet {size}, expanded {expanded}, live bound {live}, cache {cache}, hit {cached} bytes/flag.")
+
+        measured(0, hit=True)
+        for index in (1, 2, 3):
+            with page.expect_response(lambda result: f"&frame={index}" in result.url) as browser_response:
+                frame(page, index)
+            response = browser_response.value
+            assert response.ok and int(response.headers["x-frame-expanded"]) == 544 + (index + 1) * 512
+            assert int(response.headers["x-frame-live-bound"]) <= 70000
+            assert int(response.headers["x-frame-cache-bytes"]) <= 2200
+            expect(readout).to_contain_text(f"long.nii.gz  {index}")
+            print(f"Gzip scrub frame {index}: expanded {response.headers['x-frame-expanded']} bytes, "
+                  f"live bound {response.headers['x-frame-live-bound']} bytes.")
+            measured(index, hit=True)
+        measured(0, hit=False)
+        frame(page, 11)
+        expect(page.locator("#relationship")).to_have_text("frame requires 6688 expanded bytes; limit is 4096")
+        expect(position).to_have_text("Frame 12 unavailable")
+        expect(readout).to_be_empty()
+        print("Valid compressed frame 11 refused before expansion (6688 required, 4096 allowed).")
+
+
+def main(exe):
+    with tempfile.TemporaryDirectory(prefix="rvz-frames-") as temp, sync_playwright() as runtime:
+        work = Path(temp)
+        root = work / "synthetic"
+        index, invalid = fixtures(root)
+        before = snapshot_tree(root)
+        browser = runtime.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        with server(exe, ["--image", root / "t1.nii.gz", "--mask", root / "roi.nii",
+                          "--labels", root / "unmapped.nii"], work) as url, page_at(browser, url) as page:
+            direct(page)
+        with server(exe, ["--results", index], work) as url, page_at(browser, url) as page:
+            indexed(page)
+        failed = subprocess.run([exe, "view", "--results", invalid, "--no-browser"], cwd=work,
+                                capture_output=True, text=True, timeout=20)
+        assert failed.returncode != 0 and "frame mapping length or indices" in failed.stderr, failed
+        print("Out-of-range frame map rejected with a diagnostic at index opening.")
+        assert snapshot_tree(root) == before
+        zone_fixture, early, late = frame_zone_fixture(work / "frame-zones")
+        with server(exe, zone_fixture.args, work) as url, page_at(browser, url) as page:
+            frame_zones(page, zone_fixture, early, late)
+        budgets(exe, browser, work, root)
+        browser.close()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

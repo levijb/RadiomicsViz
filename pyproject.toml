@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "radiomicsviz"
-version = "0.4.0.dev4"
+version = "0.4.0.dev5"
 description = "Read-only local browser viewer for medical images and recorded radiomics results."
 readme = "README.md"
 requires-python = ">=3.10,<3.11"

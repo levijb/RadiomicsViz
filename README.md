@@ -216,6 +216,27 @@ run `ssh -L <port>:localhost:<port> <cluster-login>`; VS Code forwards printed p
 automatically. `--blind` hides identifiers. Details are in [REFERENCE.md](REFERENCE.md#viewer).
 Blind mode does not de-identify image anatomy or embedded file metadata.
 
+### Browse 4D NIfTI frames
+
+Open a scalar NIfTI sequence with `radiomicviz view --image sequence.nii.gz --mask roi.nii`
+or open a v1 bundle with `radiomicviz view --results results.json`. The Frame slider
+preserves the crosshair's RAS location. Timing appears when the header supplies
+temporal units. Indexed overlays follow their declared frame maps. Direct sequences
+can be inspected independently or paired in the same order after session confirmation.
+
+The frame decoder defaults to 33,554,432 bytes of voxel data per frame and
+268,435,456 expanded bytes per decode. For gzip, the expanded count includes
+everything through the end of the requested frame. Uncompressed reads seek to
+the requested frame. Header probes expand at most 540 bytes each.
+
+Live decoded frame storage is capped at 167,772,160 bytes. This includes retained
+frame packets, working buffers, and one response in flight through the server.
+The retained cache is capped at 100,663,296 bytes and respects smaller `--cache-mb`
+settings. These limits apply to the 4D server path. Browser, GPU, and legacy 3D
+allocations are outside their scope. Lower a limit for local testing with
+`RADIOMICVIZ_FRAME_FRAME_BYTES`, `RADIOMICVIZ_FRAME_EXPANDED_BYTES`,
+`RADIOMICVIZ_FRAME_LIVE_BYTES`, or `RADIOMICVIZ_FRAME_CACHE_BYTES`.
+
 ## Limitations
 
 - Linux x86-64 with the pinned environment is the reference platform. Windows is used for
