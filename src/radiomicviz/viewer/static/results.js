@@ -18,8 +18,8 @@
   const renderer = createFrameRenderer(nv, names, get("readout"));
   const nav = createFrameNavigation(nv, () => renderVolumes());
 
-  async function request(url) {
-    const response = await fetch(url);
+  async function request(url, options) {
+    const response = await fetch(url, options);
     if (!response.ok) throw new Error((await response.json()).message || "Could not read the artifact.");
     return response;
   }
@@ -42,7 +42,8 @@
         const row = table.insertRow();
         const name = row.insertCell();
         name.textContent = file.name;
-        row.insertCell().textContent = file.role;
+        const role = row.insertCell();
+        role.textContent = file.role;
         row.insertCell().textContent = file.availability;
         if (!blind && reports.has(file.role) && file.availability === "present") {
           const open = document.createElement("button");
@@ -59,6 +60,26 @@
             }
           });
           name.replaceChildren(open);
+        }
+        if (file.reconnectable) {
+          const lines = [
+            file.producer_fingerprint && "Expected SHA-256 " + file.producer_fingerprint.sha256,
+            file.export_observation,
+            ...(file.producer_claims || []).map(claim => claim.record + " · " + claim.sha256),
+            ...(file.producer_issues || []).map(issue => issue.record + " · " + issue.reason),
+          ].filter(Boolean);
+          if (lines.length) {
+            const detail = document.createElement("details");
+            const title = document.createElement("summary");
+            title.textContent = "Source evidence";
+            detail.append(title);
+            for (const line of lines) {
+              const info = document.createElement("div");
+              info.textContent = line;
+              detail.append(info);
+            }
+            role.append(detail);
+          }
         }
       }
     }
@@ -154,14 +175,19 @@
     get("results-roi-control").hidden = !choices.length;
   }
 
-  function chooseRegion() {
+  function chooseRegion(defaultImage = true) {
     region = results.regions.find(item => item.id === regions.value);
     const layers = region?.layers || [];
     const sources = layers.filter(layer => layer.role === "image");
     options(images, sources, "None");
     options(overlays, layers.filter(layer => ["labels", "mask", "map"].includes(layer.role)), "None");
-    if (!images.value) images.value = (sources.find(layer => layer.modality === "T1" && layer.availability === "present")
+    if (defaultImage && !images.value) images.value = (sources.find(layer => layer.modality === "T1" && layer.availability === "present")
       || sources.find(layer => layer.availability === "present"))?.id || "";
+    const externals = sources.filter(layer => layer.reconnectable);
+    const reconnect = get("reconnect-image");
+    options(reconnect, externals, "Choose an image");
+    if (!reconnect.value && externals.length === 1) reconnect.value = externals[0].id;
+    get("results-reconnect").hidden = externals.length === 0;
     chooseRois(true);
     listFiles();
   }
@@ -170,6 +196,7 @@
     for (const control of [regions, images, overlays, refresh]) control.disabled = true;
     picker.setLayer(null);
     message.textContent = "";
+    get("reconnect-status").textContent = "";
     try {
       if (change === "refresh") {
         const prior = regions.value;
@@ -203,6 +230,34 @@
   rois.addEventListener("change", () => renderVolumes());
   independent.addEventListener("change", () => renderVolumes());
   refresh.addEventListener("click", () => update("refresh"));
+  get("reconnect-submit").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const lid = get("reconnect-image").value;
+    const path = get("reconnect-path").value.trim();
+    const status = get("reconnect-status");
+    const rid = region?.id;
+    if (!lid || !path) {
+      status.textContent = "Choose an image and enter its absolute file path.";
+      return;
+    }
+    button.disabled = true;
+    status.textContent = "Verifying source…";
+    try {
+      await request("/api/results/" + rid + "/layer/" + lid + "/reconnect", {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path}),
+      });
+      const data = await (await request("/api/results")).json();
+      if (region?.id !== rid) return;
+      results = data;
+      chooseRegion(false);
+      status.textContent = "Source verified and reconnected.";
+      if (images.value === lid) await renderVolumes();
+    } catch (error) {
+      if (region?.id === rid) status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
   try {
     await nv.attachToCanvas(canvas);
     nv.setSliceType(nv.sliceTypeAxial);

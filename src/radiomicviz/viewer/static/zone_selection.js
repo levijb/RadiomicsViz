@@ -7,6 +7,7 @@ function createZoneSelection(canvas) {
   const tableField = document.getElementById("zone-table-field");
   const tableChoice = document.getElementById("zone-table");
   const message = document.getElementById("zone-message");
+  const historicalQc = document.getElementById("zone-historical-qc");
   const output = document.getElementById("zone-result");
   let layer = null, generation = 0, currentLabel = null;
   let pressed = null;
@@ -16,6 +17,8 @@ function createZoneSelection(canvas) {
     currentLabel = null;
     chooser.value = "";
     message.textContent = text;
+    historicalQc.hidden = true;
+    historicalQc.textContent = "";
     output.replaceChildren();
   }
 
@@ -38,6 +41,12 @@ function createZoneSelection(canvas) {
     td.textContent = value;
   }
 
+  function statusLabel(status) {
+    const display = {blocked: "Blocked", complete: "Complete", skipped: "Skipped", failed: "Failed",
+      complete_with_failures: "Complete with failures"};
+    return Object.hasOwn(display, status) ? display[status] : status;
+  }
+
   function render(selection) {
     const table = document.createElement("table");
     table.className = "grid";
@@ -47,12 +56,16 @@ function createZoneSelection(canvas) {
     if (Object.hasOwn(selection.identity, "source_frame")) {
       row(table, "Source frame (0-based)", selection.identity.source_frame, "source_frame");
     }
-    if (selection.table) row(table, "Recorded table", selection.table.name, "table");
+    if (selection.table) {
+      row(table, "Recorded table", selection.table.name, "table");
+      if (selection.table.fingerprint_state === "unavailable" && selection.table.export_fingerprint) {
+        row(table, "Table producer identity", "Unverified (exported snapshot)", "table_producer_identity");
+        row(table, "Table export SHA-256", selection.table.export_fingerprint.sha256, "table_export_sha256");
+      }
+    }
     row(table, "Mask label", selection.label, "label");
     row(table, "Zone name", selection.name, "name");
-    const display = {blocked: "Blocked", complete: "Complete", skipped: "Skipped", failed: "Failed",
-      complete_with_failures: "Complete with failures"};
-    row(table, "Recorded status", Object.hasOwn(display, selection.status) ? display[selection.status] : selection.status, "status");
+    row(table, "Recorded status", statusLabel(selection.status), "status");
     row(table, "Recorded reason", selection.reason, "reason");
     for (const measurement of selection.measurements) row(table, measurement.feature, measurement.value, measurement.feature);
     output.append(table);
@@ -84,6 +97,12 @@ function createZoneSelection(canvas) {
       showTables(data.tables, data.table?.id);
       if (!response.ok) {
         message.textContent = data.message;
+        if (data.historical_qc) {
+          const qc = data.historical_qc;
+          historicalQc.textContent = ["Historical recorded status", statusLabel(qc.status), qc.reason]
+            .filter(Boolean).join(" · ");
+          historicalQc.hidden = false;
+        }
         if (tableField.hidden) currentLabel = null;
         return;
       }

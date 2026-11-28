@@ -11,7 +11,7 @@ import numpy as np
 import SimpleITK as sitk
 from playwright.sync_api import expect, sync_playwright
 
-from browser import page_at, server
+from browser import click_world, observe_renderer, page_at, server
 from native import sha, snapshot
 from native_compare import HABITAT, MEAN, MODALITIES, read_csv, read_json, region_path
 
@@ -23,32 +23,6 @@ def physical_affine(image):
     return np.diag([-1, -1, 1, 1]) @ result
 
 
-def click_world(page, world):
-    """Project the known native landmark onto the canvas and click its screen position."""
-    page.locator("#gl").scroll_into_view_if_needed()
-    coordinate = page.evaluate("""world => {
-      const viewer = window.nativeAcceptanceViewer;
-      const canvas = document.getElementById('gl');
-      const fraction = viewer.mm2frac(world, 0, true);
-      viewer.scene.crosshairPos = fraction;
-      viewer.drawScene();
-      viewer.createOnLocationChange();
-      let best = {distance: Infinity};
-      for (let y = 3; y < canvas.height; y += 3) {
-        for (let x = 3; x < canvas.width; x += 3) {
-          const at = viewer.canvasPos2frac([x, y]);
-          if (!Array.from(at).every(value => value >= 0 && value <= 1)) continue;
-          const distance = Math.hypot(...Array.from(at).slice(0, 3).map((value, i) => value - fraction[i]));
-          if (distance < best.distance) best = {x, y, distance};
-        }
-      }
-      if (best.distance > 0.02) throw new Error('Unable to locate the physical landmark on canvas');
-      const bounds = canvas.getBoundingClientRect();
-      return [bounds.left + best.x / viewer.uiData.dpr, bounds.top + best.y / viewer.uiData.dpr];
-    }""", world)
-    page.mouse.click(*coordinate)
-
-
 def assert_readout(page, world, name, value):
     report = page.locator("#readout")
     expected_world = ", ".join(f"{axis:g}" for axis in world)
@@ -56,17 +30,6 @@ def assert_readout(page, world, name, value):
     expect(report).to_contain_text(name + ": ")
     matches = re.search(re.escape(name) + r": ([^ ·]+)", report.inner_text())
     assert matches and np.isclose(float(matches[1]), value, atol=1e-8, rtol=1e-6), (report.inner_text(), value)
-
-
-def observe_renderer(page):
-    page.evaluate("""() => {
-      const prototype = window.niivue.Niivue.prototype;
-      const original = prototype.createOnLocationChange;
-      prototype.createOnLocationChange = function (...args) {
-        window.nativeAcceptanceViewer = this;
-        return original.apply(this, args);
-      };
-    }""")
 
 
 def check_browser(exe, bundle, native, inputs, work):

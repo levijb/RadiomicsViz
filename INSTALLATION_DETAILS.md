@@ -170,3 +170,29 @@ libraries are provisioned in a private directory, set
 radiomics-compute export --manifest out/manifest/regions_manifest.csv --output bundle --include-source T1
 radiomicviz view --results bundle --source-root study=/path/to/study
 ```
+
+External images can also be reconnected in the results viewer. Select the image
+under **Reconnect an external image** and enter its absolute path on the viewer
+host. The viewer checks the bytes against the agreed producer SHA-256 and keeps
+the binding for the current server session. The Files table shows the source
+evidence and any export-time observation. Recorded rows remain available when
+an external image is unavailable, and exported table snapshots show their own
+SHA-256 and unverified producer identity.
+
+## Moved-bundle acceptance
+
+On Linux, generate the disposable fixture from a successful `native-3d` run
+for the current revision. Without `--native-run`, the driver generates that
+run first.
+
+```bash
+python tools/check_split.py moved-bundle --native-run ~/radiomics-native-proof --fixture-dir /path/to/new-moved-fixture
+```
+
+Copy the complete fixture directory to Windows. With the Python 3.10 viewer
+test controller and Playwright Chromium installed, pass the Linux-printed
+fixture SHA-256 to verify the revision and contents before launching the viewer.
+
+```powershell
+python tools/check_split.py moved-bundle --fixture-dir 'C:\path\to\moved-fixture' --fixture-sha256 <linux-printed-sha256>
+```

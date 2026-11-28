@@ -82,7 +82,7 @@ def check_migrations(exe, work, env):
             print(f"Exit {result.returncode}, empty stdout, correct replacement, unchanged tree")
 
 
-def check_installed_wheel(check):
+def check_installed_wheel(check, fixture=None):
     if sys.version_info[:2] != (3, 10):
         raise SystemExit("Run the controller with Python 3.10.")
     sys.path.insert(0, str(TESTS))  # Fixture helpers for the controller only.
@@ -116,6 +116,8 @@ def check_installed_wheel(check):
         elif check == "frames-4d":
             run([controller, TESTS / "acceptance/frames_4d.py", exe], cwd=work, env=env)
             run([python, "-I", TESTS / "acceptance/frame_limits.py"], cwd=work, env=env)
+        elif check == "moved-bundle":
+            run([controller, TESTS / "acceptance/moved_browser.py", exe, fixture], cwd=work, env=env)
         else:
             check_migrations(exe, work, env)
             run([controller, TESTS / "acceptance/browser.py", exe], cwd=work, env=env)
@@ -132,17 +134,46 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled.")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=["viewer-wheel", "zone-click", "frames-4d", "native-3d"])
+    parser.add_argument("check", choices=["viewer-wheel", "zone-click", "frames-4d", "native-3d", "moved-bundle"])
     parser.add_argument("--reference", type=Path, help="Reuse a verified read-only November run for native-3d.")
     parser.add_argument("--work-dir", type=Path, help="Empty outside-checkout directory for native-3d artifacts.")
     parser.add_argument("--micromamba", help="Micromamba executable for native-3d.")
+    parser.add_argument("--native-run", type=Path, help="Verified native-3d run used by moved-bundle on Linux.")
+    parser.add_argument("--fixture-dir", type=Path, help="Linux output or Windows input for moved-bundle.")
+    parser.add_argument("--fixture-sha256", help="Linux-published moved-bundle fixture manifest SHA-256.")
     args = parser.parse_args()
+    if args.check != "moved-bundle" and (args.native_run or args.fixture_dir or args.fixture_sha256):
+        parser.error("The fixture options require moved-bundle.")
     if args.check == "native-3d":
         sys.path.insert(0, str(TESTS))
         from acceptance.native import check_native
 
         check_native(ROOT, args.work_dir, args.reference, args.micromamba, run, inspect_wheel)
-    elif args.reference or args.work_dir or args.micromamba:
-        parser.error("The native environment options require native-3d.")
+    elif args.reference or args.work_dir or (args.micromamba and args.check != "moved-bundle"):
+        parser.error("These native environment options require native-3d.")
+    elif args.check == "moved-bundle":
+        sys.path.insert(0, str(TESTS))
+        from acceptance.moved_bundle import export_fixture, verify_fixture
+
+        if not args.fixture_dir:
+            parser.error("moved-bundle requires --fixture-dir.")
+        fixture = args.fixture_dir.resolve()
+        if sys.platform == "linux":
+            if args.fixture_sha256:
+                parser.error("Linux generates the fixture and reports its SHA-256.")
+            native = args.native_run.resolve() if args.native_run else None
+            if native is None:
+                from acceptance.native import check_native
+
+                native = Path(tempfile.mkdtemp(prefix="radiomics-moved-native-"))
+                check_native(ROOT, native, None, args.micromamba, run, inspect_wheel)
+            export_fixture(ROOT, native, fixture, run)
+        elif sys.platform == "win32":
+            if not args.fixture_sha256 or args.native_run or args.micromamba:
+                parser.error("Windows needs the Linux fixture and its --fixture-sha256.")
+            verify_fixture(ROOT, fixture, args.fixture_sha256)
+            check_installed_wheel(args.check, fixture)
+        else:
+            parser.error("moved-bundle runs exporter checks on Linux and viewer checks on Windows.")
     else:
         check_installed_wheel(args.check)

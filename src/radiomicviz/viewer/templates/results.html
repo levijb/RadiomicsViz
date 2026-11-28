@@ -26,6 +26,13 @@
   <div class="canvas-wrap"><canvas id="gl" width="900" height="560"></canvas></div>
   <div id="readout" class="readout"></div>
   {% include "zone_selection.html" %}
+  <fieldset id="results-reconnect" hidden>
+    <legend>Reconnect an external image</legend>
+    <label>Image <select id="reconnect-image"></select></label>
+    <label>Absolute file path on the viewer host <input id="reconnect-path" type="text" autocomplete="off"></label>
+    <button id="reconnect-submit" type="button">Reconnect</button>
+    <span id="reconnect-status" role="status"></span>
+  </fieldset>
   <h2>Files</h2>
   <table class="grid" id="results-files">
     <thead><tr><th>Artifact</th><th>Role</th><th>Availability</th></tr></thead>

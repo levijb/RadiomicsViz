@@ -20,6 +20,12 @@ from .zones import ZONE_KEY, ZoneBinding, ZoneScope
 
 _VOLUMES = {"image", "mask", "labels", "map"}
 _REPORTS = {"recorded_qc", "summary", "provenance"}
+_UNAVAILABLE = {"not recorded", "producer integrity mismatch", "recorded artifact unreadable",
+                "recorded table invalid"}
+_ROW_DIAGNOSTICS = {
+    "different_habitat": "The recorded measurements belong to a different habitat completion.",
+    "unverified_feature_row": "The recorded row could not be verified against the displayed habitat.",
+}
 _MAX_RECORD = 16 * 1024 * 1024
 
 
@@ -77,6 +83,7 @@ class Artifact:
     fields: dict
     labels: dict[str, str]
     bindings: tuple[ZoneBinding, ...]
+    row_diagnostics: dict[tuple[str, str], dict]
 
     @property
     def frames(self):
@@ -108,7 +115,10 @@ def _artifacts(records, root):
         has_path, has_external = "path" in fields, "external" in fields
         _require(not (has_path and has_external), "an artifact cannot have both path and external.")
         if role in _VOLUMES | _REPORTS | {"table"}:
-            _require(has_path or has_external, "a known artifact role requires a locator.")
+            observation = fields.get("export_observation")
+            _require(has_path or has_external or
+                     isinstance(observation, str) and observation in _UNAVAILABLE,
+                     "a known artifact role requires a locator or an unavailability diagnostic.")
         if has_path:
             relative = _relative(fields["path"])
             _contained(root, relative)
@@ -140,7 +150,20 @@ def _artifacts(records, root):
             if bindings:
                 _text(fields.get("method"), "label method")
                 _text(fields.get("variant"), "label variant")
-        result[aid] = Artifact(aid, role, relative, sources, fields, labels, tuple(bindings))
+        diagnostics = {}
+        bound_zones = {binding.zone_id for binding in bindings}
+        for issue in _list(fields.get("row_diagnostics", []), "row diagnostics"):
+            issue = _object(issue, "row diagnostic")
+            zone = _text(issue.get("zone_id"), "diagnostic zone")
+            modality = _text(issue.get("modality"), "diagnostic modality")
+            reason = _text(issue.get("reason"), "diagnostic reason")
+            key = zone, modality
+            _require(zone in bound_zones and key not in diagnostics and reason in _ROW_DIAGNOSTICS,
+                     "row diagnostic needs a unique bound zone, modality and supported reason.")
+            for name in ("recorded_status", "recorded_reason"):
+                _require(isinstance(issue.get(name, ""), str), "diagnostic recorded QC must be text.")
+            diagnostics[key] = issue
+        result[aid] = Artifact(aid, role, relative, sources, fields, labels, tuple(bindings), diagnostics)
     return result
 
 
@@ -171,6 +194,8 @@ class Selector:
     key: dict[str, str]
 
     def read(self, index, tables):
+        if (availability := index.availability(self.table)) != "present":
+            raise RowLookupError(f"The recorded table is unavailable ({availability}).")
         path = index.path(self.table)
         table = tables.get(path) if path is not None else None
         if table is None:
@@ -193,6 +218,7 @@ class ResultsIndex:
     def __init__(self, path: Path, *, source_roots=None):
         self.root = (path if path.is_dir() else path.parent).resolve()
         self.source_roots = {name: Path(directory).resolve() for name, directory in (source_roots or {}).items()}
+        self.reconnected = {}
         _require(path.is_dir() or path.name == "results.json", "expected a results folder or results.json.")
         index = _contained(self.root, "results.json")
         try:
@@ -251,6 +277,8 @@ class ResultsIndex:
     def path(self, artifact):
         if artifact.relative is not None:
             return _contained(self.root, artifact.relative)
+        if (path := self.reconnected.get(id(artifact))) is not None:
+            return path
         locator = artifact.fields.get("external")
         if locator and (root := self.source_roots.get(locator["root"])) is not None:
             return _contained(root, locator["path"])
@@ -260,11 +288,14 @@ class ResultsIndex:
         if artifact.role not in _VOLUMES | _REPORTS | {"table"}:
             return "unsupported role"
         observation = artifact.fields.get("export_observation")
-        if observation in ("not recorded", "producer integrity mismatch"):
+        if isinstance(observation, str) and observation in _UNAVAILABLE:
             return observation
         external = artifact.fields.get("external")
-        if external and external["root"] not in self.source_roots:
-            return "external root unbound"
+        if external:
+            if (issue := self.source_evidence(artifact)) is not None:
+                return issue
+            if id(artifact) not in self.reconnected and external["root"] not in self.source_roots:
+                return "external root unbound"
         try:
             path = self.path(artifact)
         except ResultsIndexError:
@@ -272,19 +303,48 @@ class ResultsIndex:
         if path is None or not path.is_file():
             return "missing"
         expected = artifact.fields.get("producer_fingerprint")
-        if external and artifact.fields.get("fingerprint_state") == "conflict":
+        if isinstance(expected, dict) and not _matches_source(path, expected):
+            return "source integrity mismatch" if artifact.role == "image" else "producer integrity mismatch"
+        snapshot = artifact.fields.get("export_fingerprint")
+        if not isinstance(expected, dict) and isinstance(snapshot, dict) and not _matches_source(path, snapshot):
+            return "export snapshot integrity mismatch"
+        return "present"
+
+    @staticmethod
+    def source_evidence(artifact):
+        if artifact.fields.get("fingerprint_state") == "conflict":
             return "producer fingerprint conflict"
-        if external and not isinstance(expected, dict):
+        expected = artifact.fields.get("producer_fingerprint")
+        digest = expected.get("sha256") if isinstance(expected, dict) else None
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             return "producer fingerprint unavailable"
-        if external or (artifact.role == "image" and isinstance(expected, dict)):
-            if not _matches_source(path, expected):
+        return None
+
+    def reconnect(self, artifact, value):
+        if (issue := self.source_evidence(artifact)) is not None:
+            return issue
+        if not isinstance(value, str) or not Path(value).is_absolute():
+            return "Enter an absolute path on the viewer host."
+        try:
+            source = Path(value).resolve(strict=True)
+            if not source.is_file():
+                return "missing"
+            if not _matches_source(source, artifact.fields["producer_fingerprint"]):
                 return "source integrity mismatch"
+            _inspect_artifact(artifact, source)
+        except FileNotFoundError:
+            return "missing"
+        except (OSError, RuntimeError, ValueError):
+            return "source unreadable"
+        except VolumeError as error:
+            return error.message
+        self.reconnected[id(artifact)] = source
         return "present"
 
 
 def _matches_source(path, expected):
     try:
-        if path.stat().st_size != expected.get("size_bytes"):
+        if "size_bytes" in expected and path.stat().st_size != expected["size_bytes"]:
             return False
         digest = hashlib.sha256()
         with path.open("rb") as handle:
@@ -293,6 +353,36 @@ def _matches_source(path, expected):
         return digest.hexdigest() == expected.get("sha256")
     except OSError:
         return False
+
+
+def _inspect_artifact(artifact, path):
+    grid, revision = _inspect_source(path)
+    if artifact.frames != grid.frames:
+        raise VolumeError("frame", "Declared frame count differs from the NIfTI header.")
+    return grid, revision
+
+
+def _public_integrity(artifact, scrub):
+    fields = artifact.fields
+    result = {}
+    for key in ("producer_fingerprint", "export_fingerprint"):
+        if isinstance(fields.get(key), dict):
+            result[key] = {name: fields[key][name] for name in ("sha256", "size_bytes") if name in fields[key]}
+    if fields.get("fingerprint_state") in ("conflict", "unavailable"):
+        result["fingerprint_state"] = fields["fingerprint_state"]
+    if isinstance(fields.get("export_observation"), str):
+        result["export_observation"] = scrub(fields["export_observation"])
+    for key, attributes in (("producer_claims", ("sha256", "size_bytes")), ("producer_issues", ("reason",))):
+        if isinstance(fields.get(key), list):
+            records = []
+            for item in fields[key]:
+                if isinstance(item, dict) and isinstance(item.get("record"), str):
+                    public = {name: item[name] for name in attributes if name in item}
+                    if "reason" in public:
+                        public["reason"] = scrub(public["reason"])
+                    records.append({**public, "record": scrub(item["record"])})
+            result[key] = records
+    return result
 
 
 def _indexed_text_scrubber(regions, visible_keys):
@@ -368,10 +458,7 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
     run_artifacts = {stable_id("run", item.id): item for item in index.artifacts.values()}
 
     def inspect(artifact):
-        grid, revision = _inspect_source(index.path(artifact))
-        if artifact.frames != grid.frames:
-            raise VolumeError("frame", "Declared frame count differs from the NIfTI header.")
-        return grid, revision
+        return _inspect_artifact(artifact, index.path(artifact))
 
     def paired_frame(rid, artifact, grid, background_id):
         background = region_layers[rid].get(background_id)
@@ -401,8 +488,9 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
     def describe(lid, artifact, rid=None):
         scrub = scrub_for(rid)
         selectors = index.regions[rid].selectors if rid is not None else ()
-        modalities = sorted({item.key["modality"] for item in selectors
-                             if item.source == artifact.id and "modality" in item.key})
+        modalities = {item.key["modality"] for item in selectors
+                      if item.source == artifact.id and "modality" in item.key}
+        modalities.update(modality for _, modality in artifact.row_diagnostics)
         scientific_fields = {field: artifact.fields.get(field) for field in ("modality", "method", "variant")}
         availability = index.availability(artifact)
         frame_info = {}
@@ -423,9 +511,11 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
             "id": lid, "name": artifact.display_name(scrub),
             "role": artifact.role if artifact.role in _VOLUMES | _REPORTS | {"table"} else scrub(artifact.role),
             **scientific_fields, **frame_info, "availability": availability,
+            "reconnectable": artifact.role == "image" and "external" in artifact.fields,
+            **_public_integrity(artifact, scrub),
             "labels": {label: scrub(name) for label, name in artifact.labels.items()},
             "bindings": [binding.public(scrub) for binding in artifact.bindings],
-            "measurement_modalities": [{"id": modality, "name": modality} for modality in modalities],
+            "measurement_modalities": [{"id": modality, "name": modality} for modality in sorted(modalities)],
         }
 
     @app.get("/api/results")
@@ -475,6 +565,16 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
             Response(payload, mimetype="application/octet-stream")
         )
 
+    @app.post("/api/results/<rid>/layer/<lid>/reconnect")
+    def reconnect(rid, lid):
+        artifact = region_layers.get(rid, {}).get(lid)
+        if artifact is None or artifact.role != "image" or "external" not in artifact.fields:
+            return jsonify(message="Unknown external image artifact."), 404
+        body = request.get_json(silent=True)
+        value = body.get("path") if isinstance(body, dict) else None
+        status = index.reconnect(artifact, value)
+        return jsonify(message=status), 200 if status == "present" else 422
+
     @app.get("/api/results/<rid>/layer/<lid>/zone")
     def result_zone(rid, lid):
         artifact = region_layers.get(rid, {}).get(lid)
@@ -509,6 +609,12 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
             if not matches:
                 if requires_frame and frame_key is None:
                     raise RowLookupError("Frame-specific rows require the declared source image and frame.")
+                issue = artifact.row_diagnostics.get((key["zone_id"], key["modality"]))
+                if issue is not None:
+                    if "recorded_status" in issue:
+                        context["historical_qc"] = {"status": issue["recorded_status"],
+                                                    "reason": scrub(issue.get("recorded_reason", ""))}
+                    raise RowLookupError(_ROW_DIAGNOSTICS[issue["reason"]])
                 raise RowLookupError("No recorded row selector matches the selected key.")
             names = {tid: selectors[0].table.display_name(scrub) for tid, selectors in matches.items()}
             choices = {}
@@ -521,8 +627,8 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
             selected = requested_table if requested_table is not None else next(iter(choices))
             if selected not in matches:
                 raise RowLookupError("The selected table has no recorded row selector for this key.")
-            context["table"] = choices[selected]
             selectors = matches[selected]
+            context["table"] = {**choices[selected], **_public_integrity(selectors[0].table, scrub)}
             if len(selectors) != 1:
                 raise RowLookupError("Multiple recorded row selectors match the selected key in this table.")
             selector = selectors[0]

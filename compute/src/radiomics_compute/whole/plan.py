@@ -27,6 +27,7 @@ _REQUIRED_COLUMNS = {
     "mask_mtime_utc",
     "mask_sha256",
 }
+_IMAGE_EVIDENCE = {"image_size_bytes", "image_mtime_utc", "image_sha256"}
 
 
 class WholePlanError(ValueError):
@@ -87,7 +88,7 @@ class WholePlan:
 
 
 def load_whole_plan(path: str | Path, *, verify_inputs: bool = True) -> WholePlan:
-    """Load the canonical manifest and verify all inputs needed by ``whole``."""
+    """Load the canonical manifest. Historical exports can read absent image evidence."""
     manifest_path = Path(path).expanduser().resolve()
     if not manifest_path.is_file():
         raise WholePlanError(f"manifest does not exist: {manifest_path}")
@@ -101,7 +102,8 @@ def load_whole_plan(path: str | Path, *, verify_inputs: bool = True) -> WholePla
     with manifest_path.open(encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         fields = tuple(reader.fieldnames or ())
-        missing = sorted(_REQUIRED_COLUMNS - set(fields))
+        required = _REQUIRED_COLUMNS if verify_inputs else _REQUIRED_COLUMNS - _IMAGE_EVIDENCE
+        missing = sorted(required - set(fields))
         if missing:
             raise WholePlanError(
                 "manifest is missing required column(s): " + ", ".join(missing)
@@ -113,7 +115,7 @@ def load_whole_plan(path: str | Path, *, verify_inputs: bool = True) -> WholePla
 
     units: dict[tuple[str, str, str, str], WholeUnit] = {}
     for row_number, row in enumerate(rows, start=2):
-        unit = _parse_unit(row, row_number, meta_fields)
+        unit = _parse_unit(row, row_number, meta_fields, require_image_evidence=verify_inputs)
         key = (unit.subject_id, unit.session_id, unit.region_id, unit.modality)
         if key in units:
             raise WholePlanError(
@@ -138,6 +140,8 @@ def _parse_unit(
     row: dict[str, str],
     row_number: int,
     meta_fields: tuple[str, ...],
+    *,
+    require_image_evidence: bool,
 ) -> WholeUnit:
     subject = _identifier(row.get("subject_id", ""), "subject_id", row_number)
     session = _identifier(row.get("session_id", ""), "session_id", row_number)
@@ -147,15 +151,16 @@ def _parse_unit(
     image = _absolute_path(row.get("image_path", ""), "image_path", row_number)
     mask = _absolute_path(row.get("mask_path", ""), "mask_path", row_number)
     label = _positive_integer(row.get("label", ""), "label", row_number)
-    image_size = _positive_integer(
-        row.get("image_size_bytes", ""), "image_size_bytes", row_number
-    )
+    image_size = row.get("image_size_bytes") or ""
+    image_size = _positive_integer(image_size, "image_size_bytes", row_number) if (
+        require_image_evidence or image_size
+    ) else 0
     image_mtime = row.get("image_mtime_utc", "")
-    if not image_mtime:
+    if require_image_evidence and not image_mtime:
         raise WholePlanError(f"manifest row {row_number}: image_mtime_utc is empty")
-    image_sha256 = _sha256_value(
-        row.get("image_sha256", ""), "image_sha256", row_number
-    )
+    image_sha256 = row.get("image_sha256") or ""
+    if require_image_evidence or image_sha256:
+        image_sha256 = _sha256_value(image_sha256, "image_sha256", row_number)
     mask_size = _positive_integer(
         row.get("mask_size_bytes", ""), "mask_size_bytes", row_number
     )

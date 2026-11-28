@@ -53,6 +53,14 @@
   },
   "$defs": {
     "name": {"type": "string", "minLength": 1},
+    "fingerprint": {
+      "type": "object",
+      "required": ["sha256"],
+      "properties": {
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "size_bytes": {"type": "integer", "minimum": 0}
+      }
+    },
     "artifacts": {"type": "array", "items": {"$ref": "#/$defs/artifact"}},
     "artifact": {
       "type": "object",
@@ -62,6 +70,27 @@
         "name": {"$ref": "#/$defs/name"},
         "role": {"$ref": "#/$defs/name"},
         "path": {"type": "string", "minLength": 1, "description": "Bundle-relative path with forward slashes."},
+        "producer_fingerprint": {"$ref": "#/$defs/fingerprint"},
+        "export_fingerprint": {"$ref": "#/$defs/fingerprint"},
+        "fingerprint_state": {"enum": ["conflict", "unavailable"]},
+        "export_observation": {"type": "string"},
+        "producer_claims": {
+          "type": "array",
+          "items": {
+            "allOf": [
+              {"$ref": "#/$defs/fingerprint"},
+              {"required": ["record"], "properties": {"record": {"$ref": "#/$defs/name"}}}
+            ]
+          }
+        },
+        "producer_issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["record", "reason"],
+            "properties": {"record": {"$ref": "#/$defs/name"}, "reason": {"$ref": "#/$defs/name"}}
+          }
+        },
         "external": {
           "type": "object",
           "required": ["root", "path"],
@@ -97,6 +126,21 @@
           "description": "Named CSV key columns. For zone tables, source_frame is the zero-based index of the frame map's source image or the label layer's sole declared source image, written as a canonical decimal string such as \"0\" or \"2\"."
         },
         "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+        "row_diagnostics": {
+          "type": "array",
+          "description": "Unavailable measurement links for bound zone and modality pairs. Optional recorded QC describes the historical row.",
+          "items": {
+            "type": "object",
+            "required": ["zone_id", "modality", "reason"],
+            "properties": {
+              "zone_id": {"$ref": "#/$defs/name"},
+              "modality": {"$ref": "#/$defs/name"},
+              "reason": {"enum": ["different_habitat", "unverified_feature_row"]},
+              "recorded_status": {"type": "string"},
+              "recorded_reason": {"type": "string"}
+            }
+          }
+        },
         "zone_bindings": {
           "type": "array",
           "items": {
@@ -114,7 +158,13 @@
         {"not": {"required": ["path", "external"]}},
         {
           "if": {"properties": {"role": {"enum": ["image", "mask", "labels", "map", "table", "recorded_qc", "summary", "provenance"]}}},
-          "then": {"anyOf": [{"required": ["path"]}, {"required": ["external"]}]}
+          "then": {"anyOf": [
+            {"required": ["path"]},
+            {"required": ["external"]},
+            {"required": ["export_observation"], "properties": {"export_observation": {"enum": [
+              "not recorded", "producer integrity mismatch", "recorded artifact unreadable", "recorded table invalid"
+            ]}}}
+          ]}
         },
         {
           "if": {"properties": {"role": {"enum": ["image", "mask", "labels", "map"]}}},
