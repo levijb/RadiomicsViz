@@ -1,6 +1,8 @@
 # RadiomicsViz reference
 
-Lookup material for `0.3.0.dev0`. Start with [README.md](README.md) for the workflow.
+The November monolith at commit `49c0aa6` and version `0.3.0.dev0` is the
+scientific baseline for the split packages. Start with [README.md](README.md)
+to choose the viewer or compute and follow the workflow.
 
 ## Protocol and presets
 
@@ -150,6 +152,11 @@ deleted automatically.
 
 ## Viewer
 
+The `radiomicsviz` distribution owns the `radiomicviz` launcher and
+`python -m radiomicviz`. The `radiomics-compute` distribution owns the extraction
+and export commands and `python -m radiomics_compute`. See the
+[November upgrade and command mapping](INSTALLATION_DETAILS.md#upgrade-a-november-monolith).
+
 `radiomicviz view --manifest <output_root>/manifest/regions_manifest.csv` serves a
 read-only dashboard on `127.0.0.1`. The printed address carries a secret launch token that the
 browser exchanges for a session cookie, so other users of a shared machine cannot read the
@@ -162,7 +169,7 @@ data through the port. A non-loopback `--host` requires `--allow-remote`.
 | Habitat masks | `<unit>/habitats/<method>/[b32/]mask.nii.gz` and `mask_source_grid.nii.gz` |
 | Status and provenance | Completion records, `qc/*_qc.csv`, `qc/*_errors.csv`, run metadata |
 | Feature tables | `whole_region.csv` and `habitat_features.csv` (tidy tables only) |
-| Summaries | Each stage's `--summarize` engine, run into a temporary folder |
+| Summaries | Reports already saved by each compute stage's `--summarize` |
 
 Voxelwise maps and cropped habitat masks share a crop of the input-image grid (region
 bounding box plus one voxel); source-grid masks, images, and region masks use the full
@@ -170,6 +177,18 @@ input grid. Display windows (2nd to 98th percentile of finite voxels), cohort pe
 and zone differences are computed by the viewer and labelled as such. `--blind` replaces
 identifiers with pseudonyms and disables downloads; `--verify-integrity` checks the
 SHA-256 fingerprints of a region's files when it is opened.
+
+Open ordinary inputs with `radiomicviz view --image` and optional `--mask`,
+`--labels`, or `--map` overlays. Open a portable bundle with
+`radiomicviz view --results` and use `--source-root NAME=PATH` or the in-session
+reconnect control for external images. The index describes verified file
+identity and the relationship between a measurement row and its habitat.
+
+For Python callers opening an existing November run,
+`create_app(manifest_path=...)` from `radiomicviz.viewer` returns a Flask
+application. `serve(manifest_path=..., open_browser=False)` starts the loopback
+server and prints its address. Scientific imports such as
+`radiomicviz.whole.run_whole` moved to `radiomics_compute.whole.run_whole`.
 
 Blind mode is a display aid, not de-identification: it does not alter image anatomy or
 arbitrary metadata embedded in source files. Use de-identified inputs and review screenshots

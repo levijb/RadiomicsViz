@@ -1,11 +1,19 @@
 # RadiomicsViz
 
-RadiomicsViz is a manifest-driven MRI radiomics pipeline. It uses a fixed, versioned
-PyRadiomics protocol to produce whole-region feature tables, per-voxel feature maps,
-T1/FLAIR habitat masks, and whole-region features for each habitat zone. Every stage
-writes QC records and resumable completion files.
+RadiomicsViz has two independently installable packages.
 
-Status: private pre-release. The reference computation environment targets Linux x86-64.
+- **View images and existing results.** Install the read-only `radiomicsviz`
+  viewer on Windows or Linux with Python 3.10. Run `radiomicviz view` to open
+  ordinary volumes, an exported bundle, or a November results manifest.
+  [Viewer installation](INSTALLATION_DETAILS.md#install-the-viewer)
+- **Run extraction and export results.** Install `radiomics-compute` on the
+  Linux x86-64 reference environment. It runs the versioned PyRadiomics
+  protocol and writes whole-region features, voxelwise maps, T1/FLAIR habitats,
+  and QC records. [Compute installation](INSTALLATION_DETAILS.md#install-compute)
+
+The [installation guide](INSTALLATION_DETAILS.md) covers private wheels, a
+local split checkout, and upgrades from the November monolith. The packages
+are private pre-releases.
 
 ## Input contract
 
@@ -48,15 +56,6 @@ Common options are:
 - `--force` to archive incompatible existing units and recompute them;
 - `--summarize` to create a read-only exploratory report for an existing run;
 - `--variant b32`, the only protocol variant in this release.
-
-## Install
-
-Follow [INSTALLATION_DETAILS.md](INSTALLATION_DETAILS.md). After installation:
-
-```bash
-python -m pip check
-radiomicviz --version
-```
 
 ## Shortest end-to-end example
 
@@ -216,6 +215,15 @@ run `ssh -L <port>:localhost:<port> <cluster-login>`; VS Code forwards printed p
 automatically. `--blind` hides identifiers. Details are in [REFERENCE.md](REFERENCE.md#viewer).
 Blind mode does not de-identify image anatomy or embedded file metadata.
 
+For a portable results bundle, export on the compute host and open the bundle in
+the viewer. This example includes T1 and lets the viewer find FLAIR under a
+relocated study root.
+
+```bash
+radiomics-compute export --manifest out/manifest/regions_manifest.csv --output bundle --include-source T1
+radiomicviz view --results bundle --source-root "study=/path/to/study"
+```
+
 ### Browse 4D NIfTI frames
 
 Open a scalar NIfTI sequence with `radiomicviz view --image sequence.nii.gz --mask roi.nii`
@@ -239,8 +247,8 @@ allocations are outside their scope. Lower a limit for local testing with
 
 ## Limitations
 
-- Linux x86-64 with the pinned environment is the reference platform. Windows is used for
-  development tests only and should use a short output and pytest temporary path.
+- Linux x86-64 with the pinned environment is the computation reference platform.
+  The standalone viewer runs on Windows and Linux with Python 3.10.
 - No preprocessing, registration, or watershed splitting of touching foreground is
   provided.
 - Habitat clustering is defined for paired T1 and FLAIR feature maps.
@@ -253,4 +261,4 @@ allocations are outside their scope. Lower a limit for local testing with
 - [REFERENCE.md](REFERENCE.md): presets, thresholds, habitat methods, output schemas, and
   status values.
 - [CHANGELOG.md](CHANGELOG.md): changes by version.
-- `radiomicviz <command> --help`: command options.
+- `radiomicviz view --help` and `radiomics-compute <command> --help`: command options.

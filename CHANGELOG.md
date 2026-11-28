@@ -2,6 +2,18 @@
 
 All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 
+## 0.4.0 development
+
+- Split installation into the `radiomicsviz` viewer and `radiomics-compute`
+  distributions. The viewer keeps the `radiomicviz` command and November
+  manifest API. Scientific commands and imports use `radiomics-compute` and
+  `radiomics_compute`.
+- The viewer opens ordinary volumes, browses 4D frames, and reads portable
+  results bundles. Bundles verify source bytes, track recorded measurements,
+  and preserve partial results with availability diagnostics.
+- Added installed-wheel checks for installation order, independent removal,
+  and upgrading a November monolith.
+
 ## 0.3.0.dev0 (unreleased)
 
 This version starts a ground-up rewrite. It is not compatible with the 0.1 series.

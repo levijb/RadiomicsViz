@@ -18,6 +18,8 @@ MANIFEST = Path("manifest/regions_manifest.csv")
 HERE = Path(__file__).resolve().parent
 THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "BLIS_NUM_THREADS",
            "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS", "ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS")
+SCIENTIFIC_TESTS = ("cli", "config", "manifest", "protocol", "lesions", "whole", "voxelwise",
+                    "habitats", "habitat_features", "pyradiomics_logging", "package")
 VERSION_PROBE = """import importlib.metadata as m, json, platform, re, sys, sysconfig
 versions = {re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower(): d.version for d in m.distributions()}
 print(json.dumps({"python": platform.python_version(), "prefix": sys.prefix,
@@ -279,9 +281,6 @@ def check_native(root, work, reference, mamba, run, inspect_viewer):
         cwd=work, env=browser_env)
     assert snapshot(candidate_out) == before_candidate
     assert snapshot(inputs) == before_inputs and snapshot(reference / "results") == before_reference
-    scientific_tests = [root / "tests" / f"test_{name}.py" for name in (
-        "cli", "config", "manifest", "protocol", "lesions", "whole", "voxelwise",
-        "habitats", "habitat_features", "pyradiomics_logging", "package",
-    )]
+    scientific_tests = [root / "tests" / f"test_{name}.py" for name in SCIENTIFIC_TESTS]
     job.command(candidate_python, "-m", "pytest", "-q", "-p", "no:cacheprovider", *scientific_tests)
     print(f"Verified {wheel} SHA-256 {sha(wheel)}", flush=True)

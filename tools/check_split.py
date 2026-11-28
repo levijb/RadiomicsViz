@@ -111,6 +111,14 @@ def check_installed_wheel(check, fixture=None):
         run([python, "-I", TESTS / "acceptance/probe.py"], cwd=work, env=env)
         run([exe, "--help"], cwd=work, env=env)
         run([python, "-m", "radiomicviz", "view", "--help"], cwd=work, env=env)
+        if check == "coexist":
+            from acceptance.coexist import wheel_contents
+
+            wheel_contents(wheel, "radiomicviz", "radiomicviz.cli:main")
+            run([python, "-I", TESTS / "acceptance/coexist_probe.py", "ownership", "radiomicsviz"],
+                cwd=work, env=env)
+            run([exe, "--version"], cwd=work, env=env)
+            run([python, "-m", "radiomicviz", "--version"], cwd=work, env=env)
         if check == "zone-click":
             run([controller, TESTS / "acceptance/zone_click.py", exe], cwd=work, env=env)
         elif check == "frames-4d":
@@ -134,16 +142,20 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled.")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=["viewer-wheel", "zone-click", "frames-4d", "native-3d", "moved-bundle"])
+    parser.add_argument("check", choices=["viewer-wheel", "zone-click", "frames-4d", "native-3d", "moved-bundle", "coexist"])
     parser.add_argument("--reference", type=Path, help="Reuse a verified read-only November run for native-3d.")
     parser.add_argument("--work-dir", type=Path, help="Empty outside-checkout directory for native-3d artifacts.")
     parser.add_argument("--micromamba", help="Micromamba executable for native-3d.")
     parser.add_argument("--native-run", type=Path, help="Verified native-3d run used by moved-bundle on Linux.")
     parser.add_argument("--fixture-dir", type=Path, help="Linux output or Windows input for moved-bundle.")
     parser.add_argument("--fixture-sha256", help="Linux-published moved-bundle fixture manifest SHA-256.")
+    parser.add_argument("--dependency-wheels", type=Path, help="Complete local dependency wheelhouse for coexist.")
+    parser.add_argument("--viewer-only", action="store_true", help="Run the viewer-only subset of coexist.")
     args = parser.parse_args()
     if args.check != "moved-bundle" and (args.native_run or args.fixture_dir or args.fixture_sha256):
         parser.error("The fixture options require moved-bundle.")
+    if args.check != "coexist" and (args.dependency_wheels or args.viewer_only):
+        parser.error("The installation matrix options require coexist.")
     if args.check == "native-3d":
         sys.path.insert(0, str(TESTS))
         from acceptance.native import check_native
@@ -151,6 +163,17 @@ if __name__ == "__main__":
         check_native(ROOT, args.work_dir, args.reference, args.micromamba, run, inspect_wheel)
     elif args.reference or args.work_dir or (args.micromamba and args.check != "moved-bundle"):
         parser.error("These native environment options require native-3d.")
+    elif args.check == "coexist":
+        if args.viewer_only:
+            if args.dependency_wheels:
+                parser.error("The viewer-only subset installs its own viewer dependencies.")
+            print("Coexist viewer-only subset. The full matrix uses a compatible PyRadiomics wheel.")
+            check_installed_wheel(args.check)
+        else:
+            sys.path.insert(0, str(TESTS))
+            from acceptance.coexist import check_coexist
+
+            check_coexist(ROOT, args.dependency_wheels, run, inspect_wheel, check_migrations)
     elif args.check == "moved-bundle":
         sys.path.insert(0, str(TESTS))
         from acceptance.moved_bundle import export_fixture, verify_fixture

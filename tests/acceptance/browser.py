@@ -19,10 +19,17 @@ from fixtures import (PARTIAL_REASON, REPORT, direct_files, geometry_edit_files,
 
 @contextmanager
 def server(exe, args, work, *, env=None):
+    command = [str(exe), "view", *map(str, args), "--no-browser"]
+    with viewer_process(command, work, env=env) as address:
+        yield address
+
+
+@contextmanager
+def viewer_process(command, work, *, env=None):
+    command = list(map(str, command))
     with tempfile.TemporaryFile(mode="w+b", dir=work) as log:
         # A named stdout log lets us poll for readiness without blocking on a pipe.
         output = work / "server.stdout"
-        command = [str(exe), "view", *map(str, args), "--no-browser"]
         print("+", subprocess.list2cmdline(command) if os.name == "nt" else shlex.join(command), flush=True)
         with output.open("wb") as stdout:
             process = subprocess.Popen(command, cwd=work, env=env,

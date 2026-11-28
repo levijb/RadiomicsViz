@@ -1,27 +1,79 @@
 # Installation details
 
-The reference environment targets Linux x86-64. Windows can be used for development and
-smoke testing, but a Windows result is not considered reference-compatible.
+Choose the read-only `radiomicsviz` viewer to open ordinary volumes, exported
+bundles, or November manifests. Choose `radiomics-compute` to extract features,
+compute habitats, and export bundles. The viewer runs on Windows and Linux
+with Python 3.10. Reference computation targets Linux x86-64, including Ubuntu
+under WSL 2. Both packages are available as private wheels or from a local
+split checkout.
 
-## Requirements
+## Install the viewer
 
-- conda with access to conda-forge;
-- Git;
-- network access during installation;
-- a C/C++ compiler, because PyRadiomics 3.0.1 is built from source for Python 3.10.
-
-## Reference installation with conda
+Create a Python 3.10 environment. On Linux, activate it and choose one install
+command. Use the actual path for a private wheel. Run the checkout command from
+the split repository root.
 
 ```bash
-git clone https://github.com/levijb/RadiomicsViz.git
-cd RadiomicsViz
-conda env create --file environment.yml
+python3.10 -m venv ~/radiomics-viewer
+source ~/radiomics-viewer/bin/activate
+
+# Private wheel
+python -m pip install "/path/to/radiomicsviz-0.4.0.dev5-py3-none-any.whl"
+# Or local split checkout
+python -m pip install .
+
+python -m pip check
+python -m radiomicviz --version
+```
+
+On Windows PowerShell, you can use the environment's interpreter directly.
+Choose one install command as above.
+
+```powershell
+py -3.10 -m venv "$env:LOCALAPPDATA\radiomics-viewer"
+$viewerPython = Join-Path $env:LOCALAPPDATA 'radiomics-viewer\Scripts\python.exe'
+
+# Private wheel
+& $viewerPython -m pip install 'C:\path\to\radiomicsviz-0.4.0.dev5-py3-none-any.whl'
+# Or local split checkout
+& $viewerPython -m pip install .
+
+& $viewerPython -m pip check
+& $viewerPython -m radiomicviz --version
+```
+
+Use `radiomicviz view` in an activated environment. In PowerShell, you can
+also run `& $viewerPython -m radiomicviz view` with the same options.
+
+```bash
+radiomicviz view --image "images/T1 scan.nii.gz" --mask "images/region.nii.gz"
+radiomicviz view --manifest "previous run/manifest/regions_manifest.csv"
+radiomicviz view --results "exported bundle"
+```
+
+## Install compute
+
+For the Linux x86-64 reference environment, use conda with access to conda-forge
+and a C/C++ compiler for PyRadiomics. Use `environment.yml` from the split
+checkout or obtain a matching copy with the private wheel.
+
+```bash
+conda env create --file "/path/to/environment.yml"
 conda activate radiomics-compute
 python -m pip install "pyradiomics==3.0.1" --no-build-isolation --no-deps
-(cd compute && python -m hatchling build -t wheel -d ../dist)
-python -m pip install --no-deps dist/radiomics_compute-*.whl
+```
+
+Then choose one install command. Run the checkout command from the repository
+root. Both install the compute package into the active conda environment.
+
+```bash
+# Private wheel
+python -m pip install --no-deps "/path/to/radiomics_compute-0.4.0.dev0-py3-none-any.whl"
+# Or local split checkout
+python -m pip install --no-build-isolation --no-deps ./compute
+
 python -m pip check
-radiomics-compute --version
+python -m radiomics_compute --version
 ```
 
 If `radiomics-compute` is already the name of a conda environment, choose a different name:
@@ -37,19 +89,21 @@ The order is intentional:
    other reference pins.
 2. `--no-build-isolation` lets the PyRadiomics build use the pinned NumPy and build tools.
 3. `--no-deps` prevents pip from replacing the reference environment's versions.
-4. Building from `compute/` packages the `radiomics_compute` namespace and its frozen presets.
+4. Installing `./compute` builds the local wheel with the Hatchling version
+   from `environment.yml`. The wheel contains the frozen presets.
 
-Build the viewer with `python -m hatchling build -t wheel -d dist` from the repository
-root. Install its `radiomicsviz-*.whl` into a separate Python 3.10 environment.
-The viewer wheel declares its browser-serving dependencies.
+To use both applications in the same Linux environment, install the viewer
+wheel there as well. Either wheel can be installed first when the compute
+dependencies are available. Run `python -m pip check` after installation.
 
-## Verify the active installation
+## Verify the compute installation
 
 ```bash
 python -c "import platform, numpy, radiomics, SimpleITK, radiomics_compute; print('Python:', platform.python_version()); print('RadiomicsViz:', radiomics_compute.__version__); print('PyRadiomics:', radiomics.__version__); print('SimpleITK:', SimpleITK.Version_VersionString()); print('NumPy:', numpy.__version__)"
 python -m pip check
 command -v radiomics-compute
 radiomics-compute --version
+python -m radiomics_compute --version
 ```
 
 The reference versions are Python 3.10.10, PyRadiomics 3.0.1, SimpleITK 2.5.5,
@@ -62,7 +116,57 @@ Extraction stops when checked versions or upstream reference state differ. Use
 deviation and stamps the result `non-reference`. The older flag name
 `--allow-version-mismatch` is an equivalent alias.
 
-## Pip-only development install
+## Upgrade a November monolith
+
+Activate the Python 3.10 environment where `radiomicviz --version` reports
+`0.3.0.dev0`. Obtain both split wheels and run these commands in this order.
+The viewer upgrade replaces the November distribution under the same name.
+The compute wheel adds its own distribution, module, and launcher.
+
+```bash
+python -m pip install --upgrade "/path/to/radiomicsviz-0.4.0.dev5-py3-none-any.whl"
+python -m pip install "/path/to/radiomics_compute-0.4.0.dev0-py3-none-any.whl"
+python -m pip check
+radiomicviz --version
+python -m radiomicviz --version
+radiomics-compute --version
+python -m radiomics_compute --version
+```
+
+Existing November runs still open with `radiomicviz view --manifest` and the
+path to their `regions_manifest.csv`. Python callers can keep using
+`radiomicviz.viewer.create_app(manifest_path=...)` and
+`radiomicviz.viewer.serve(manifest_path=..., open_browser=False)`.
+An in-place upgrade can retain previously installed third-party dependencies.
+Use a fresh environment for a viewer-only dependency set.
+
+Use `radiomics_compute` for scientific Python imports. Keep the module and
+function names after the namespace. For example:
+
+```python
+from radiomics_compute.config import load_project_config
+from radiomics_compute.whole import run_whole
+```
+
+| November invocation | Split invocation |
+| --- | --- |
+| `radiomicviz project init` | `radiomics-compute project init` |
+| `radiomicviz lesions materialize` | `radiomics-compute lesions materialize` |
+| `radiomicviz manifest` | `radiomics-compute manifest` |
+| `radiomicviz whole` | `radiomics-compute whole` |
+| `radiomicviz voxelwise` | `radiomics-compute voxelwise` |
+| `radiomicviz habitats` | `radiomics-compute habitats` |
+| `radiomicviz habitat-features` | `radiomics-compute habitat-features` |
+
+Keep the existing options and arguments, including quotes around paths with
+spaces. The viewer reports the replacement command on stderr and exits with
+status 2 when it receives one of these legacy invocations.
+
+To remove compute while keeping the viewer, run
+`python -m pip uninstall radiomics-compute`. To remove the viewer while keeping
+compute, run `python -m pip uninstall radiomicsviz`.
+
+## Pip-only compute installation for development
 
 This route is not the reference environment. Use Python 3.10 and a platform compiler
 (MSVC on Windows, GCC or Clang on Linux):
@@ -74,7 +178,11 @@ source .venv/bin/activate
 python -m pip install --upgrade pip "setuptools==82.0.1" "wheel==0.46.3"
 python -m pip install "numpy==1.26.4"
 python -m pip install "pyradiomics==3.0.1" --no-build-isolation --no-deps
+# Choose one of the following installation commands.
+python -m pip install "/path/to/radiomics_compute-0.4.0.dev0-py3-none-any.whl"
+# Or local split checkout with test dependencies
 python -m pip install --editable "./compute[test]"
+python -m pip check
 ```
 
 Pip may select patch versions that differ from the reference pins. Use this environment
@@ -106,19 +214,19 @@ it:
 ```bash
 conda deactivate
 conda env remove --name radiomics-compute --yes
-git pull --ff-only
-conda env create --file environment.yml
+conda env create --file "/path/to/environment.yml"
 ```
 
-Then repeat the two explicit `pip install` commands from the reference procedure.
+Then activate the new environment, install PyRadiomics, and install compute
+using one of the paths above.
 
-### The shell finds another radiomicviz launcher
+### The shell finds another compute launcher
 
 If `python -m radiomics_compute --version` works but `radiomics-compute --version` fails or reports a
 different version:
 
 ```bash
-type -a radiomicviz
+type -a radiomics-compute
 command -v radiomics-compute
 ```
 
@@ -195,4 +303,27 @@ fixture SHA-256 to verify the revision and contents before launching the viewer.
 
 ```powershell
 python tools/check_split.py moved-bundle --fixture-dir 'C:\path\to\moved-fixture' --fixture-sha256 <linux-printed-sha256>
+```
+
+## Coexistence and November upgrade acceptance
+
+Install the [acceptance requirements](tests/acceptance/requirements.txt) in a
+Python 3.10 controller environment and install Chromium with
+`python -m playwright install chromium`. Run the full installation matrix on
+Linux x86-64 with a C/C++ compiler. The check builds the monolith from the
+tracked November revision and installs all three project wheels in disposable
+environments outside the repository.
+
+```bash
+python tools/check_split.py coexist
+```
+
+Pass `--dependency-wheels /path/to/wheelhouse` to use a complete platform-matched
+dependency wheelhouse, including PyRadiomics 3.0.1 and pytest. The synthetic
+acceptance run permits recorded non-reference dependency versions. Run the
+standalone Windows viewer subset when a compatible compute wheelhouse is
+unavailable.
+
+```powershell
+python tools/check_split.py coexist --viewer-only
 ```
