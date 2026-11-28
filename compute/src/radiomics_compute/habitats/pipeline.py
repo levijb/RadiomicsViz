@@ -45,6 +45,7 @@ from radiomics_compute.habitats.report import (
     write_habitat_report,
 )
 from radiomics_compute.protocols import Protocol, VoxelwisePreset
+from radiomics_compute.whole.plan import WholeUnit
 
 
 class HabitatStageError(RuntimeError):
@@ -127,7 +128,7 @@ def run_habitats(
             )
     if plan.manifest_reference_status != "reference-compatible":
         deviations.append(f"manifest reference status is {plan.manifest_reference_status}")
-    deviations.extend(_upstream_software_deviations(plan, preset, protocol))
+    deviations.extend(_preflight_voxelwise_inputs(plan, preset, protocol))
     deviations = list(dict.fromkeys(deviations))
     if deviations and not allow_version_mismatch:
         listing = "\n".join(f"  - {item}" for item in deviations)
@@ -246,6 +247,7 @@ def _plan_unit(
 ) -> _ProcessedUnit:
     completion = _completion_path(unit, plan.output_root, preset.variant)
     if not force and _completion_matches(completion, unit, plan, protocol, preset, software):
+        _validated_voxelwise_completions(unit, plan, protocol, preset)
         data = json.loads(completion.read_text(encoding="utf-8"))
         skipped = data["status"] == "skipped"
         return _ProcessedUnit(
@@ -494,15 +496,7 @@ def _load_voxelwise_inputs(
         modality: unit.voxelwise_dir(plan.output_root, preset.variant, modality)
         for modality in ("T1", "FLAIR")
     }
-    records = {
-        modality: _validated_voxelwise_completion(
-            directories[modality] / "completion.json",
-            unit.t1_unit if modality == "T1" else unit.flair_unit,
-            protocol,
-            preset,
-        )
-        for modality in ("T1", "FLAIR")
-    }
+    records = _validated_voxelwise_completions(unit, plan, protocol, preset)
     statuses = {str(record["status"]) for record in records.values()}
     if statuses == {"skipped"}:
         counts = {int(record["mask_voxels"]) for record in records.values()}
@@ -595,18 +589,32 @@ def _load_voxelwise_inputs(
     }
 
 
-def _validated_voxelwise_completion(
-    path: Path,
-    unit: object,
+def _validated_voxelwise_completions(
+    unit: HabitatUnit,
+    plan: HabitatPlan,
     protocol: Protocol,
     preset: VoxelwisePreset,
-) -> dict[str, object]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise HabitatStageError(f"voxelwise completion is missing: {path}") from None
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HabitatStageError(f"cannot read voxelwise completion {path}: {exc}") from exc
+) -> dict[str, dict[str, object]]:
+    return {
+        source.modality: _validated_voxelwise_completion(
+            unit.voxelwise_dir(plan.output_root, preset.variant, source.modality) / "completion.json",
+            source,
+            protocol,
+            preset,
+        )
+        for source in (unit.t1_unit, unit.flair_unit)
+    }
+
+
+def _validate_voxelwise_source(
+    path: Path,
+    data: object,
+    unit: WholeUnit,
+    protocol: Protocol,
+    preset: VoxelwisePreset,
+) -> None:
+    if not isinstance(data, dict):
+        raise HabitatStageError(f"voxelwise completion is not a JSON object: {path}")
     expected = {
         "stage": "voxelwise",
         "unit_key": unit.unit_key,
@@ -618,6 +626,37 @@ def _validated_voxelwise_completion(
     for key, value in expected.items():
         if data.get(key) != value:
             raise HabitatStageError(f"voxelwise completion {path} has mismatched {key}")
+    mismatches = [
+        name
+        for name, record, source, digest in (
+            ("image fingerprint", "input_image", unit.image_path, unit.image_sha256),
+            ("ROI mask fingerprint", "input_mask", unit.mask_path, unit.mask_sha256),
+        )
+        if not fingerprint_matches(data.get(record), source, expected_sha256=digest)
+    ]
+    if data.get("label") != unit.label:
+        mismatches.append("ROI label")
+    if mismatches:
+        raise HabitatStageError(
+            f"stale voxelwise inputs for {unit.unit_key}: mismatched {' and '.join(mismatches)}. "
+            "Run 'radiomics-compute voxelwise --force' with this manifest and variant, then rerun "
+            "habitats (use 'habitats --force' to replace existing habitat outputs)."
+        )
+
+
+def _validated_voxelwise_completion(
+    path: Path,
+    unit: WholeUnit,
+    protocol: Protocol,
+    preset: VoxelwisePreset,
+) -> dict[str, object]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise HabitatStageError(f"voxelwise completion is missing: {path}") from None
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HabitatStageError(f"cannot read voxelwise completion {path}: {exc}") from exc
+    _validate_voxelwise_source(path, data, unit, protocol, preset)
     status = data.get("status")
     if status == "skipped":
         if (
@@ -641,15 +680,16 @@ def _validated_voxelwise_completion(
     return data
 
 
-def _upstream_software_deviations(
+def _preflight_voxelwise_inputs(
     plan: HabitatPlan,
     preset: VoxelwisePreset,
     protocol: Protocol,
 ) -> tuple[str, ...]:
-    """Carry non-reference voxelwise software forward into habitat provenance."""
+    """Check source provenance before touching outputs and collect software deviations."""
     deviations: list[str] = []
     for unit in plan.units:
-        for modality in ("T1", "FLAIR"):
+        for source in (unit.t1_unit, unit.flair_unit):
+            modality = source.modality
             path = unit.voxelwise_dir(plan.output_root, preset.variant, modality) / "completion.json"
             if not path.is_file():
                 continue
@@ -657,6 +697,7 @@ def _upstream_software_deviations(
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
+            _validate_voxelwise_source(path, data, source, protocol, preset)
             upstream = data.get("software")
             if not isinstance(upstream, dict):
                 deviations.append(

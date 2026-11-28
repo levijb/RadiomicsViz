@@ -333,6 +333,47 @@ def test_upstream_voxelwise_version_deviation_requires_explicit_override(
     assert allowed.valid and not allowed.reference_compatible
 
 
+@pytest.mark.parametrize("modality", ["T1", "FLAIR"])
+@pytest.mark.parametrize(
+    ("field", "description"),
+    [("input_image", "image fingerprint"), ("input_mask", "ROI mask fingerprint")],
+)
+def test_habitats_validates_each_voxelwise_source_fingerprint(
+    tmp_path: Path, modality: str, field: str, description: str,
+) -> None:
+    manifest, output_root = _case(tmp_path)
+    protocol = _protocol()
+    _prepare_voxelwise(manifest, protocol)
+    plan = load_habitat_plan(manifest)
+    unit = plan.units[0]
+    completion = unit.voxelwise_dir(output_root, "b32", modality) / "completion.json"
+    record = json.loads(completion.read_text(encoding="utf-8"))
+    record[field]["sha256"] = "0" * 64
+    completion.write_text(json.dumps(record), encoding="utf-8")
+
+    with pytest.raises(HabitatStageError, match=f"{unit.unit_key}__{modality}.*{description}"):
+        run_habitats(plan, protocol, software=HABITAT_SOFTWARE)
+    assert not unit.output_dir(output_root).exists()
+
+
+def test_habitats_refuses_resume_when_a_voxelwise_map_changed(tmp_path: Path) -> None:
+    manifest, output_root = _case(tmp_path)
+    protocol = _protocol()
+    _prepare_voxelwise(manifest, protocol)
+    plan = load_habitat_plan(manifest)
+    original = run_habitats(plan, protocol, software=HABITAT_SOFTWARE)
+    assert original.valid and original.succeeded == 1
+    completion = original.units[0].completion_path
+    contents = completion.read_bytes()
+    voxelwise_map = plan.units[0].voxelwise_dir(output_root, "b32", "FLAIR") / f"{MAP_NAMES[0]}.nrrd"
+    with voxelwise_map.open("ab") as handle:
+        handle.write(b"corruption")
+
+    with pytest.raises(HabitatStageError, match="voxelwise map changed after completion"):
+        run_habitats(plan, protocol, software=HABITAT_SOFTWARE)
+    assert completion.read_bytes() == contents
+
+
 def test_habitat_summary_writes_reports_and_archives_previous_reports(
     tmp_path: Path,
 ) -> None:
