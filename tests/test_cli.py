@@ -3,10 +3,10 @@ import re
 import pytest
 from click.testing import CliRunner
 
-from radiomicviz import __version__
-from radiomicviz.cli import main
-from radiomicviz.config import load_project_config
-from radiomicviz.config.templates import template_text
+from radiomics_compute import __version__
+from radiomics_compute.cli import main
+from radiomics_compute.config import load_project_config
+from radiomics_compute.config.templates import template_text
 
 @pytest.fixture
 def runner():
@@ -16,14 +16,14 @@ def runner():
 def test_version(runner):
     result = runner.invoke(main, ["--version"])
     assert result.exit_code == 0
-    assert result.output == f"radiomicviz {__version__}\n"
+    assert result.output == f"radiomics-compute {__version__}\n"
 
 
 @pytest.mark.parametrize("flag", ["--help", "-h"])
 def test_help_lists_commands(runner, flag):
     result = runner.invoke(main, [flag])
     assert result.exit_code == 0
-    assert "Usage: radiomicviz" in result.output
+    assert "Usage: radiomics-compute" in result.output
     assert re.search(r"^\s+project\s", result.output, re.MULTILINE)
     assert re.search(r"^\s+lesions\s", result.output, re.MULTILINE)
     assert re.search(r"^\s+manifest\s", result.output, re.MULTILINE)

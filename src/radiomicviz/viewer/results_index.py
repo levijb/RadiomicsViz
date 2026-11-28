@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -189,8 +190,9 @@ class Region:
 
 
 class ResultsIndex:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, source_roots=None):
         self.root = (path if path.is_dir() else path.parent).resolve()
+        self.source_roots = {name: Path(directory).resolve() for name, directory in (source_roots or {}).items()}
         _require(path.is_dir() or path.name == "results.json", "expected a results folder or results.json.")
         index = _contained(self.root, "results.json")
         try:
@@ -207,6 +209,10 @@ class ResultsIndex:
         self.run = {key: _text(run.get(key), "run " + key) for key in ("id", "producer", "producer_version")}
         protocol = _object(run.get("protocol"), "protocol")
         self.run["protocol"] = {key: _text(protocol.get(key), "protocol " + key) for key in ("id", "version")}
+        if "sha256" in protocol:
+            digest = _text(protocol["sha256"], "protocol SHA-256")
+            _require(re.fullmatch("[0-9a-f]{64}", digest), "invalid protocol SHA-256.")
+            self.run["protocol"]["sha256"] = digest
         self.artifacts = _artifacts(data.get("artifacts", []), self.root)
         _check_sources(self.artifacts)
         row_keys = {}
@@ -243,18 +249,50 @@ class ResultsIndex:
             self.regions[rid] = Region(key, artifacts, tuple(selectors))
 
     def path(self, artifact):
-        return _contained(self.root, artifact.relative) if artifact.relative is not None else None
+        if artifact.relative is not None:
+            return _contained(self.root, artifact.relative)
+        locator = artifact.fields.get("external")
+        if locator and (root := self.source_roots.get(locator["root"])) is not None:
+            return _contained(root, locator["path"])
+        return None
 
     def availability(self, artifact):
         if artifact.role not in _VOLUMES | _REPORTS | {"table"}:
             return "unsupported role"
-        if artifact.relative is None:
+        observation = artifact.fields.get("export_observation")
+        if observation in ("not recorded", "producer integrity mismatch"):
+            return observation
+        external = artifact.fields.get("external")
+        if external and external["root"] not in self.source_roots:
             return "external root unbound"
         try:
             path = self.path(artifact)
         except ResultsIndexError:
-            return "path outside bundle"
-        return "present" if path.is_file() else "missing"
+            return "path outside declared root"
+        if path is None or not path.is_file():
+            return "missing"
+        expected = artifact.fields.get("producer_fingerprint")
+        if external and artifact.fields.get("fingerprint_state") == "conflict":
+            return "producer fingerprint conflict"
+        if external and not isinstance(expected, dict):
+            return "producer fingerprint unavailable"
+        if external or (artifact.role == "image" and isinstance(expected, dict)):
+            if not _matches_source(path, expected):
+                return "source integrity mismatch"
+        return "present"
+
+
+def _matches_source(path, expected):
+    try:
+        if path.stat().st_size != expected.get("size_bytes"):
+            return False
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest() == expected.get("sha256")
+    except OSError:
+        return False
 
 
 def _indexed_text_scrubber(regions, visible_keys):

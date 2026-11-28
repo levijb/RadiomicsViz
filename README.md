@@ -5,7 +5,7 @@ PyRadiomics protocol to produce whole-region feature tables, per-voxel feature m
 T1/FLAIR habitat masks, and whole-region features for each habitat zone. Every stage
 writes QC records and resumable completion files.
 
-Status: pre-release `0.3.0.dev0`. The reference environment targets Linux x86-64.
+Status: private pre-release. The reference computation environment targets Linux x86-64.
 
 ## Input contract
 
@@ -30,13 +30,13 @@ interpolation; that preset operation is part of the validated feature definition
 
 | Stage | Command | Main output |
 | --- | --- | --- |
-| Configure | `radiomicviz project init` | Commented `project.yaml` template |
-| Separate combined masks | `radiomicviz lesions materialize` | One binary mask per retained region |
-| Validate inputs | `radiomicviz manifest [--write]` | `manifest/regions_manifest.csv` |
-| Whole-region radiomics | `radiomicviz whole` | One feature vector per region and modality |
-| Voxelwise radiomics | `radiomicviz voxelwise` | 92 feature maps per region and modality |
-| Habitat clustering | `radiomicviz habitats` | Fixed, adaptive, and geometric habitat masks |
-| Habitat-zone radiomics | `radiomicviz habitat-features` | One feature vector per zone and modality |
+| Configure | `radiomics-compute project init` | Commented `project.yaml` template |
+| Separate combined masks | `radiomics-compute lesions materialize` | One binary mask per retained region |
+| Validate inputs | `radiomics-compute manifest [--write]` | `manifest/regions_manifest.csv` |
+| Whole-region radiomics | `radiomics-compute whole` | One feature vector per region and modality |
+| Voxelwise radiomics | `radiomics-compute voxelwise` | 92 feature maps per region and modality |
+| Habitat clustering | `radiomics-compute habitats` | Fixed, adaptive, and geometric habitat masks |
+| Habitat-zone radiomics | `radiomics-compute habitat-features` | One feature vector per zone and modality |
 
 Work is resumable by unit. Most units are one region-modality pair; `habitats` uses one
 region, and `habitat-features` uses one region, method, and modality.
@@ -65,26 +65,26 @@ form: one binary file per region.
 
 ```bash
 mkdir my-study && cd my-study
-radiomicviz project init
+radiomics-compute project init
 # Edit project.yaml: set data_root and adjust the subject, image, and mask patterns.
 # output_root defaults to ./out.
-radiomicviz manifest --project project.yaml
-radiomicviz manifest --project project.yaml --write
+radiomics-compute manifest --project project.yaml
+radiomics-compute manifest --project project.yaml --write
 
 M="--manifest out/manifest/regions_manifest.csv"
-radiomicviz whole $M --dry-run
-radiomicviz whole $M --jobs 2
-radiomicviz voxelwise $M --jobs 2
-radiomicviz habitats $M --jobs 1
-radiomicviz habitat-features $M --jobs 2
-radiomicviz habitat-features $M --summarize
+radiomics-compute whole $M --dry-run
+radiomics-compute whole $M --jobs 2
+radiomics-compute voxelwise $M --jobs 2
+radiomics-compute habitats $M --jobs 1
+radiomics-compute habitat-features $M --jobs 2
+radiomics-compute habitat-features $M --summarize
 ```
 
 For `labeled_map` or `connected_components` input, run this before `manifest`:
 
 ```bash
-radiomicviz lesions materialize --project project.yaml --dry-run
-radiomicviz lesions materialize --project project.yaml
+radiomics-compute lesions materialize --project project.yaml --dry-run
+radiomics-compute lesions materialize --project project.yaml
 ```
 
 Start with one or two workers on a small cohort and measure memory before scaling up.
@@ -153,7 +153,7 @@ regions:
 
 Named regions are read directly by `manifest`; do not run `lesions materialize` for
 `analysis_type: region`. Schema-version-1 project files remain readable, but
-`radiomicviz project init` writes the clearer version 2 layout above.
+`radiomics-compute project init` writes the clearer version 2 layout above.
 
 Materialization retains components or labels with at least 10 voxels. User-supplied masks
 are checked again by each extraction stage. Whole-region extraction accepts 10 voxels;
@@ -166,7 +166,7 @@ inputs and stamps it `non-reference-spacing`. Extraction still requires an expli
 acknowledgement:
 
 ```bash
-radiomicviz whole --manifest out/manifest/regions_manifest.csv --allow-nonreference
+radiomics-compute whole --manifest out/manifest/regions_manifest.csv --allow-nonreference
 ```
 
 Use the same flag for later extraction stages. The legacy name
@@ -204,7 +204,7 @@ produce a nonzero exit code.
 
 `radiomicviz view` opens a read-only browser dashboard for one output tree: images, region
 masks, voxelwise maps, habitat masks, feature tables, cohort context, QC, and provenance.
-It needs Flask (included in `environment.yml`, or the `viewer` extra) and never writes to
+Install the separate `radiomicsviz` viewer wheel. It never writes to
 `data_root` or `output_root`.
 
 ```bash

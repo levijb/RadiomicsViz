@@ -1,11 +1,11 @@
 import pytest
 
-from radiomicviz.config import (
+from radiomics_compute.config import (
     ConfigError,
     load_project_config,
     parse_project_config,
 )
-from radiomicviz.config.templates import template_text, write_template
+from radiomics_compute.config.templates import template_text, write_template
 
 
 def errors_of(parse, data):

@@ -5,6 +5,6 @@ import pytest
 def project_data():
     """A valid project mapping, freshly parsed from the shipped template."""
     import yaml
-    from radiomicviz.config.templates import template_text
+    from radiomics_compute.config.templates import template_text
 
     return yaml.safe_load(template_text("project"))

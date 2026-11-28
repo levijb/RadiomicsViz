@@ -18,7 +18,8 @@
           "required": ["id", "version"],
           "properties": {
             "id": {"$ref": "#/$defs/name"},
-            "version": {"$ref": "#/$defs/name"}
+            "version": {"$ref": "#/$defs/name"},
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
           }
         }
       }

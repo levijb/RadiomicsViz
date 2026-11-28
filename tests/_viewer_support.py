@@ -13,10 +13,10 @@ import numpy as np
 import SimpleITK as sitk
 import yaml
 
-from radiomicviz.config import load_project_config
-from radiomicviz.config.templates import template_text
-from radiomicviz.manifest import build_manifest_preview, write_manifest_outputs
-from radiomicviz.protocols import load_protocol
+from radiomics_compute.config import load_project_config
+from radiomics_compute.config.templates import template_text
+from radiomics_compute.manifest import build_manifest_preview, write_manifest_outputs
+from radiomics_compute.protocols import load_protocol
 
 ROI_FEATURES = ("original_shape_Elongation", "original_firstorder_Mean")
 MAP_NAMES = (
@@ -183,25 +183,25 @@ def run_stages(manifest: Path, stages=("whole", "voxelwise", "habitats", "habita
     test_protocol = protocol()
     results = {}
     if "whole" in stages:
-        from radiomicviz.whole import load_whole_plan, run_whole
+        from radiomics_compute.whole import load_whole_plan, run_whole
 
         results["whole"] = run_whole(
             load_whole_plan(manifest), test_protocol,
             extractor_factory=lambda _path: FakeRoiExtractor(fail_mask_text), software=SOFTWARE,
         )
     if "voxelwise" in stages:
-        from radiomicviz.voxelwise import load_voxelwise_plan, run_voxelwise
+        from radiomics_compute.voxelwise import load_voxelwise_plan, run_voxelwise
 
         results["voxelwise"] = run_voxelwise(
             load_voxelwise_plan(manifest), test_protocol,
             extractor_factory=lambda _path: FakeVoxelExtractor(), software=SOFTWARE,
         )
     if "habitats" in stages:
-        from radiomicviz.habitats import load_habitat_plan, run_habitats
+        from radiomics_compute.habitats import load_habitat_plan, run_habitats
 
         results["habitats"] = run_habitats(load_habitat_plan(manifest), test_protocol, software=HABITAT_SOFTWARE)
     if "habitat_features" in stages:
-        from radiomicviz.habitat_features import load_habitat_feature_plan, run_habitat_features
+        from radiomics_compute.habitat_features import load_habitat_feature_plan, run_habitat_features
 
         results["habitat_features"] = run_habitat_features(
             load_habitat_feature_plan(manifest), test_protocol,
@@ -219,7 +219,7 @@ def build_tree(root: Path, stages=("whole", "voxelwise", "habitats", "habitat_fe
 
 def build_combined_tree(root: Path, stages=("whole",)):
     """Connected-component input: materialize, write the manifest, run stages."""
-    from radiomicviz.lesions import build_materialization_plan, run_materialization
+    from radiomics_compute.lesions import build_materialization_plan, run_materialization
 
     data_root = root / "data"
     for number, subject in enumerate(("sub-001", "sub-002"), start=1):

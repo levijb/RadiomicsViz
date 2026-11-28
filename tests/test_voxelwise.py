@@ -11,11 +11,11 @@ import numpy as np
 import SimpleITK as sitk
 import yaml
 
-from radiomicviz.config import load_project_config
-from radiomicviz.config.templates import template_text
-from radiomicviz.manifest import build_manifest_preview, write_manifest_outputs
-from radiomicviz.protocols import load_protocol
-from radiomicviz.voxelwise import (
+from radiomics_compute.config import load_project_config
+from radiomics_compute.config.templates import template_text
+from radiomics_compute.manifest import build_manifest_preview, write_manifest_outputs
+from radiomics_compute.protocols import load_protocol
+from radiomics_compute.voxelwise import (
     load_voxelwise_plan,
     run_voxelwise,
     summarize_voxelwise,

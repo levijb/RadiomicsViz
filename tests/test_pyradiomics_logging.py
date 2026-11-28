@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from radiomicviz._pyradiomics_logging import (
+from radiomics_compute._pyradiomics_logging import (
     _ExpectedAdvisoryFilter,
     _SOURCE_LOGGERS,
     _SUPPRESSED_MESSAGES,

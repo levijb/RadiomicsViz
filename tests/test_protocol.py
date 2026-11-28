@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from radiomicviz.protocols import ProtocolError, load_protocol
+from radiomics_compute.protocols import ProtocolError, load_protocol
 
 
 def test_builtin_protocol_authenticates_frozen_roi_preset():

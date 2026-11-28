@@ -71,7 +71,7 @@ def test_layout_drift_materialized_masks_and_provenance(tmp_path):
         if path.is_file() and not path.name.endswith(".lock") and ".bak-" not in str(path)
     }
     assert on_disk - _known_paths(catalog) == set()
-    from radiomicviz.lesions.materialize import materialized_session_root
+    from radiomics_compute.lesions.materialize import materialized_session_root
 
     regions = catalog.snapshot.regions.values()
     assert sorted(region.region for region in regions) == ["lesion_001", "lesion_001", "lesion_002", "lesion_002"]
@@ -83,12 +83,12 @@ def test_layout_drift_materialized_masks_and_provenance(tmp_path):
 
 def test_catalog_paths_equal_the_stages_own_helpers(tmp_path):
     manifest, output_root, _ = support.build_tree(tmp_path)
-    from radiomicviz.habitat_features import load_habitat_feature_plan
-    from radiomicviz.habitats import load_habitat_plan
-    from radiomicviz.habitats import pipeline as habitat_pipeline
-    from radiomicviz.habitats.reference import METHODS
-    from radiomicviz.voxelwise import pipeline as voxel_pipeline
-    from radiomicviz.whole import load_whole_plan
+    from radiomics_compute.habitat_features import load_habitat_feature_plan
+    from radiomics_compute.habitats import load_habitat_plan
+    from radiomics_compute.habitats import pipeline as habitat_pipeline
+    from radiomics_compute.habitats.reference import METHODS
+    from radiomics_compute.voxelwise import pipeline as voxel_pipeline
+    from radiomics_compute.whole import load_whole_plan
 
     assert layout.HABITAT_METHODS == METHODS
     for unit in load_whole_plan(manifest).units:

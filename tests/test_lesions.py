@@ -7,15 +7,15 @@ import SimpleITK as sitk
 import yaml
 from click.testing import CliRunner
 
-from radiomicviz.cli import main
-from radiomicviz.config import load_project_config
-from radiomicviz.config.templates import template_text
-from radiomicviz.lesions import (
+from radiomics_compute.cli import main
+from radiomics_compute.config import load_project_config
+from radiomics_compute.config.templates import template_text
+from radiomics_compute.lesions import (
     MaterializationError,
     build_materialization_plan,
     run_materialization,
 )
-from radiomicviz.manifest import build_manifest_preview
+from radiomics_compute.manifest import build_manifest_preview
 
 
 def _write_image(path: Path, array: np.ndarray, *, spacing=(1.0, 1.0, 1.0)):

@@ -9,10 +9,10 @@ import SimpleITK as sitk
 import yaml
 from click.testing import CliRunner
 
-from radiomicviz.cli import main
-from radiomicviz.config import load_project_config
-from radiomicviz.config.templates import template_text
-from radiomicviz.manifest import build_manifest_preview, write_manifest_outputs
+from radiomics_compute.cli import main
+from radiomics_compute.config import load_project_config
+from radiomics_compute.config.templates import template_text
+from radiomics_compute.manifest import build_manifest_preview, write_manifest_outputs
 
 
 def _write_image(path: Path, *, spacing=(1.0, 1.0, 1.0), origin=(0.0, 0.0, 0.0)):

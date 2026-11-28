@@ -16,14 +16,15 @@ smoke testing, but a Windows result is not considered reference-compatible.
 git clone https://github.com/levijb/RadiomicsViz.git
 cd RadiomicsViz
 conda env create --file environment.yml
-conda activate radiomicviz
+conda activate radiomics-compute
 python -m pip install "pyradiomics==3.0.1" --no-build-isolation --no-deps
-python -m pip install --editable . --no-build-isolation --no-deps
+(cd compute && python -m hatchling build -t wheel -d ../dist)
+python -m pip install --no-deps dist/radiomics_compute-*.whl
 python -m pip check
-radiomicviz --version
+radiomics-compute --version
 ```
 
-If `radiomicviz` is already the name of a conda environment, choose a different name:
+If `radiomics-compute` is already the name of a conda environment, choose a different name:
 
 ```bash
 conda env create --file environment.yml --name radiomicviz-validation
@@ -36,23 +37,24 @@ The order is intentional:
    other reference pins.
 2. `--no-build-isolation` lets the PyRadiomics build use the pinned NumPy and build tools.
 3. `--no-deps` prevents pip from replacing the reference environment's versions.
-4. The editable package install lets a later `git pull --ff-only` update the source. Repeat
-   the install after a change to `pyproject.toml`.
+4. Building from `compute/` packages the `radiomics_compute` namespace and its frozen presets.
 
-The environment also pins Flask for the optional `radiomicviz view` browser viewer.
+Build the viewer with `python -m hatchling build -t wheel -d dist` from the repository
+root. Install its `radiomicsviz-*.whl` into a separate Python 3.10 environment.
+The viewer wheel declares its browser-serving dependencies.
 
 ## Verify the active installation
 
 ```bash
-python -c "import platform, numpy, radiomics, SimpleITK, radiomicviz; print('Python:', platform.python_version()); print('RadiomicsViz:', radiomicviz.__version__); print('PyRadiomics:', radiomics.__version__); print('SimpleITK:', SimpleITK.Version_VersionString()); print('NumPy:', numpy.__version__)"
+python -c "import platform, numpy, radiomics, SimpleITK, radiomics_compute; print('Python:', platform.python_version()); print('RadiomicsViz:', radiomics_compute.__version__); print('PyRadiomics:', radiomics.__version__); print('SimpleITK:', SimpleITK.Version_VersionString()); print('NumPy:', numpy.__version__)"
 python -m pip check
-command -v radiomicviz
-radiomicviz --version
+command -v radiomics-compute
+radiomics-compute --version
 ```
 
 The reference versions are Python 3.10.10, PyRadiomics 3.0.1, SimpleITK 2.5.5,
 NumPy 1.26.4, and PyWavelets 1.8.0. Habitat clustering additionally checks SciPy 1.11.4
-and scikit-learn 1.1.3. `command -v radiomicviz` should resolve inside
+and scikit-learn 1.1.3. `command -v radiomics-compute` should resolve inside
 `$CONDA_PREFIX/bin`.
 
 Extraction stops when checked versions or upstream reference state differ. Use
@@ -72,17 +74,15 @@ source .venv/bin/activate
 python -m pip install --upgrade pip "setuptools==82.0.1" "wheel==0.46.3"
 python -m pip install "numpy==1.26.4"
 python -m pip install "pyradiomics==3.0.1" --no-build-isolation --no-deps
-python -m pip install --editable ".[test,viewer]"
+python -m pip install --editable "./compute[test]"
 ```
-
-The `viewer` extra adds Flask; omit it if you do not need `radiomicviz view`.
 
 Pip may select patch versions that differ from the reference pins. Use this environment
 for development, or explicitly use `--allow-nonreference` for a scientific run.
 
 ## Run the tests
 
-From the repository root:
+From the repository root with both packages installed for development:
 
 ```bash
 python -m pytest -q
@@ -105,7 +105,7 @@ it:
 
 ```bash
 conda deactivate
-conda env remove --name radiomicviz --yes
+conda env remove --name radiomics-compute --yes
 git pull --ff-only
 conda env create --file environment.yml
 ```
@@ -114,12 +114,12 @@ Then repeat the two explicit `pip install` commands from the reference procedure
 
 ### The shell finds another radiomicviz launcher
 
-If `python -m radiomicviz --version` works but `radiomicviz --version` fails or reports a
+If `python -m radiomics_compute --version` works but `radiomics-compute --version` fails or reports a
 different version:
 
 ```bash
 type -a radiomicviz
-command -v radiomicviz
+command -v radiomics-compute
 ```
 
 A stale user launcher is commonly under `~/.local/bin`. Move or uninstall that old
@@ -137,7 +137,7 @@ python -m pip install "pyradiomics==3.0.1" --no-build-isolation --no-deps
 
 ```bash
 python -m pip install "editables==0.6"
-python -m pip install --editable . --no-build-isolation --no-deps
+python -m pip install --editable ./compute --no-build-isolation --no-deps
 hash -r
 ```
 
@@ -146,3 +146,27 @@ hash -r
 Do not add a separate `pip install SimpleITK` to the conda procedure. It can replace the
 pinned conda build and will make the run non-reference. Recreate the environment if the
 reference SimpleITK version has been replaced.
+
+## Native split acceptance on Linux x86-64
+
+Use a Git checkout containing the tracked November commit, a C/C++ compiler, and
+the system libraries required by Playwright Chromium. The driver can download
+Micromamba or use an existing executable passed with `--micromamba`. It creates
+separate pinned producer environments and a viewer environment outside the checkout.
+
+```bash
+python tools/check_split.py native-3d --work-dir ~/radiomics-native-proof
+```
+
+Pass `--reference /path/to/saved-november-run` to reuse a verified read-only run
+with its `env/`, `inputs/`, `wheel/`, `results/` and `records/` directories.
+Without that option, the driver builds November from the pinned Git commit and
+generates the synthetic fixture. The work directory keeps the wheels, dependency
+inventories, outputs, comparison report, and exported bundle. If Chromium's system
+libraries are provisioned in a private directory, set
+`RADIOMICS_CHROMIUM_LIBRARIES` to that directory for the browser checks.
+
+```bash
+radiomics-compute export --manifest out/manifest/regions_manifest.csv --output bundle --include-source T1
+radiomicviz view --results bundle --source-root study=/path/to/study
+```

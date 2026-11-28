@@ -44,6 +44,8 @@ def main() -> None:
               help="Open a 3D image or a 4D NIfTI sequence directly.")
 @click.option("--results", type=click.Path(exists=True, path_type=Path),
               help="Open a version 1 results bundle directory or its results.json.")
+@click.option("--source-root", multiple=True, metavar="NAME=PATH",
+              help="Bind an external source root for a results bundle. Repeat for multiple roots.")
 @click.option("--mask", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="Binary mask overlay. Repeat to add more masks.")
 @click.option("--labels", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -96,6 +98,7 @@ def view_command(
     manifest_path: Path | None,
     image: Path | None,
     results: Path | None,
+    source_root: tuple[str, ...],
     mask: tuple[Path, ...],
     labels: tuple[Path, ...],
     maps: tuple[Path, ...],
@@ -113,6 +116,14 @@ def view_command(
         raise click.UsageError("Choose exactly one of --image, --results, and --manifest.")
     if image is None and (mask or labels or maps):
         raise click.UsageError("Overlay options require --image.")
+    if source_root and results is None:
+        raise click.UsageError("--source-root requires --results.")
+    roots = {}
+    for binding in source_root:
+        name, separator, locator = binding.partition("=")
+        if not separator or not name or not locator or name in roots or not Path(locator).is_dir():
+            raise click.UsageError("--source-root needs a unique NAME and an existing directory in NAME=PATH.")
+        roots[name] = Path(locator).resolve()
     try:
         import flask  # noqa: F401
     except ImportError:
@@ -125,7 +136,7 @@ def view_command(
     try:
         run_server(
             manifest_path,
-            image=image, masks=mask, labels=labels, maps=maps, results=results,
+            image=image, masks=mask, labels=labels, maps=maps, results=results, source_roots=roots,
             host=host,
             port=port,
             open_browser=not no_browser,

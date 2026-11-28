@@ -14,12 +14,12 @@ import pytest
 import SimpleITK as sitk
 import yaml
 
-from radiomicviz.config import load_project_config
-from radiomicviz.config.templates import template_text
-from radiomicviz.manifest import build_manifest_preview, write_manifest_outputs
-from radiomicviz.protocols import load_protocol
-from radiomicviz.whole import load_whole_plan, run_whole, summarize_whole
-from radiomicviz.whole.pipeline import _DefaultExtractionTask, _ExtractionPlan
+from radiomics_compute.config import load_project_config
+from radiomics_compute.config.templates import template_text
+from radiomics_compute.manifest import build_manifest_preview, write_manifest_outputs
+from radiomics_compute.protocols import load_protocol
+from radiomics_compute.whole import load_whole_plan, run_whole, summarize_whole
+from radiomics_compute.whole.pipeline import _DefaultExtractionTask, _ExtractionPlan
 
 FEATURE_NAMES = ("original_shape_Elongation", "original_firstorder_Mean")
 FAKE_SOFTWARE = {

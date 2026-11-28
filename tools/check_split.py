@@ -132,5 +132,17 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run with Python assertions enabled.")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=["viewer-wheel", "zone-click", "frames-4d"])
-    check_installed_wheel(parser.parse_args().check)
+    parser.add_argument("check", choices=["viewer-wheel", "zone-click", "frames-4d", "native-3d"])
+    parser.add_argument("--reference", type=Path, help="Reuse a verified read-only November run for native-3d.")
+    parser.add_argument("--work-dir", type=Path, help="Empty outside-checkout directory for native-3d artifacts.")
+    parser.add_argument("--micromamba", help="Micromamba executable for native-3d.")
+    args = parser.parse_args()
+    if args.check == "native-3d":
+        sys.path.insert(0, str(TESTS))
+        from acceptance.native import check_native
+
+        check_native(ROOT, args.work_dir, args.reference, args.micromamba, run, inspect_wheel)
+    elif args.reference or args.work_dir or args.micromamba:
+        parser.error("The native environment options require native-3d.")
+    else:
+        check_installed_wheel(args.check)

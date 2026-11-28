@@ -61,6 +61,7 @@ def build_app(
     labels: tuple[Path, ...] = (),
     maps: tuple[Path, ...] = (),
     results: Path | None = None,
+    source_roots: Mapping[str, Path] | None = None,
     variant: str = "b32",
     cache_mb: int = 512,
     verify_integrity: bool = False,
@@ -245,7 +246,8 @@ def build_app(
     if results is not None:
         from radiomicviz.viewer.results_index import ResultsIndex, register_results
 
-        register_results(app, ResultsIndex(results), volumes, tables, blind=blind, cache_mb=cache_mb)
+        register_results(app, ResultsIndex(results, source_roots=source_roots),
+                         volumes, tables, blind=blind, cache_mb=cache_mb)
         return app
 
     # ------------------------------------------------------------------ helpers

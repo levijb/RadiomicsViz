@@ -12,24 +12,24 @@ import SimpleITK as sitk
 import pytest
 import yaml
 
-from radiomicviz.config import load_project_config
-from radiomicviz.config.templates import template_text
-from radiomicviz.habitats import (
+from radiomics_compute.config import load_project_config
+from radiomics_compute.config.templates import template_text
+from radiomics_compute.habitats import (
     HabitatStageError,
     load_habitat_plan,
     run_habitats,
     summarize_habitats,
 )
-from radiomicviz.habitats.reference import (
+from radiomics_compute.habitats.reference import (
     METHOD_ADAPTIVE,
     METHOD_FIXED,
     METHOD_GEOMETRIC,
     prepare_lesion_feature_matrix,
     process_region,
 )
-from radiomicviz.manifest import build_manifest_preview, write_manifest_outputs
-from radiomicviz.protocols import load_protocol
-from radiomicviz.voxelwise import load_voxelwise_plan, run_voxelwise
+from radiomics_compute.manifest import build_manifest_preview, write_manifest_outputs
+from radiomics_compute.protocols import load_protocol
+from radiomics_compute.voxelwise import load_voxelwise_plan, run_voxelwise
 
 MAP_NAMES = (
     "original_firstorder_Mean",
@@ -241,7 +241,7 @@ def test_habitat_dry_run_blocks_before_missing_voxelwise_inputs(tmp_path: Path) 
     assert not result.valid
     assert result.blocked == 1
     assert result.units[0].status == "blocked"
-    assert "run 'radiomicviz voxelwise'" in result.units[0].message
+    assert "run 'radiomics-compute voxelwise'" in result.units[0].message
     assert result.failures[0].error_code == "habitat_voxelwise_input_missing"
 
 def test_habitats_skip_when_both_voxelwise_units_were_too_small(tmp_path: Path) -> None:
