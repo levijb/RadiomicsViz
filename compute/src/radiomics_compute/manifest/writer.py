@@ -34,24 +34,15 @@ def write_manifest_outputs(preview: ManifestPreview) -> ManifestWriteResult:
     artifacts always describes one write. A preview with blocking failures writes only
     its diagnostics.
     """
-    try:
-        preview.output_root.relative_to(preview.data_root)
-    except ValueError:
-        pass
-    else:
-        raise ValueError(
-            "refusing to write manifest diagnostics inside data_root; choose a separate output_root"
-        )
-    try:
-        preview.output_root.relative_to(preview.data_root)
-    except ValueError:
-        pass
-    else:
-        raise ValueError(
-            "refusing to write manifest diagnostics inside data_root; choose a separate output_root"
-        )
+    mask_root = preview.mask_root or preview.data_root
     manifest_dir = preview.output_root / "manifest"
     log_dir = preview.output_root / "qc" / "logs"
+    destinations = (preview.output_root.resolve(), manifest_dir.resolve(), log_dir.resolve())
+    for name, root in (("data_root", preview.data_root), ("mask_root", mask_root)):
+        if any(path.is_relative_to(root.resolve()) for path in destinations):
+            raise ValueError(
+                f"refusing to write manifest diagnostics inside {name}; choose a separate output_root"
+            )
     manifest_dir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -85,6 +76,7 @@ def write_manifest_outputs(preview: ManifestPreview) -> ManifestWriteResult:
         "project_path": str(preview.project_path),
         "project_sha256": project_hash,
         "data_root": str(preview.data_root),
+        "mask_root": str(mask_root),
         "output_root": str(preview.output_root),
         "reference_status": preview.reference_status,
         "subjects": preview.subjects_found,

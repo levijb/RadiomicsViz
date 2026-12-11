@@ -98,12 +98,12 @@ def build_manifest_preview(
     if project.source is None:
         raise ValueError("manifest discovery requires a project configuration loaded from a file")
 
-    base = project.source.resolve().parent
-    data_root = _resolve_root(project.data_root, base)
+    data_root = project.resolved_data_root
+    mask_root = project.resolved_mask_root
     resolved_output = (
         Path(output_root).expanduser().resolve()
         if output_root is not None
-        else _resolve_root(project.output_root, base)
+        else project.resolved_output_root
     )
     collect = _Collector()
     rows: list[ManifestRow] = []
@@ -151,18 +151,25 @@ def build_manifest_preview(
             "data_root does not exist or is not a directory",
             path=str(data_root),
         )
-
-    if _is_within(resolved_output, data_root):
+    if mask_root != data_root and not mask_root.is_dir():
         collect.fail(
-            "output_root_inside_data_root",
-            "output_root must be separate from data_root so generated files cannot be rediscovered as inputs",
-            path=str(resolved_output),
-            threshold=f"outside {data_root}",
+            "mask_root_missing",
+            "mask_root does not exist or is not a directory",
+            path=str(mask_root),
         )
-        return _preview(
-            project, data_root, resolved_output, rows, collect, reference_status,
-            subjects_found, sessions_found, regions_found,
-        )
+
+    for name, input_root in (("data_root", data_root), ("mask_root", mask_root)):
+        if _is_within(resolved_output, input_root):
+            collect.fail(
+                f"output_root_inside_{name}",
+                f"output_root must be separate from {name} so generated files cannot be rediscovered as inputs",
+                path=str(resolved_output),
+                threshold=f"outside {input_root}",
+            )
+            return _preview(
+                project, data_root, mask_root, resolved_output, rows, collect, reference_status,
+                subjects_found, sessions_found, regions_found,
+            )
 
     subject_paths = _glob(data_root, project.subjects.discovery_pattern, collect, "subject_discovery")
     if not subject_paths:
@@ -215,7 +222,9 @@ def build_manifest_preview(
             "subject_discovered", "PASS", subject_id=subject_id, path=str(subject_path),
             message="subject folder discovered",
         )
-        sessions.extend(_discover_sessions(project, subject_path, subject_id, collect))
+        sessions.extend(_discover_sessions(
+            project, subject_path, subject_id, collect, masks_beside_images=mask_root == data_root,
+        ))
 
     image_cache: dict[Path, _ImageInfo | None] = {}
     mask_cache: dict[Path, tuple[_ImageInfo | None, np.ndarray | None]] = {}
@@ -314,7 +323,7 @@ def build_manifest_preview(
                     "region_id": named_region.name,
                 }
                 matches = _match_pattern(
-                    data_root,
+                    mask_root,
                     named_region.mask_pattern,
                     session,
                     collect,
@@ -334,7 +343,7 @@ def build_manifest_preview(
             mask_label = 1
         elif project.regions.mode == "per_region_masks":
             mask_matches = _match_pattern(
-                data_root, project.regions.mask_pattern, session, collect, "region_mask",
+                mask_root, project.regions.mask_pattern, session, collect, "region_mask",
                 subject_id=session.subject_id, session_id=session.session_id,
             )
             mask_entries = [(None, path) for path in mask_matches]
@@ -344,6 +353,7 @@ def build_manifest_preview(
                 mask_matches = materialized_masks_for_session(
                     project,
                     data_root=data_root,
+                    mask_root=mask_root,
                     output_root=resolved_output,
                     subject_id=session.subject_id,
                     subject_name=session.subject_name,
@@ -375,7 +385,7 @@ def build_manifest_preview(
                 continue
             collect.fail(
                 "region_masks_not_found", f"no region masks matched {project.regions.mask_pattern!r}",
-                subject_id=session.subject_id, session_id=session.session_id, path=str(data_root),
+                subject_id=session.subject_id, session_id=session.session_id, path=str(mask_root),
             )
             continue
 
@@ -578,13 +588,13 @@ def build_manifest_preview(
     if not rows and not collect.errors:
         collect.fail("manifest_empty", "discovery produced no manifest rows")
     return _preview(
-        project, data_root, resolved_output, rows, collect, reference_status,
+        project, data_root, mask_root, resolved_output, rows, collect, reference_status,
         subjects_found, sessions_found, regions_found,
     )
 
 
 def _preview(
-    project: ProjectConfig, data_root: Path, output_root: Path, rows: list[ManifestRow],
+    project: ProjectConfig, data_root: Path, mask_root: Path, output_root: Path, rows: list[ManifestRow],
     collect: _Collector, reference_status: str, subjects: set[str],
     sessions: set[tuple[str, str]], regions: set[tuple[str, str, str]],
 ) -> ManifestPreview:
@@ -592,19 +602,19 @@ def _preview(
         project_path=project.source.resolve(), data_root=data_root, output_root=output_root,
         rows=tuple(rows), checks=tuple(collect.checks), errors=tuple(collect.errors),
         reference_status=reference_status, subjects_found=len(subjects),
-        sessions_found=len(sessions), regions_found=len(regions),
+        sessions_found=len(sessions), regions_found=len(regions), mask_root=mask_root,
     )
 
 
 def _discover_sessions(
     project: ProjectConfig, subject_path: Path, subject_id: str, collect: _Collector,
+    *, masks_beside_images: bool,
 ) -> list[_Session]:
     if project.sessions.mode == "single":
-        patterns = [
-            *(modality.image_pattern for modality in project.modalities),
-            *project.regions.input_patterns,
-        ]
-        if any("{session}" in pattern for pattern in patterns):
+        patterns = [modality.image_pattern for modality in project.modalities]
+        if masks_beside_images:
+            patterns.extend(project.regions.input_patterns)
+        if any("{session}" in pattern or "{session_id}" in pattern for pattern in patterns):
             selected = str(project.sessions.default_session_id)
             other_directories = sorted(
                 path.name
@@ -683,6 +693,8 @@ def _match_pattern(
     expanded = pattern.format(
         subject=glob.escape(session.subject_name),
         session=glob.escape(session.session_name),
+        subject_id=glob.escape(session.subject_id),
+        session_id=glob.escape(session.session_id),
     )
     return _glob(root, expanded, collect, check_id, **scope)
 
@@ -929,11 +941,6 @@ def _is_within(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
-
-
-def _resolve_root(value: str, base: Path) -> Path:
-    path = Path(value).expanduser()
-    return path.resolve() if path.is_absolute() else (base / path).resolve()
 
 
 def _tuple_text(values: Iterable[float]) -> str:

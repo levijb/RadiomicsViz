@@ -64,9 +64,9 @@ def test_discovered_sessions_require_session_placeholder(project_data):
     }
     errors = errors_of(parse_project_config, project_data)
     assert "sessions.default_session_id: must be null when sessions.mode is 'discovered'" in errors
-    assert "modalities.T1.image_pattern: must contain the placeholder {session}" in errors
-    assert "modalities.FLAIR.image_pattern: must contain the placeholder {session}" in errors
-    assert "regions.lesion.mask_pattern: must contain the placeholder {session}" in errors
+    assert "modalities.T1.image_pattern: must contain the placeholder {session} or {session_id}" in errors
+    assert "modalities.FLAIR.image_pattern: must contain the placeholder {session} or {session_id}" in errors
+    assert "regions.lesion.mask_pattern: must contain the placeholder {session} or {session_id}" in errors
 
 
 def test_every_problem_is_reported_at_once(project_data):
@@ -130,7 +130,8 @@ PROJECT_CASES = [
     ),
     (
         _set("modalities", "T1", "image_pattern", "{subject}/{visit}/t1.nii.gz"),
-        "modalities.T1.image_pattern: unknown placeholder {visit} (allowed: {subject}, {session})",
+        "modalities.T1.image_pattern: unknown placeholder {visit} "
+        "(allowed: {subject}, {session}, {subject_id}, {session_id})",
     ),
     (
         _set("regions", "lesion", "mask_pattern", "lesions/*.nii.gz"),
@@ -152,6 +153,7 @@ PROJECT_CASES = [
     (_set("regions", ["lesion"]), "regions: must be a mapping, not a list"),
     (_set("output_root", "   "), "output_root: must not be empty"),
     (_set("data_root", None), "data_root: must be a string, not null"),
+    (_set("mask_root", 12), "mask_root: must be a string, not an integer"),
 ]
 
 

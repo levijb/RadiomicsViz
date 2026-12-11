@@ -235,10 +235,18 @@ def test_changed_source_blocks_until_force_and_archives_previous_tree(tmp_path):
     ]
 
 
-def test_manifest_requires_current_materialization_then_uses_binary_outputs(tmp_path):
+@pytest.mark.parametrize("external_mask", [False, True])
+def test_manifest_requires_current_materialization_then_uses_binary_outputs(tmp_path, external_mask):
     project_path, source, data_root, _output_root = _project(
         tmp_path, mode="labeled_map"
     )
+    if external_mask:
+        config = yaml.safe_load(project_path.read_text(encoding="utf-8"))
+        config["mask_root"] = "segmentations"
+        config["subjects"]["id_regex"] = r"sub-(?P<subject>\d+)"
+        config["regions"]["lesion"]["mask_pattern"] = "{subject_id}/{session_id}/combined.nii.gz"
+        project_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+        source = tmp_path / "segmentations" / "001" / "ses-01" / source.name
     array = _labeled_array()
     _write_image(source, array)
     subject = data_root / "sub-001" / "anat"
@@ -250,9 +258,15 @@ def test_manifest_requires_current_materialization_then_uses_binary_outputs(tmp_
     assert not before.valid
     assert {error.error_code for error in before.errors} == {"lesion_materialization"}
 
-    assert run_materialization(build_materialization_plan(project)).valid
+    plan = build_materialization_plan(project)
+    assert plan.units[0].source_path == source
+    if external_mask:
+        with pytest.raises(MaterializationError, match="output_root must be separate from mask_root"):
+            build_materialization_plan(project, output_root=tmp_path / "segmentations" / "results")
+    assert run_materialization(plan).valid
     after = build_manifest_preview(project)
     assert after.valid
+    assert not any(check.check_id == "additional_sessions_ignored" for check in after.checks)
     assert after.regions_found == 2
     assert len(after.rows) == 4
     assert {row.region_id for row in after.rows} == {"lesion_001", "lesion_004"}

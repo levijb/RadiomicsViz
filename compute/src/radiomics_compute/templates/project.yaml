@@ -11,18 +11,19 @@
 # region masks, and be ready for radiomics. PyRadiomics may still apply the
 # transformations explicitly configured in its frozen parameter preset.
 #
-# Edit the values below to match your data. Keep every key, and set a key to
-# null only where its comment allows it. Unknown keys are rejected, so a
+# Edit the values below to match your data. Keep required keys, and set a key
+# to null only where its comment allows it. Unknown keys are rejected, so a
 # misspelled key is reported instead of silently ignored.
 #
 # Paths
 #   - Use forward slashes (/) on every operating system.
-#   - data_root and output_root may be absolute, or relative to the folder
+#   - data_root, mask_root and output_root may be absolute, or relative to the folder
 #     that contains this file.
-#   - Pattern keys (*_pattern) are relative to data_root. They may use the
-#     glob wildcards *, ? and [...] and the placeholders {subject} and
-#     {session}, which stand for the subject and session folder names found
-#     by the "subjects" and "sessions" sections below.
+#   - Image patterns are relative to data_root. Mask patterns are relative to
+#     mask_root, which defaults to data_root when omitted.
+#   - Image and mask patterns may use glob wildcards *, ? and [...]. Use
+#     {subject} and {session} for folder names, or {subject_id} and {session_id}
+#     for the identifiers captured by the discovery regexes below.
 #
 # Identifiers
 #   Subject, session, region, modality and space identifiers may contain only
@@ -39,9 +40,11 @@ schema_version: 2
 # subjects' files is not supported.
 data_root: /path/to/data
 
+# Optional root for all mask patterns, including combined lesion masks.
+# mask_root: /path/to/segmentations
+
 # Folder where RadiomicsViz writes everything it produces. The default below
-# creates an "out" folder beside project.yaml. Files under data_root are never
-# modified.
+# creates an "out" folder beside project.yaml. Keep it outside both input roots.
 output_root: out
 
 # -----------------------------------------------------------------------------
@@ -61,11 +64,12 @@ subjects:
 sessions:
   # single:     one session per subject. Every session is recorded with the
   #             identifier in default_session_id. If a pattern contains
-  #             {session}, only that named folder is read; other possible
-  #             session folders produce a manifest warning.
+  #             {session} or {session_id}, both use default_session_id. Other
+  #             possible session folders produce a manifest warning.
   # discovered: session folders inside each subject folder are found with
   #             discovery_pattern and named by the group "session" of
-  #             id_regex. Every pattern below must then contain {session}.
+  #             id_regex. Each image and mask pattern must then contain
+  #             {session} or {session_id}.
   mode: single
   # Session identifier when mode is single. Must be null when mode is
   # discovered.

@@ -161,23 +161,22 @@ def build_materialization_plan(
             "because the configured masks are already separated"
         )
 
-    base = project.source.resolve().parent
-    data_root = _resolve_root(project.data_root, base)
+    data_root = project.resolved_data_root
+    mask_root = project.resolved_mask_root
     resolved_output = (
         Path(output_root).expanduser().resolve()
         if output_root is not None
-        else _resolve_root(project.output_root, base)
+        else project.resolved_output_root
     )
     if not data_root.is_dir():
         raise MaterializationError(f"data_root does not exist or is not a directory: {data_root}")
-    try:
-        resolved_output.relative_to(data_root)
-    except ValueError:
-        pass
-    else:
-        raise MaterializationError(
-            "output_root must be separate from data_root so generated masks cannot be rediscovered as inputs"
-        )
+    if not mask_root.is_dir():
+        raise MaterializationError(f"mask_root does not exist or is not a directory: {mask_root}")
+    for name, input_root in (("data_root", data_root), ("mask_root", mask_root)):
+        if resolved_output.is_relative_to(input_root):
+            raise MaterializationError(
+                f"output_root must be separate from {name} so generated masks cannot be rediscovered as inputs"
+            )
 
     sessions = _discover_sessions(project, data_root)
     if not sessions:
@@ -185,10 +184,11 @@ def build_materialization_plan(
 
     units: list[MaterializationUnit] = []
     for session in sessions:
-        matches = _match_source(project, data_root, session)
+        matches = _match_source(project, mask_root, session)
         if len(matches) != 1:
             rendered = project.regions.mask_pattern.format(
-                subject=session.subject_name, session=session.session_name
+                subject=session.subject_name, session=session.session_name,
+                subject_id=session.subject_id, session_id=session.session_id,
             )
             if not matches:
                 raise MaterializationError(
@@ -322,6 +322,7 @@ def materialized_masks_for_session(
     subject_name: str,
     session_id: str,
     session_name: str,
+    mask_root: Path | None = None,
 ) -> list[Path]:
     """Return verified materialized masks for a combined-mask manifest session.
 
@@ -329,7 +330,9 @@ def materialized_masks_for_session(
     stale materialization from entering a new manifest.
     """
     session = _Session(subject_id, subject_name, session_id, session_name)
-    matches = _match_source(project, data_root, session)
+    if mask_root is None:
+        mask_root = project.resolved_mask_root if project.mask_root is not None else data_root
+    matches = _match_source(project, mask_root, session)
     if len(matches) != 1:
         raise MaterializationError(
             f"combined source mask matched {len(matches)} files; exactly one is required"
@@ -785,14 +788,16 @@ def _discover_sessions(project: ProjectConfig, data_root: Path) -> list[_Session
 
 def _match_source(
     project: ProjectConfig,
-    data_root: Path,
+    mask_root: Path,
     session: _Session,
 ) -> list[Path]:
     pattern = project.regions.mask_pattern.format(
         subject=glob.escape(session.subject_name),
         session=glob.escape(session.session_name),
+        subject_id=glob.escape(session.subject_id),
+        session_id=glob.escape(session.session_id),
     )
-    return _safe_glob(data_root, pattern)
+    return _safe_glob(mask_root, pattern)
 
 
 def _safe_glob(root: Path, pattern: str) -> list[Path]:
@@ -857,11 +862,6 @@ def _safe_identifier(value: str) -> bool:
         *(f"com{index}" for index in range(1, 10)),
         *(f"lpt{index}" for index in range(1, 10)),
     }
-
-
-def _resolve_root(value: str, base: Path) -> Path:
-    path = Path(value).expanduser()
-    return (path if path.is_absolute() else base / path).resolve()
 
 
 def _same_geometry(left: sitk.Image, right: sitk.Image) -> bool:

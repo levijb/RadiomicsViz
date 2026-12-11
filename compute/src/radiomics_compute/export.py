@@ -84,11 +84,12 @@ def _same_produced_row(produced, snapshot, record):
 
 
 class _Bundle:
-    def __init__(self, staging, plan, variant):
+    def __init__(self, staging, plan, variant, source_root, mask_root):
         self.staging = staging
         self.plan = plan
         self.variant = variant
-        self.source_root = Path(_json(plan.manifest_path.with_name("run_metadata.json"))["data_root"]).resolve()
+        self.source_root = source_root
+        self.mask_root = mask_root
         self.manifest_rows = _csv(plan.manifest_path, (*ZONE_KEY[:3], "modality"))
         self.claims = defaultdict(list)
         self.issues = defaultdict(list)
@@ -165,12 +166,16 @@ class _Bundle:
         if role == "mask" and included and resolved.is_relative_to(materialized):
             locator = {"path": "native/" + resolved.relative_to(self.plan.output_root).as_posix()}
         else:
-            if not resolved.is_relative_to(self.source_root):
-                boundary = ("ROI must resolve under data_root or output_root/materialized_regions"
+            root = self.mask_root if role == "mask" else self.source_root
+            separate_masks = role == "mask" and self.mask_root != self.source_root
+            if not resolved.is_relative_to(root):
+                root_name = "mask_root" if separate_masks else "data_root"
+                boundary = (f"ROI must resolve under {root_name} or output_root/materialized_regions"
                             if role == "mask" else "source must resolve under data_root")
                 raise ValueError(f"{aid}: {boundary}.")
-            relative = resolved.relative_to(self.source_root).as_posix()
-            locator = {"path": "sources/" + relative} if included else {
+            relative = resolved.relative_to(root).as_posix()
+            namespace = "masks" if separate_masks else "sources"
+            locator = {"path": f"{namespace}/{relative}"} if included else {
                 "external": {"root": "study", "path": relative}
             }
         artifact = {"id": aid, "role": role, "space": self.space(unit), "frames": 1, **locator}
@@ -379,12 +384,18 @@ def export_results(manifest, output, *, include_source=(), variant="b32"):
     unknown = set(include_source) - {unit.modality for unit in plan.units}
     if unknown:
         raise ValueError("Unknown source modality: " + ", ".join(sorted(unknown)))
-    if output.resolve().is_relative_to(plan.output_root):
+    resolved_output = output.resolve()
+    if resolved_output.is_relative_to(plan.output_root):
         raise ValueError("Bundle destination must be outside the producing run.")
+    metadata = _json(plan.manifest_path.with_name("run_metadata.json"))
+    source_root = Path(metadata["data_root"]).resolve()
+    mask_root = Path(metadata.get("mask_root", metadata["data_root"])).resolve()
+    if resolved_output.is_relative_to(source_root):
+        raise ValueError("Bundle destination must be outside the source tree.")
+    if resolved_output.is_relative_to(mask_root):
+        raise ValueError("Bundle destination must be outside mask_root.")
     with tempfile.TemporaryDirectory(prefix=f".{output.name}-", dir=output.parent) as staging:
-        bundle = _Bundle(Path(staging), plan, variant)
-        if output.resolve().is_relative_to(bundle.source_root):
-            raise ValueError("Bundle destination must be outside the source tree.")
+        bundle = _Bundle(Path(staging), plan, variant, source_root, mask_root)
         tables = plan.output_root / "tables"
         whole_table = tables / "whole" / variant / "whole_region.csv"
         habitat_table = tables / "habitats" / variant / "habitat_index.csv"

@@ -200,10 +200,10 @@ class Checker:
         path: str,
         *,
         allowed: Iterable[str],
-        required: Iterable[str] = (),
+        required: Iterable[tuple[str, ...]] = (),
         optional: bool = False,
     ) -> str | None:
-        """Check a path template whose ``{placeholders}`` are limited to ``allowed``."""
+        """Check allowed placeholders and require one from each group in ``required``."""
         text = self.string(value, path, optional=optional)
         if text is None:
             return None
@@ -224,9 +224,10 @@ class Checker:
                 self.add(path, f"unknown placeholder {{{name}}} (allowed: {listed})")
                 ok = False
         names = {name for name, _spec, _conversion in fields}
-        for name in required:
-            if name not in names:
-                self.add(path, f"must contain the placeholder {{{name}}}")
+        for alternatives in required:
+            if names.isdisjoint(alternatives):
+                choices = " or ".join("{" + name + "}" for name in alternatives)
+                self.add(path, f"must contain the placeholder {choices}")
                 ok = False
         return text if ok else None
 

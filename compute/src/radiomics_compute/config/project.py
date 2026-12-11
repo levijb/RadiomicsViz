@@ -34,7 +34,9 @@ _TOP_LEVEL_KEYS = (
     "space_id",
     "allow_nonreference_spacing",
 )
-_PATH_PLACEHOLDERS = ("subject", "session")
+_PATH_PLACEHOLDERS = ("subject", "session", "subject_id", "session_id")
+_SUBJECT_REQUIRED = (("subject", "subject_id"),)
+_DISCOVERED_REQUIRED = (*_SUBJECT_REQUIRED, ("session", "session_id"))
 
 
 @dataclass(frozen=True)
@@ -106,8 +108,8 @@ class RegionSpec:
 class ProjectConfig:
     """A validated ``project.yaml``.
 
-    Relative ``data_root`` and ``output_root`` values are interpreted relative to the
-    directory that contains the project file (``source.parent``).
+    Relative ``data_root``, ``mask_root``, and ``output_root`` values are interpreted
+    relative to the directory that contains the project file (``source.parent``).
     """
 
     schema_version: int
@@ -120,6 +122,29 @@ class ProjectConfig:
     space_id: str
     allow_nonreference_spacing: bool
     source: Path | None = None
+    mask_root: str | None = None
+
+    @property
+    def resolved_data_root(self) -> Path:
+        return self._resolve_root(self.data_root)
+
+    @property
+    def resolved_mask_root(self) -> Path:
+        """Return the effective root for configured input masks."""
+        return self._resolve_root(self.mask_root or self.data_root)
+
+    @property
+    def resolved_output_root(self) -> Path:
+        return self._resolve_root(self.output_root)
+
+    def _resolve_root(self, value: str) -> Path:
+        path = Path(value).expanduser()
+        if path.is_absolute():
+            return path.resolve()
+        if self.source is None:
+            raise ValueError("a relative root requires the project file path")
+        return (self.source.resolve().parent / path).resolve()
+
 
 def load_project_config(path: str | Path) -> ProjectConfig:
     """Load and validate a project file.
@@ -138,7 +163,7 @@ def parse_project_config(data: dict[str, Any], source: Path | None = None) -> Pr
         ConfigError: Listing every problem found in ``data``.
     """
     check = Checker()
-    check.keys(data, "", required=_TOP_LEVEL_KEYS)
+    check.keys(data, "", required=_TOP_LEVEL_KEYS, optional=("mask_root",))
 
     schema_version = None
     if "schema_version" in data:
@@ -151,6 +176,7 @@ def parse_project_config(data: dict[str, Any], source: Path | None = None) -> Pr
             schema_version = None
 
     data_root = check.string(data["data_root"], "data_root") if "data_root" in data else None
+    mask_root = check.string(data.get("mask_root"), "mask_root", optional=True)
     output_root = check.string(data["output_root"], "output_root") if "output_root" in data else None
     space_id = check.identifier(data["space_id"], "space_id") if "space_id" in data else None
     allow_nonreference = (
@@ -183,6 +209,7 @@ def parse_project_config(data: dict[str, Any], source: Path | None = None) -> Pr
         space_id=space_id,
         allow_nonreference_spacing=allow_nonreference,
         source=source,
+        mask_root=mask_root,
     )
 
 
@@ -237,7 +264,7 @@ def _parse_modalities(check: Checker, value: Any, session_required: bool) -> tup
     if not section:
         check.add("modalities", "at least one modality is required")
         return None
-    required_placeholders = ("subject", "session") if session_required else ("subject",)
+    required_placeholders = _DISCOVERED_REQUIRED if session_required else _SUBJECT_REQUIRED
 
     parsed: list[ModalitySpec] = []
     for name, entry in section.items():
@@ -321,7 +348,7 @@ def _parse_named_regions(
     if not section:
         check.add("regions.region_masks", "at least one named region is required")
         return None
-    required_placeholders = ("subject", "session") if session_required else ("subject",)
+    required_placeholders = _DISCOVERED_REQUIRED if session_required else _SUBJECT_REQUIRED
     parsed: list[NamedRegionSpec] = []
     names: dict[str, str] = {}
     for raw_name, raw_pattern in section.items():
@@ -424,7 +451,7 @@ def _parse_lesion_body(
             section["mask_pattern"],
             f"{path}.mask_pattern",
             allowed=_PATH_PLACEHOLDERS,
-            required=("subject", "session") if session_required else ("subject",),
+            required=_DISCOVERED_REQUIRED if session_required else _SUBJECT_REQUIRED,
         )
         if "mask_pattern" in section
         else None

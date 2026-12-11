@@ -225,6 +225,8 @@ def manifest_command(
 def _print_manifest_preview(preview) -> None:
     click.echo("Manifest preview")
     click.echo(f"  data root: {preview.data_root}")
+    if preview.mask_root is not None and preview.mask_root != preview.data_root:
+        click.echo(f"  mask root: {preview.mask_root}")
     click.echo(f"  output root: {preview.output_root}")
     click.echo(f"  subjects: {preview.subjects_found}")
     click.echo(f"  sessions: {preview.sessions_found}")

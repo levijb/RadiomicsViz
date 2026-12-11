@@ -79,6 +79,7 @@ class ManifestPreview:
     subjects_found: int
     sessions_found: int
     regions_found: int
+    mask_root: Path | None = None
 
     @property
     def valid(self) -> bool:

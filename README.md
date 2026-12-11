@@ -92,13 +92,14 @@ Habitat clustering loads paired T1 and FLAIR map sets for a region and should st
 
 ## Configure project.yaml
 
-`project.yaml` describes input discovery and the output root; scientific settings remain
+`project.yaml` describes input discovery and the output root. Scientific settings remain
 inside the built-in protocol.
 
 | Key | Meaning |
 | --- | --- |
-| `data_root` | Folder containing one folder per subject |
-| `output_root` | Folder for all generated files; keep it outside `data_root` |
+| `data_root` | Root for subject discovery and analysis-ready image patterns |
+| `mask_root` | Optional root for mask patterns. Defaults to `data_root` |
+| `output_root` | Folder for generated files, outside both input roots |
 | `subjects` | Folder glob and regex containing a `(?P<subject>...)` group |
 | `sessions.mode` | `single` or `discovered` |
 | `modalities.<name>.image_pattern` | Exactly one analysis-ready image per subject/session |
@@ -107,11 +108,16 @@ inside the built-in protocol.
 | `regions.region_masks` | Named mask-path dictionary when `analysis_type: region` |
 | `allow_nonreference_spacing` | Permit non-1-mm input and mark the manifest non-reference |
 
-Patterns are relative to `data_root`, use forward slashes, and may contain `{subject}`.
-With `sessions.mode: discovered`, every image and mask pattern must also contain
-`{session}`. In `single` mode, `{session}` is replaced by `default_session_id`; if other
-directories could be sessions, the manifest prints a warning so they are not silently
-overlooked.
+Relative roots are resolved from the folder containing `project.yaml`. Use forward
+slashes in patterns. `{subject}` and `{session}` use the discovered folder names.
+`{subject_id}` and `{session_id}` use the identifiers captured by the discovery
+regexes. Image and mask patterns must contain one of the subject placeholders, plus
+one of the session placeholders in `discovered` mode. In `single` mode, both session
+placeholders use `default_session_id`. The manifest warns if other directories could
+be sessions.
+
+See [working project YAML examples](docs/compute-input-paths.md) for default and BIDS
+publications with masks beside the scans or under a separate segmentation root.
 
 Habitat clustering requires modality keys named `T1` and `FLAIR`, even when the source
 files use names such as T1w or FLAIR3D.
