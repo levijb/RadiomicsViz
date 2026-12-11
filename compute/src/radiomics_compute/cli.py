@@ -59,6 +59,56 @@ def project_init(output: Path, force: bool) -> None:
 
 
 @main.group(context_settings=CONTEXT_SETTINGS)
+def segment() -> None:
+    """Generate region masks with optional standalone backends."""
+
+
+@segment.command("samseg", context_settings=CONTEXT_SETTINGS)
+@click.option("--project", "project_path", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--subject", required=True, help="Subject ID captured by project.yaml.")
+@click.option("--visit", required=True, help="Session ID captured by project.yaml.")
+@click.option("--mode", type=click.Choice(["t1", "t1-flair"]), default="t1", show_default=True)
+@click.option("--t1", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Explicit T1 image.")
+@click.option("--flair", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Explicit FLAIR image.")
+@click.option("--measure-flair", is_flag=True, help="Include aligned FLAIR in extraction from a T1-only mask.")
+@click.option("--aligned", is_flag=True, help="Confirm prior anatomical T1/FLAIR co-registration.")
+@click.option("--registration-record", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+              help="JSON provenance for the confirmed co-registration.")
+@click.option("--publication-record", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+              help="Trusted selection.json or .selection.json for this visit.")
+@click.option("--backend", "executable", default="run_samseg", show_default=True, help="Standalone SAMSEG executable.")
+@click.option("--output-root", type=click.Path(file_okay=False, path_type=Path),
+              help="Run root. Defaults to the project's output_root/samseg.")
+@click.option("--roi", multiple=True, required=True, metavar="NAME=LABEL",
+              help="Output ROI name and atlas label name or integer ID. Repeat for each ROI.")
+@click.option("--lesion", is_flag=True, help="Enable lesion segmentation for paired T1 and FLAIR.")
+@click.option("--seed", type=click.IntRange(0, 2**32 - 1), default=12345, show_default=True, help="Lesion random seed.")
+@click.option("--threads", type=click.IntRange(min=1), default=1, show_default=True)
+def segment_samseg(project_path: Path, **options) -> None:
+    """Generate SAMSEG masks and a pinned extraction project for one visit."""
+    if options["lesion"] and options["mode"] == "t1":
+        raise click.ClickException(
+            "This integration requires paired T1 and FLAIR for --lesion. "
+            "Select the aligned FLAIR or rerun without --lesion."
+        )
+    from nibabel.filebasedimages import ImageFileError
+
+    from radiomics_compute.segmentation.pipeline import run_samseg
+
+    try:
+        result = run_samseg(load_project_config(project_path), **options)
+    except (ConfigError, OSError, ValueError, ImageFileError) as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo(f"{'Reused verified SAMSEG run' if result.reused else 'Published SAMSEG run'} at {result.directory}")
+    if result.extraction_project is not None:
+        click.echo(f"Extraction project: {result.extraction_project}")
+    else:
+        click.echo("No ROIs to extract. SAMSEG retained the segmentation and all requested masks.")
+    for warning in result.warnings:
+        click.echo(f"Warning: {warning}", err=True)
+
+
+@main.group(context_settings=CONTEXT_SETTINGS)
 def lesions() -> None:
     """Prepare lesion masks for the manifest.
 

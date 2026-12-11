@@ -1,0 +1,23 @@
+# Example of project.yaml inside a paired run (including T1-only with --measure-flair).
+schema_version: 2
+data_root: images
+mask_root: masks
+output_root: extraction
+subjects:
+  discovery_pattern: S001
+  id_regex: '^(?P<subject>S001)$'
+sessions:
+  mode: discovered
+  discovery_pattern: V01
+  id_regex: '^(?P<session>V01)$'
+modalities:
+  T1:
+    image_pattern: '{subject_id}/{session_id}/T1/acq-A_run-01_T1w.nii.gz'
+  FLAIR:
+    image_pattern: '{subject_id}/{session_id}/FLAIR/acq-B_run-02_FLAIR.nii'
+regions:
+  analysis_type: region
+  region_masks:
+    thalamus: '{subject_id}/{session_id}/thalamus.nii.gz'
+space_id: native
+allow_nonreference_spacing: false

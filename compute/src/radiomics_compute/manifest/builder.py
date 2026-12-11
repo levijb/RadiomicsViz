@@ -171,57 +171,9 @@ def build_manifest_preview(
                 subjects_found, sessions_found, regions_found,
             )
 
-    subject_paths = _glob(data_root, project.subjects.discovery_pattern, collect, "subject_discovery")
-    if not subject_paths:
-        collect.fail(
-            "subjects_not_found",
-            f"no subjects matched {project.subjects.discovery_pattern!r}",
-            path=str(data_root),
-        )
-
-    subject_ids: dict[str, Path] = {}
     sessions: list[_Session] = []
-    for subject_path in subject_paths:
-        if not subject_path.is_dir():
-            collect.fail(
-                "subject_not_directory",
-                "subject discovery matched a non-directory",
-                path=str(subject_path),
-            )
-            continue
-        subject_id = _extract_id(project.subjects.id_regex, "subject", subject_path.name)
-        if subject_id is None:
-            collect.fail(
-                "subject_id_no_match",
-                "subject folder name does not fully match subjects.id_regex",
-                path=str(subject_path),
-                measured_value=subject_path.name,
-            )
-            continue
-        if not _safe_identifier(subject_id):
-            collect.fail(
-                "subject_id_unsafe",
-                "subjects.id_regex produced an unsafe identifier",
-                path=str(subject_path),
-                measured_value=subject_id,
-                threshold="letters, digits, '_', '.', '-' except '.' and '..'",
-            )
-            continue
-        subject_key = subject_id.casefold()
-        if subject_key in subject_ids:
-            collect.fail(
-                "duplicate_subject_id",
-                f"subject_id {subject_id!r} aliases {subject_ids[subject_key]} on a case-insensitive filesystem",
-                subject_id=subject_id,
-                path=str(subject_path),
-            )
-            continue
-        subject_ids[subject_key] = subject_path
+    for subject_id, subject_path in _discover_subjects(project, collect):
         subjects_found.add(subject_id)
-        collect.check(
-            "subject_discovered", "PASS", subject_id=subject_id, path=str(subject_path),
-            message="subject folder discovered",
-        )
         sessions.extend(_discover_sessions(
             project, subject_path, subject_id, collect, masks_beside_images=mask_root == data_root,
         ))
@@ -604,6 +556,54 @@ def _preview(
         reference_status=reference_status, subjects_found=len(subjects),
         sessions_found=len(sessions), regions_found=len(regions), mask_root=mask_root,
     )
+
+
+def _discover_subjects(project: ProjectConfig, collect: _Collector) -> Iterable[tuple[str, Path]]:
+    data_root = project.resolved_data_root
+    subject_paths = _glob(data_root, project.subjects.discovery_pattern, collect, "subject_discovery")
+    if not subject_paths:
+        collect.fail(
+            "subjects_not_found",
+            f"no subjects matched {project.subjects.discovery_pattern!r}",
+            path=str(data_root),
+        )
+
+    subject_ids: dict[str, Path] = {}
+    for subject_path in subject_paths:
+        if not subject_path.is_dir():
+            collect.fail(
+                "subject_not_directory", "subject discovery matched a non-directory",
+                path=str(subject_path),
+            )
+            continue
+        subject_id = _extract_id(project.subjects.id_regex, "subject", subject_path.name)
+        if subject_id is None:
+            collect.fail(
+                "subject_id_no_match", "subject folder name does not fully match subjects.id_regex",
+                path=str(subject_path), measured_value=subject_path.name,
+            )
+            continue
+        if not _safe_identifier(subject_id):
+            collect.fail(
+                "subject_id_unsafe", "subjects.id_regex produced an unsafe identifier",
+                path=str(subject_path), measured_value=subject_id,
+                threshold="letters, digits, '_', '.', '-' except '.' and '..'",
+            )
+            continue
+        subject_key = subject_id.casefold()
+        if subject_key in subject_ids:
+            collect.fail(
+                "duplicate_subject_id",
+                f"subject_id {subject_id!r} aliases {subject_ids[subject_key]} on a case-insensitive filesystem",
+                subject_id=subject_id, path=str(subject_path),
+            )
+            continue
+        subject_ids[subject_key] = subject_path
+        collect.check(
+            "subject_discovered", "PASS", subject_id=subject_id, path=str(subject_path),
+            message="subject folder discovered",
+        )
+        yield subject_id, subject_path
 
 
 def _discover_sessions(

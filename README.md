@@ -10,6 +10,8 @@ RadiomicsViz has two independently installable packages.
   Linux x86-64 reference environment. It runs the versioned PyRadiomics
   protocol and writes whole-region features, voxelwise maps, T1/FLAIR habitats,
   and QC records. [Compute installation](INSTALLATION_DETAILS.md#install-compute)
+- **Generate one visit's ROI masks.** Use the [optional standalone SAMSEG backend](docs/samseg.md)
+  and its generated Compute project.
 
 The [installation guide](INSTALLATION_DETAILS.md) covers private wheels, a
 local split checkout, and upgrades from the November monolith. The packages
