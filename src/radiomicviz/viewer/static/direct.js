@@ -1,6 +1,19 @@
 "use strict";
 (async function () {
   const get = (id) => document.getElementById(id);
+  const dataset = get("dataset-choices");
+  if (dataset) {
+    const fields = ["subject", "visit", "image"];
+    fields.forEach((field, index) => get("dataset-" + field).addEventListener("change", () => {
+      const query = new URLSearchParams();
+      for (const name of fields.slice(0, index + 1)) {
+        const value = get("dataset-" + name).value;
+        if (value) query.set(name, value);
+      }
+      window.location.search = query.toString();
+    }));
+    if (!dataset.dataset.image) return;
+  }
   const chooser = get("overlay"), confirm = get("confirm-space"), message = get("relationship");
   const order = get("confirm-order"), independent = get("independent-overlay");
   async function checked(url, options) {
@@ -15,7 +28,8 @@
     return layer.title + " · " + layer.size.join(" × ") + "\nVoxel to RAS (" + units + ")\n" + matrix;
   }
   async function files() {
-    return (await checked("/api/files")).json();
+    const query = dataset ? "?image=" + encodeURIComponent(dataset.dataset.image) : "";
+    return (await checked("/api/files" + query)).json();
   }
   try {
     const entries = await files();
@@ -37,7 +51,7 @@
       get("readout").textContent = rows.join("\n");
     };
     const renderer = createFrameRenderer(nv, names, get("readout"));
-    const nav = createFrameNavigation(nv, () => select());
+    const nav = createFrameNavigation(nv, () => select(), Boolean(dataset));
     const url = (layer, frame = 0, solo = false) => "/api/files/" + layer.id + "?revision="
       + (solo ? layer.standalone_revision : layer.revision) + "&frame=" + frame + (solo ? "&independent=1" : "");
     let offeredRevision = null;

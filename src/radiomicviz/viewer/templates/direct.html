@@ -9,7 +9,34 @@
 <body>
 <header class="topbar"><h1>RadiomicsViz viewer</h1><span id="image-name"></span></header>
 <main>
-  <label>Overlay <select id="overlay" disabled><option value="">None</option></select></label>
+  {% if published %}
+  <div id="dataset-choices" class="filters inline" data-image="{{ published.image.get('id', '') }}">
+    <label>Subject <select id="dataset-subject" {% if not published.subjects %}disabled{% endif %}>
+      <option value="">Choose a subject</option>
+      {% for subject in published.subjects %}
+      <option value="{{ subject.id }}" {% if subject == published.subject %}selected{% endif %}>{{ subject.label }}</option>
+      {% endfor %}
+    </select></label>
+    <label>Visit <select id="dataset-visit" {% if not published.subject.get('visits') %}disabled{% endif %}>
+      <option value="">Choose a visit</option>
+      {% for visit in published.subject.get('visits', []) %}
+      <option value="{{ visit.id }}" {% if visit == published.visit %}selected{% endif %}>{{ visit.label }}</option>
+      {% endfor %}
+    </select></label>
+    <label>Published image <select id="dataset-image" {% if not published.visit.get('images') %}disabled{% endif %}>
+      <option value="">Choose an image</option>
+      {% for image in published.visit.get('images', []) %}
+      <option value="{{ image.id }}" {% if image == published.image %}selected{% endif %}
+        {% if not image.available %}disabled{% endif %}>{{ image.label }}</option>
+      {% endfor %}
+    </select></label>
+  </div>
+  <div id="dataset-status" role="status">
+    {% for message in published.messages %}<p>{{ message }}</p>{% endfor %}
+  </div>
+  {% endif %}
+  {% if not published or published.image %}
+  <label {% if published %}hidden{% endif %}>Overlay <select id="overlay" disabled><option value="">None</option></select></label>
   <p id="relationship" aria-live="polite"></p>
   <details><summary>Spatial geometry</summary><pre id="geometry"></pre></details>
   <button id="confirm-space" type="button" hidden>Confirm common physical space for this session</button>
@@ -18,10 +45,13 @@
   {% include "frame_controls.html" %}
   <div class="canvas-wrap"><canvas id="gl" width="900" height="560"></canvas></div>
   <pre id="readout" class="readout" aria-live="polite"></pre>
+  {% endif %}
 </main>
 <footer>{{ disclaimer }}</footer>
+{% if not published or published.image %}
 <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>
 <script src="{{ url_for('static', filename='frames.js') }}"></script>
+{% endif %}
 <script src="{{ url_for('static', filename='direct.js') }}"></script>
 </body>
 </html>

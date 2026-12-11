@@ -24,6 +24,7 @@ def run_server(
     masks: tuple[Path, ...] = (),
     labels: tuple[Path, ...] = (),
     maps: tuple[Path, ...] = (),
+    dataset: Path | None = None,
     results: Path | None = None,
     source_roots: dict[str, Path] | None = None,
     host: str = "127.0.0.1",
@@ -49,7 +50,7 @@ def run_server(
     token = secrets.token_urlsafe(32)
     app = build_app(
         manifest_path,
-        image=image, masks=masks, labels=labels, maps=maps, results=results, source_roots=source_roots,
+        image=image, masks=masks, labels=labels, maps=maps, dataset=dataset, results=results, source_roots=source_roots,
         variant=variant,
         cache_mb=cache_mb,
         verify_integrity=verify_integrity,

@@ -60,6 +60,7 @@ def build_app(
     masks: tuple[Path, ...] = (),
     labels: tuple[Path, ...] = (),
     maps: tuple[Path, ...] = (),
+    dataset: Path | None = None,
     results: Path | None = None,
     source_roots: Mapping[str, Path] | None = None,
     variant: str = "b32",
@@ -70,6 +71,11 @@ def build_app(
     allowed_hosts: tuple[str, ...] = (),
 ) -> Flask:
     catalog = layout.Catalog(manifest_path, variant=variant) if manifest_path is not None else None
+    published = None
+    if dataset is not None:
+        from radiomicviz.viewer.published import DatasetCatalog
+
+        published = DatasetCatalog(dataset, blind=blind)
     volumes = VolumeStore(cache_mb)
     tables = TableStore()
     token = access_token or secrets.token_urlsafe(32)
@@ -224,12 +230,25 @@ def build_app(
             response = redirect("/", code=303)
             response.set_cookie(cookie_name, token, httponly=True, samesite="Strict", path="/")
             return response
-        template = "direct.html" if image is not None else "results.html" if results is not None else "index.html"
+        choices = None
+        if published is not None:
+            def selected(items, field):
+                chosen = request.args.get(field)
+                return next((item for item in items if item["id"] == chosen), {})
+
+            subject = selected(published.subjects, "subject")
+            visit = selected(subject.get("visits", ()), "visit")
+            scan = selected(visit.get("images", ()), "image")
+            choices = dict(subjects=published.subjects, subject=subject, visit=visit,
+                           image=scan if scan.get("available") else {}, messages=visit.get("messages", ()))
+        direct = image is not None or published is not None
+        template = "direct.html" if direct else "results.html" if results is not None else "index.html"
         return render_template(
             template,
             title="RadiomicsViz viewer",
             blind=blind,
             disclaimer=DISCLAIMER,
+            published=choices,
             version=__version__,
         )
 
@@ -241,6 +260,12 @@ def build_app(
         from radiomicviz.viewer.inputs import register_direct_files
 
         register_direct_files(app, volumes, image, masks, labels, maps, blind=blind, cache_mb=cache_mb)
+        return app
+
+    if published is not None:
+        from radiomicviz.viewer.inputs import register_published_files
+
+        register_published_files(app, volumes, published.images, blind=blind, cache_mb=cache_mb)
         return app
 
     if results is not None:

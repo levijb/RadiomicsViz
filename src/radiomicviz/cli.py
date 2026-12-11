@@ -42,6 +42,8 @@ def main() -> None:
 )
 @click.option("--image", type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="Open a 3D image or a 4D NIfTI sequence directly.")
+@click.option("--dataset", type=click.Path(exists=True, file_okay=False, path_type=Path),
+              help="Browse a published MRI DICOM Pipeline folder (default or BIDS layout).")
 @click.option("--results", type=click.Path(exists=True, path_type=Path),
               help="Open a version 1 results bundle directory or its results.json.")
 @click.option("--source-root", multiple=True, metavar="NAME=PATH",
@@ -97,6 +99,7 @@ def main() -> None:
 def view_command(
     manifest_path: Path | None,
     image: Path | None,
+    dataset: Path | None,
     results: Path | None,
     source_root: tuple[str, ...],
     mask: tuple[Path, ...],
@@ -111,9 +114,9 @@ def view_command(
     verify_integrity: bool,
     blind: bool,
 ) -> None:
-    """Open an image with overlays, an indexed bundle, or a November manifest."""
-    if sum(source is not None for source in (image, manifest_path, results)) != 1:
-        raise click.UsageError("Choose exactly one of --image, --results, and --manifest.")
+    """Open an image, a published dataset, an indexed bundle, or a November manifest."""
+    if sum(source is not None for source in (image, dataset, manifest_path, results)) != 1:
+        raise click.UsageError("Choose exactly one of --image, --dataset, --results, or --manifest.")
     if image is None and (mask or labels or maps):
         raise click.UsageError("Overlay options require --image.")
     if source_root and results is None:
@@ -136,7 +139,7 @@ def view_command(
     try:
         run_server(
             manifest_path,
-            image=image, masks=mask, labels=labels, maps=maps, results=results, source_roots=roots,
+            image=image, masks=mask, labels=labels, maps=maps, dataset=dataset, results=results, source_roots=roots,
             host=host,
             port=port,
             open_browser=not no_browser,

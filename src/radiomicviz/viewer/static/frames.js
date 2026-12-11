@@ -1,7 +1,8 @@
 "use strict";
 
-function createFrameNavigation(nv, onFrame) {
+function createFrameNavigation(nv, onFrame, worldFor3D = false) {
   const element = document.getElementById("frame-controls");
+  const sliderControls = document.getElementById("frame-slider-controls");
   const slider = document.getElementById("frame-index");
   const position = document.getElementById("frame-position");
   const go = document.getElementById("world-go");
@@ -21,7 +22,8 @@ function createFrameNavigation(nv, onFrame) {
       if (driver?.id !== layer?.id || driver?.revision !== layer?.revision) slider.value = "0";
       driver = layer;
       slider.max = String((driver?.frames || 1) - 1);
-      element.hidden = !driver?.sequence;
+      element.hidden = !driver?.sequence && !worldFor3D;
+      sliderControls.hidden = !driver?.sequence;
       return Number(slider.value);
     },
     display(frame) {

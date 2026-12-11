@@ -13,7 +13,8 @@ for name in ("radiomicviz", "radiomicviz.cli", "radiomicviz.viewer.app", "flask"
              "click", "numpy", "nibabel", "SimpleITK"):
     location = Path(importlib.import_module(name).__file__).resolve()
     assert location.is_relative_to(Path(sys.prefix)), (name, location)
-for distribution, module in (("radiomics-compute", "radiomics_compute"), ("pyradiomics", "radiomics"),
+for distribution, module in (("radiomics-compute", "radiomics_compute"), ("mri-dicom-pipeline", "mri_dicom_pipeline"),
+                             ("pyradiomics", "radiomics"),
                              ("scikit-learn", "sklearn"), ("scipy", "scipy"), ("PyWavelets", "pywt"),
                              ("pykwalify", "pykwalify"), ("trimesh", "trimesh"), ("playwright", "playwright")):
     try:

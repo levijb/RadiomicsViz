@@ -184,6 +184,14 @@ Open ordinary inputs with `radiomicviz view --image` and optional `--mask`,
 reconnect control for external images. The index describes verified file
 identity and the relationship between a measurement row and its habitat.
 
+Open an MRI DICOM Pipeline publication with `radiomicviz view --dataset PATH`.
+The default layout uses `Subjects/<subject>/<visit>/selection.json`. The BIDS
+layout uses `sub-<subject>/ses-<visit>/.selection.json`. The viewer follows the
+manifest's visit-relative `files[].path` entries inside the dataset and keeps
+the publisher's subject and visit grouping. It shows recorded roles and
+available acquisitions or runs, and reports missing selected files, empty
+visits, and report-only visits. Each selected NIfTI opens as a standalone image.
+
 For Python callers opening an existing November run,
 `create_app(manifest_path=...)` from `radiomicviz.viewer` returns a Flask
 application. `serve(manifest_path=..., open_browser=False)` starts the loopback

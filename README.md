@@ -224,10 +224,31 @@ radiomics-compute export --manifest out/manifest/regions_manifest.csv --output b
 radiomicviz view --results bundle --source-root "study=/path/to/study"
 ```
 
+### Browse published MRI datasets
+
+For the default MRI DICOM Pipeline publication layout, pass the root containing `Subjects/`.
+
+```bash
+radiomicviz view --dataset "path/to/default-publication"
+```
+
+For a BIDS publication, pass the root containing the `sub-*` directories.
+
+```bash
+radiomicviz view --dataset "path/to/bids-publication"
+```
+
+Choose a subject, visit, and published image. The viewer detects the layout from
+the folder structure and reads that visit's publication manifest. The publication
+can be renamed or moved independently of the original conversion tree. T1,
+postcontrast T1, FLAIR, and other recorded roles appear as separate choices.
+Each image opens on its own physical grid without requiring an ROI.
+
 ### Browse 4D NIfTI frames
 
 Open a scalar NIfTI sequence with `radiomicviz view --image sequence.nii.gz --mask roi.nii`
-or open a v1 bundle with `radiomicviz view --results results.json`. The Frame slider
+or select a published sequence with `--dataset` or a sequence in a v1 `--results`
+bundle. The Frame slider
 preserves the crosshair's RAS location. Timing appears when the header supplies
 temporal units. Indexed overlays follow their declared frame maps. Direct sequences
 can be inspected independently or paired in the same order after session confirmation.
