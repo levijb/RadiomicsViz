@@ -72,6 +72,7 @@ def segment() -> None:
 @click.option("--flair", type=click.Path(exists=True, dir_okay=False, path_type=Path), help="Explicit FLAIR image.")
 @click.option("--measure-flair", is_flag=True, help="Include aligned FLAIR in extraction from a T1-only mask.")
 @click.option("--aligned", is_flag=True, help="Confirm prior anatomical T1/FLAIR co-registration.")
+@click.option("--coregister", is_flag=True, help="Rigidly register FLAIR to T1 for paired segmentation.")
 @click.option("--registration-record", type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="JSON provenance for the confirmed co-registration.")
 @click.option("--publication-record", type=click.Path(exists=True, dir_okay=False, path_type=Path),

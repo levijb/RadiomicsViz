@@ -3,6 +3,8 @@
 import csv
 import json
 import os
+import re
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from subprocess import CompletedProcess, run
@@ -11,8 +13,10 @@ from threading import Barrier
 import nibabel as nib
 import numpy as np
 import pytest
+import SimpleITK as sitk
 import yaml
 from click.testing import CliRunner
+from scipy.spatial.transform import Rotation
 
 from radiomics_compute._integrity import file_fingerprint, sha256_file
 from radiomics_compute.cli import main
@@ -418,6 +422,7 @@ def test_installed_manifest_and_whole_mean(study, stub):
     assert record["identity"]["segmentation_roles"] == ["T1"]
     assert len(record["inputs"]) == 2
     assert record["identity"]["alignment"]["registration"]["sha256"] == sha256_file(registration)
+    assert record["registration_record_verification"] == "operator_statement"
     assert [Path(arg).name for arg in stub[0][2:stub[0].index("--output")]] == [t1.name]
     example = Path(__file__).resolve().parents[1] / "docs/samseg-project.example.yaml"
     assert yaml.safe_load((path / "project.yaml").read_text()) == yaml.safe_load(example.read_text())
@@ -442,3 +447,328 @@ def test_installed_manifest_and_whole_mean(study, stub):
     for role, source in (("T1", t1), ("FLAIR", flair)):
         independent = np.asarray(nib.load(source).dataobj)[ROI].mean(dtype=np.float64)
         assert observed[role] == pytest.approx(independent, abs=1e-8)
+
+
+_RIGID_ROI = np.s_[24:30, 26:31, 21:27]
+_LANDMARK_TOLERANCE_MM = 1.25
+
+
+def _rigid_pair(t1, flair, matching_headers):
+    """Sample two contrast models in physical RAS mm, with known tissue correspondence."""
+    shape = (56, 59, 53)
+    center = np.array([27.5, 29., 26.])
+    rotation = Rotation.from_euler("xyz", [3.2, -4.0, 5.1], degrees=True).as_matrix()
+    translation = np.array([3.1, -2.7, 2.4])
+    fixed = np.eye(4)
+    moving = fixed.copy()
+    if not matching_headers:
+        moving[:3, :3] = np.diag([1.10, 1.12, 1.15])
+        moving[:3, 3] = [-2.5, -3.0, -3.0]
+
+    def sample(coords, contrast):
+        geometries = [
+            (center, (22, 24, 20)),
+            ((26, 29, 25), (16, 18, 15)),
+            ((22, 30, 28), (7, 11, 4)),
+            ((32, 32, 27), (4, 8, 4)),
+            ((24, 22, 20), (5, 4, 6)),
+            ((37, 40, 31), (5, 3, 6)),
+            ((16, 32, 35), (4, 6, 4)),
+            ((32, 20, 36), (4, 4, 3)),
+        ]
+        values = np.zeros(coords.shape[:-1], dtype=np.float32)
+        for (offset, radius), value in zip(geometries, contrast):
+            values[(((coords - offset) / radius) ** 2).sum(axis=-1) < 1] = value
+        return values
+
+    xyz = np.moveaxis(np.indices(shape, dtype=np.float64), 0, -1)
+    t1_values = sample(xyz, (45, 94, 12, 12, 64, 73, 83, 68))
+    moving_xyz = nib.affines.apply_affine(moving, xyz)
+    flair_values = sample((moving_xyz - center - translation) @ rotation + center,
+                          (64, 39, 7, 7, 94, 116, 75, 111))
+    nib.save(nib.Nifti1Image(t1_values, fixed), t1)
+    nib.save(nib.Nifti1Image(flair_values, moving), flair)
+    landmarks = np.array([[22, 30, 28], [32, 32, 27], [24, 22, 20], [37, 40, 31], [32, 20, 36]])
+    expected = (landmarks - center) @ rotation.T + center + translation
+    return landmarks, expected
+
+
+@pytest.mark.parametrize("matching_headers", [True, False])
+def test_rigid_recovers_landmarks_and_binds_registered_flair(study, stub, monkeypatch, matching_headers):
+    project, t1, flair = study
+    landmarks, expected = _rigid_pair(t1, flair, matching_headers)
+    original_hashes = {path: sha256_file(path) for path in (t1, flair)}
+    backend = pipeline.subprocess.run
+    backend_hashes = {}
+
+    def identify_backend_inputs(args, **kwargs):
+        result = backend(args, **kwargs)
+        if "--input" in args:
+            fixed, moving = args[args.index("--input") + 1:args.index("--output")]
+            backend_hashes.update(T1=sha256_file(Path(fixed)), FLAIR=sha256_file(Path(moving)))
+            image = nib.load(fixed)
+            labels = np.zeros(image.shape, dtype=np.int16)
+            labels[_RIGID_ROI] = 10
+            nib.save(nib.MGHImage(labels, image.affine), Path(args[args.index("--output") + 1]) / "seg.mgz")
+        return result
+
+    monkeypatch.setattr(pipeline.subprocess, "run", identify_backend_inputs)
+    options = ("--mode", "t1-flair", "--coregister")
+    if not matching_headers:
+        options += ("--lesion",)
+    path, receipt = _published(project, *options)
+    suffix = "_no_lesion" if matching_headers else ""
+    assert path.name == f"SAMSEG_T1_FLAIR__acq-A_run-01_T1w__acq-B_run-02_FLAIR{suffix}"
+    assert "--coregister" not in receipt["arguments"]
+    assert ("--lesion" in receipt["arguments"]) == (not matching_headers)
+    assert receipt["identity"]["alignment"]["rigid"]["method"] == "SimpleITK Euler3D rigid"
+    provenance = receipt["registration"]
+    files = {key: path / rel for key, rel in provenance["files"].items()}
+    assert provenance["sha256"] == {key: sha256_file(file) for key, file in files.items()}
+    assert files["moving_flair"].name == flair.name
+    assert provenance["sha256"]["moving_flair"] == original_hashes[flair]
+    assert files["registered_flair"].name == "acq-B_run-02_FLAIR.nii.gz"
+    assert files["registered_flair"] != files["moving_flair"]
+    assert {p: sha256_file(p) for p in original_hashes} == original_hashes
+    assert backend_hashes["T1"] == original_hashes[t1]
+    assert backend_hashes["FLAIR"] == provenance["sha256"]["registered_flair"] != original_hashes[flair]
+    assert receipt["masks"]["thalamus"]["registered_flair_covered_voxels"] == 180
+    registered = nib.load(files["registered_flair"])
+    assert registered.get_data_dtype() == np.float32 and registered.shape == nib.load(t1).shape
+    np.testing.assert_allclose(registered.affine, nib.load(t1).affine, atol=1e-5, rtol=0)
+
+    ras_to_lps = np.array([-1., -1., 1.])
+    transform = sitk.ReadTransform(str(files["transform"]))
+    assert len(transform.GetParameters()) == 6
+    measured = np.array([transform.TransformPoint(p * ras_to_lps) for p in landmarks]) * ras_to_lps
+    before = float(np.linalg.norm(landmarks - expected, axis=1).max())
+    after = float(np.linalg.norm(measured - expected, axis=1).max())
+    print(f"matching_headers={matching_headers}: maximum landmark error {before:.3f} -> {after:.3f} mm")
+    assert before > 3.0 and after <= _LANDMARK_TOLERANCE_MM
+
+    result = _command(project, *options)
+    assert result.exit_code == 0 and "Reused verified SAMSEG run" in result.output
+    assert len(stub) == 1
+    executable = os.environ.get("RADIOMICS_COMPUTE_ACCEPTANCE")
+    if executable and matching_headers:
+        _installed_command(executable, project.parent, "manifest", "--project", path / "project.yaml", "--write")
+        manifest = path / "extraction/manifest/regions_manifest.csv"
+        _installed_command(executable, project.parent, "whole", "--manifest", manifest, "--allow-nonreference")
+        with manifest.open(newline="") as stream:
+            row, = [row for row in csv.DictReader(stream) if row["modality"] == "FLAIR"]
+        assert Path(row["image_path"]) == files["registered_flair"]
+        assert row["image_sha256"] == backend_hashes["FLAIR"]
+        with (path / "extraction/tables/whole/b32/whole_region.csv").open(newline="") as stream:
+            row, = [row for row in csv.DictReader(stream) if row["modality"] == "FLAIR"]
+        mean = np.asarray(registered.dataobj)[_RIGID_ROI].mean(dtype=np.float64)
+        print(f"Registered FLAIR thalamus Mean: {row['original_firstorder_Mean']} vs independent {mean:.10f}")
+        assert float(row["original_firstorder_Mean"]) == pytest.approx(mean, abs=1e-8)
+        transform_file = files["transform"]
+        transform_file.write_bytes(transform_file.read_bytes() + b"\n# changed")
+        invalid = _command(project, *options)
+        assert invalid.exit_code == 1 and "Cannot verify existing SAMSEG result" in invalid.output
+        assert len(stub) == 1
+
+
+def test_rigid_rejects_disjoint_flair_and_incompatible_flags(study, stub):
+    project, _, flair = study
+    assert "mutually exclusive" in _command(project, "--mode", "t1-flair", "--coregister", "--aligned").output
+    assert "requires --mode t1-flair" in _command(project, "--coregister").output
+    distant = AFFINE.copy()
+    distant[0, 3] += 500
+    _save(flair, affine=distant)
+    result = _command(project, "--mode", "t1-flair", "--coregister")
+    assert result.exit_code == 1 and "requires at least 60% overlap" in result.output
+    assert not stub
+    assert not list((project.parent / "output").rglob("samseg.json"))
+
+
+def test_rigid_rejects_roi_outside_registered_coverage(study, stub, monkeypatch):
+    project, t1, flair = study
+    _rigid_pair(t1, flair, matching_headers=True)
+    backend = pipeline.subprocess.run
+
+    def segmentation_at_flair_boundary(args, **kwargs):
+        result = backend(args, **kwargs)
+        if "--input" in args:
+            fixed = nib.load(args[args.index("--input") + 1])
+            labels = np.zeros(fixed.shape, dtype=np.int16)
+            labels[-4:, 24:28, 22:26] = 10
+            nib.save(nib.MGHImage(labels, fixed.affine), Path(args[args.index("--output") + 1]) / "seg.mgz")
+        return result
+
+    monkeypatch.setattr(pipeline.subprocess, "run", segmentation_at_flair_boundary)
+    result = _command(project, "--mode", "t1-flair", "--coregister")
+    assert result.exit_code == 1 and "Registered FLAIR covers" in result.output
+    assert len(stub) == 1
+    assert not list((project.parent / "output").rglob("samseg.json"))
+
+
+def test_verify_aligned_registration_by_content_before_backend_or_reuse(study, stub, monkeypatch):
+    project, t1, flair = study
+    _rigid_pair(t1, flair, matching_headers=True)
+    generated, receipt = _published(project, "--mode", "t1-flair", "--coregister")
+    evidence = receipt["registration"]
+    registered = project.parent / "offered" / (generated / evidence["files"]["registered_flair"]).name
+    registered.parent.mkdir()
+    shutil.copyfile(generated / evidence["files"]["registered_flair"], registered)
+    record = project.with_name("registration.json")
+    record.write_text(json.dumps(evidence), encoding="utf-8")
+    assert evidence["sha256"]["moving_flair"] != sha256_file(registered)
+    opts = ("--mode", "t1-flair", "--aligned", "--flair", registered, "--registration-record", record)
+
+    aligned, publication = _published(project, *opts)
+    assert publication["registration_record_verification"] == "hash_verified"
+    initial = {p: (p.stat().st_mtime_ns, sha256_file(p) if p.is_file() else None)
+               for p in (project.parent / "output").rglob("*")}
+    reusable = _command(project, *opts)
+    assert reusable.exit_code == 0 and "Reused verified SAMSEG run" in reusable.output
+    assert _result_directory(reusable.output) == aligned and len(stub) == 2
+
+    for role, image_path in (("T1", t1), ("FLAIR", registered)):
+        original = image_path.read_bytes()
+        image = nib.load(image_path)
+        values = np.asarray(image.dataobj).copy()
+        values[26, 28, 24] += 1
+        nib.save(nib.Nifti1Image(values, image.affine, image.header.copy()), image_path)
+        np.testing.assert_array_equal(nib.load(image_path).affine, image.affine)
+        with monkeypatch.context() as skip:
+            skip.setattr(pipeline, "preflight", lambda *_: pytest.fail("Rejected records must precede preflight"))
+            skip.setattr(pipeline, "_reuse_run", lambda *_: pytest.fail("Rejected records must precede reuse"))
+            rejected = _command(project, *opts)
+        assert rejected.exit_code == 1 and f"SHA-256 mismatch for selected {role}" in rejected.output
+        image_path.write_bytes(original)
+    assert {p: (p.stat().st_mtime_ns, sha256_file(p) if p.is_file() else None)
+            for p in (project.parent / "output").rglob("*")} == initial
+
+    relocated = project.parent / "relocated"
+    relocated.mkdir()
+    for image_path in (t1, registered):
+        shutil.copyfile(image_path, relocated / image_path.name)
+    moved, publication = _published(
+        project, "--mode", "t1-flair", "--aligned", "--t1", relocated / t1.name,
+        "--flair", relocated / registered.name, "--registration-record", generated / "samseg.json",
+    )
+    assert moved != aligned and publication["registration_record_verification"] == "hash_verified"
+    assert len(stub) == 3
+
+
+@pytest.mark.parametrize("checksum_as_mapping", [False, True])
+def test_operator_note_with_qc_document_checksum(study, stub, checksum_as_mapping):
+    project, _, _ = study
+    qc = project.with_name("review.txt")
+    qc.write_text("Reviewed both images on the T1 grid.", encoding="utf-8")
+    checksum = sha256_file(qc)
+    note = {"qc_document": qc.name, "sha256": {qc.name: checksum} if checksum_as_mapping else checksum}
+    record = project.with_name("operator-note.json")
+    record.write_text(json.dumps(note), encoding="utf-8")
+    _, receipt = _published(project, "--mode", "t1-flair", "--aligned", "--registration-record", record)
+    assert receipt["registration_record_verification"] == "operator_statement"
+    assert receipt["identity"]["alignment"]["registration"]["record"] == note
+    assert len(stub) == 1
+
+
+@pytest.mark.parametrize(("missing", "identifier"), [
+    ("sha256", {"record_type": "radiomics-compute-rigid-registration"}),
+    ("sha256", {"settings": {"method": "SimpleITK Euler3D rigid"}}),
+    ("fixed_t1", {}),
+    ("registered_flair", {}),
+    ("moving_flair", {}),
+])
+def test_reject_incomplete_compute_registration_record(study, stub, missing, identifier):
+    project, t1, flair = study
+    evidence = {**identifier, "sha256": {
+        "fixed_t1": sha256_file(t1), "registered_flair": sha256_file(flair), "moving_flair": "0" * 64,
+    }}
+    if missing == "sha256":
+        evidence.pop(missing)
+    else:
+        evidence["sha256"].pop(missing)
+    record = project.with_name("incomplete.json")
+    record.write_text(json.dumps(evidence), encoding="utf-8")
+    result = _command(project, "--mode", "t1-flair", "--aligned", "--registration-record", record)
+    assert result.exit_code == 1 and "Incomplete Compute registration record" in result.output
+    assert "sha256." + ("fixed_t1" if missing == "sha256" else missing) in result.output
+    assert not stub and not (project.parent / "output").exists()
+
+
+@pytest.mark.parametrize("origin_shift_mm", [0.001, 0.25])
+def test_native_mgz_roundoff_uses_t1_grid_without_accepting_shift(study, stub, monkeypatch, origin_shift_mm):
+    project, t1, _ = study
+    backend = pipeline.subprocess.run
+
+    def shifted_mgz(args, **kwargs):
+        result = backend(args, **kwargs)
+        if "--input" in args:
+            output = Path(args[args.index("--output") + 1]) / "seg.mgz"
+            segmentation = nib.load(output)
+            affine = segmentation.affine.copy()
+            affine[0, 3] += origin_shift_mm
+            nib.save(nib.MGHImage(np.array(segmentation.dataobj), affine), output)
+        return result
+
+    monkeypatch.setattr(pipeline.subprocess, "run", shifted_mgz)
+    result = _command(project)
+    if origin_shift_mm > 0.01:
+        assert result.exit_code == 1 and "maximum corner drift 0.250000 mm (limit 0.01 mm)" in result.output
+        assert not list((project.parent / "output").rglob("samseg.json"))
+        return
+    assert result.exit_code == 0, result.output
+    path = _result_directory(result.output)
+    receipt = json.loads((path / "samseg.json").read_text())
+    assert receipt["label_geometry"]["mask_grid"] == "T1"
+    assert receipt["label_geometry"]["max_corner_drift_mm"] == pytest.approx(origin_shift_mm, abs=2e-5)
+    native = nib.load(path / "seg.mgz")
+    mask = nib.load(path / "masks/S001/V01/thalamus.nii.gz")
+    np.testing.assert_array_equal(np.asarray(native.dataobj) == 10, np.asarray(mask.dataobj) == 1)
+    np.testing.assert_allclose(mask.affine, nib.load(t1).affine, atol=1e-6, rtol=0)
+
+
+def test_reject_native_rotation_that_passes_compute_component_tolerance(study, stub, monkeypatch):
+    project, t1, _ = study
+    shape = (256, 70, 9)
+    nib.save(nib.Nifti1Image(np.zeros(shape, dtype=np.float32), np.eye(4)), t1)
+    path, receipt = _published(project)
+    rotated = np.eye(4)
+    rotated[:3, :3] = Rotation.from_rotvec([0, 0, 0.000085]).as_matrix()
+    native = path / "seg.mgz"
+    nib.save(nib.MGHImage(np.zeros(shape, dtype=np.int16), rotated), native)
+    general_check = project.with_name("native-grid.nii.gz")
+    nib.save(nib.Nifti1Image(np.zeros(shape, dtype=np.uint8), nib.load(native).affine), general_check)
+    pipeline.require_matching_grid(pipeline.read_grid(t1, "T1"), pipeline.read_grid(general_check, "ROI"), "General")
+
+    # Simulate an older completed result with internally consistent artifact hashes.
+    receipt["artifacts"]["seg.mgz"] = file_fingerprint(native)
+    (path / "samseg.json").write_text(json.dumps(receipt), encoding="utf-8")
+    reused = _command(project)
+    assert reused.exit_code == 1 and "Cannot verify existing SAMSEG result" in reused.output
+    assert len(stub) == 1
+
+    backend = pipeline.subprocess.run
+
+    def rotated_mgz(args, **kwargs):
+        result = backend(args, **kwargs)
+        if "--input" in args:
+            shutil.copyfile(native, Path(args[args.index("--output") + 1]) / "seg.mgz")
+        return result
+
+    monkeypatch.setattr(pipeline.subprocess, "run", rotated_mgz)
+    fresh = project.parent / "outside"
+    rejected = _command(project, "--output-root", fresh)
+    assert rejected.exit_code == 1 and not list(fresh.rglob("samseg.json"))
+    for result in (reused, rejected):
+        match = re.search(r"maximum corner drift ([0-9.]+) mm", result.output)
+        assert match and float(match.group(1)) == pytest.approx(0.0225, abs=0.00005)
+
+
+def test_native_mask_shape_and_voxel_limits(study):
+    _, t1, _ = study
+    with pytest.raises(ValueError, match=r"shape \(25, 25, 26\) differs from the T1 shape \(24, 25, 26\)"):
+        pipeline._mask_affine(nib.MGHImage(np.zeros((25, 25, 26), dtype=np.int16), AFFINE), t1)
+
+    spacing = np.diag([0.5, 1.0, 1.0, 1.0])
+    _save(t1, affine=spacing)
+    native = spacing.copy()
+    native[0, 3] = 0.006
+    with pytest.raises(ValueError, match=r"corner drift 0\.0060.*per-axis displacement 0\.0120"):
+        pipeline._mask_affine(nib.MGHImage(np.zeros(SHAPE, dtype=np.int16), native), t1)
