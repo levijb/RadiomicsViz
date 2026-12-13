@@ -15,9 +15,10 @@
     if (!dataset.dataset.image) return;
   }
   const chooser = get("overlay"), confirm = get("confirm-space"), message = get("relationship");
+  const workspace = document.body.classList.contains("loose-viewer");
   const order = get("confirm-order"), independent = get("independent-overlay");
   async function checked(url, options) {
-    const response = await fetch(url, options);
+    const response = await viewerFetch(url, options);
     if (!response.ok) throw new Error((await response.json()).message);
     return response;
   }
@@ -40,7 +41,8 @@
       isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
     });
     await nv.attachToCanvas(get("gl"));
-    nv.setSliceType(nv.sliceTypeAxial);
+    if (workspace) bindWorkspaceControls(nv);
+    else nv.setSliceType(nv.sliceTypeAxial);
     const names = new Map();
     nv.onLocationChange = (location) => {
       const mm = Array.from(location.mm).slice(0, 3).map(n => Number(n.toFixed(3)));
@@ -51,11 +53,14 @@
       get("readout").textContent = rows.join("\n");
     };
     const renderer = createFrameRenderer(nv, names, get("readout"));
-    const nav = createFrameNavigation(nv, () => select(), Boolean(dataset));
+    const nav = createFrameNavigation(nv, () => select(), Boolean(dataset) || workspace);
     const url = (layer, frame = 0, solo = false) => "/api/files/" + layer.id + "?revision="
       + (solo ? layer.standalone_revision : layer.revision) + "&frame=" + frame + (solo ? "&independent=1" : "");
     let offeredRevision = null;
-    for (const layer of overlays) chooser.add(new Option(layer.kind + " · " + layer.title, layer.id));
+    function addOptions(layers) {
+      for (const layer of layers) chooser.add(new Option(layer.kind + " · " + layer.title, layer.id));
+    }
+    addOptions(overlays);
     async function select(approval, initialEntries) {
       const render = renderer.next();
       const approvedRevision = approval ? offeredRevision : null;
@@ -113,15 +118,23 @@
         message.textContent = error.message;
       }
     }
-    chooser.addEventListener("change", () => {
+    function changeOverlay() {
       independent.checked = false;
       select();
-    });
+    }
+    chooser.addEventListener("change", changeOverlay);
     independent.addEventListener("change", () => select());
     confirm.addEventListener("click", () => select("space"));
     order.addEventListener("click", () => select("order"));
     await select(null, entries);
     chooser.disabled = false;
+    document.addEventListener("viewer-layers-added", event => {
+      const layers = event.detail;
+      addOptions(layers);
+      chooser.value = layers[0].id;
+      changeOverlay();
+    });
+    for (const action of document.querySelectorAll("[data-overlay]")) action.disabled = false;
   } catch (error) {
     message.textContent = error.message;
   }

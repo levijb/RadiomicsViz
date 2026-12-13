@@ -99,14 +99,21 @@ class FileLayer:
         return self.id + suffix
 
 
-def register_direct_files(app, volumes, image, masks, labels, maps, *, blind, cache_mb):
-    layers = {}
-    for kind, paths in (("image", (image,)), ("mask", masks), ("labels", labels), ("map", maps)):
-        for number, path in enumerate(paths, start=1):
-            lid = secrets.token_hex(8)
-            title = f"{kind} {number}" if blind else path.name
-            layers[lid] = FileLayer(lid, kind, path.resolve(), title)
-    _register_file_routes(app, volumes, layers, cache_mb=cache_mb, base=next(iter(layers.values())))
+def _file_layers(kind, paths, *, blind, start=1):
+    for number, path in enumerate(paths, start=start):
+        lid = secrets.token_hex(8)
+        title = f"{kind} {number}" if blind else path.name
+        yield FileLayer(lid, kind, path.resolve(), title)
+
+
+def register_direct_files(app, volumes, image, masks, labels, maps, *, blind, cache_mb, desktop_menu=False):
+    layers = {
+        layer.id: layer
+        for kind, paths in (("image", (image,)), ("mask", masks), ("labels", labels), ("map", maps))
+        for layer in _file_layers(kind, paths, blind=blind)
+    }
+    _register_file_routes(app, volumes, layers, cache_mb=cache_mb, base=next(iter(layers.values())),
+                          desktop_menu=desktop_menu, blind=blind)
 
 
 def register_published_files(app, volumes, images, *, blind, cache_mb):
@@ -117,21 +124,42 @@ def register_published_files(app, volumes, images, *, blind, cache_mb):
     _register_file_routes(app, volumes, layers, cache_mb=cache_mb)
 
 
-def _register_file_routes(app, volumes, layers, *, cache_mb, base=None):
+def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, desktop_menu=False, blind=False):
     app.secret_key = secrets.token_bytes(32)
     frames = FrameStore(cache_mb)
+
+    def check_space(base_grid, grid):
+        if base_grid.units != grid.units and "unknown" not in (base_grid.units, grid.units):
+            raise VolumeError("units", "incompatible spatial units")
+        if not overlaps(base_grid, grid):
+            raise VolumeError("disjoint", "disjoint physical extents")
 
     def inspect(layer, *, independent=False):
         grid, revision = _inspect_source(layer.path)
         if layer.kind == "image" or independent:
             return grid, revision, None
         base_grid, base_revision = _inspect_source(base.path)
-        if base_grid.units != grid.units and "unknown" not in (base_grid.units, grid.units):
-            raise VolumeError("units", "incompatible spatial units")
-        if not overlaps(base_grid, grid):
-            raise VolumeError("disjoint", "disjoint physical extents")
+        check_space(base_grid, grid)
         pair_revision = hashlib.sha256((base_revision + revision).encode("ascii")).hexdigest()
         return grid, pair_revision, base_grid
+
+    if desktop_menu:
+        def add_layers(kind, paths):
+            nonlocal layers
+            start = 1 + sum(layer.kind == kind for layer in layers.values())
+            paths = [path.resolve(strict=True) for path in paths]
+            base_grid = spatial_grid(base.path)
+            for path in paths:
+                grid = spatial_grid(path)
+                # Sequences can also be opened independently of the background.
+                if grid.series is None:
+                    check_space(base_grid, grid)
+            added = list(_file_layers(kind, paths, blind=blind, start=start))
+            # Readers already using the previous layer map can finish normally.
+            layers = {**layers, **{layer.id: layer for layer in added}}
+            return [dict(id=layer.id, kind=layer.kind, title=layer.title) for layer in added]
+
+        app.extensions["radiomicviz_add_layers"] = add_layers
 
     @app.get("/api/files")
     def files():

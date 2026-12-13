@@ -114,8 +114,8 @@ def view_command(
     verify_integrity: bool,
     blind: bool,
 ) -> None:
-    """Open an image, a published dataset, an indexed bundle, or a November manifest."""
-    if sum(source is not None for source in (image, dataset, manifest_path, results)) != 1:
+    """Open the viewer and choose local files from the File menu."""
+    if sum(source is not None for source in (image, dataset, manifest_path, results)) > 1:
         raise click.UsageError("Choose exactly one of --image, --dataset, --results, or --manifest.")
     if image is None and (mask or labels or maps):
         raise click.UsageError("Overlay options require --image.")

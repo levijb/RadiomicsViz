@@ -43,6 +43,8 @@ def run_server(
             f"refusing to bind to {host}: use the default 127.0.0.1 with SSH port forwarding, "
             "or add --allow-remote"
         )
+    if host not in LOOPBACK and all(source is None for source in (manifest_path, image, dataset, results)):
+        raise ViewerStartError("The desktop file picker requires a loopback host. Choose an explicit viewer source for remote access.")
     from werkzeug.serving import make_server
 
     from radiomicviz.viewer.app import build_app

@@ -91,7 +91,7 @@ function createZoneSelection(canvas) {
       query.set("source_revision", layer.source.revision);
     }
     try {
-      const response = await fetch(layer.url + "?" + query);
+      const response = await viewerFetch(layer.url + "?" + query);
       const data = await response.json();
       if (version !== generation) return;
       showTables(data.tables, data.table?.id);

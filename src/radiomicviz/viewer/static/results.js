@@ -7,8 +7,7 @@
   const regions = get("results-region"), images = get("results-image"), overlays = get("results-overlay");
   const rois = get("results-roi"), independent = get("independent-overlay");
   const refresh = get("results-rescan"), message = get("results-message");
-  const sidebar = get("results-sidebar"), sidebarToggle = get("results-sidebar-toggle");
-  const multi = get("results-multi"), render3d = get("results-3d"), zoom = get("results-zoom");
+  const report = get("results-report");
   const layerStyles = get("results-layer-styles");
   const reports = new Set(["recorded_qc", "summary", "provenance"]);
   const blind = document.body.dataset.blind === "true";
@@ -43,21 +42,8 @@
     if (item.volume.opacity !== opacity) item.volume.opacity = opacity;
   }
 
-  function applyZoom() {
-    const scale = zoom.valueAsNumber;
-    get("results-zoom-value").value = scale.toFixed(2) + "×";
-    nv.scene.pan2Dxyzmm[3] = scale;
-    nv.setScale(scale);
-  }
-
-  function setViewMode(is3D) {
-    multi.setAttribute("aria-pressed", String(!is3D));
-    render3d.setAttribute("aria-pressed", String(is3D));
-    nv.setSliceType(is3D ? nv.sliceTypeRender : nv.sliceTypeMultiplanar);
-  }
-
   async function request(url, options) {
-    const response = await fetch(url, options);
+    const response = await viewerFetch(url, options);
     if (!response.ok) throw new Error((await response.json()).message || "Could not read the artifact.");
     return response;
   }
@@ -74,7 +60,7 @@
   function listFiles() {
     const table = get("results-files").tBodies[0];
     table.replaceChildren();
-    get("results-report").hidden = true;
+    report.hidden = true;
     for (const [scope, files] of [["run", results.artifacts], [region?.id, region?.layers || []]]) {
       for (const file of files) {
         const row = table.insertRow();
@@ -87,15 +73,14 @@
           const open = document.createElement("button");
           open.textContent = file.name;
           open.addEventListener("click", async () => {
-            const output = get("results-report");
-            output.hidden = false;
-            output.textContent = "";
-            output.scrollIntoView({block: "nearest"});
+            report.hidden = false;
+            report.textContent = "";
+            report.scrollIntoView({block: "nearest"});
             try {
               const data = await (await request("/api/results/report/" + scope + "/" + file.id)).json();
-              output.textContent = data.text;
+              if (!report.hidden) report.textContent = data.text;
             } catch (error) {
-              output.textContent = error.message;
+              if (!report.hidden) report.textContent = error.message;
             }
           });
           name.replaceChildren(open);
@@ -123,6 +108,13 @@
       }
     }
   }
+
+  document.addEventListener("viewer-study-stale", () => {
+    renderer.next();
+    picker.setLayer(null);
+    report.textContent = "";
+    report.hidden = true;
+  });
 
   function layerUrl(layer) {
     return "/api/results/" + region.id + "/layer/" + layer.id;
@@ -280,22 +272,6 @@
   rois.addEventListener("change", () => renderVolumes());
   independent.addEventListener("change", () => renderVolumes());
   refresh.addEventListener("click", () => update("refresh"));
-  sidebarToggle.addEventListener("click", () => {
-    sidebar.hidden = !sidebar.hidden;
-    const label = sidebar.hidden ? "Show sidebar" : "Hide sidebar";
-    sidebarToggle.setAttribute("aria-expanded", String(!sidebar.hidden));
-    sidebarToggle.setAttribute("aria-label", label);
-    sidebarToggle.title = label;
-    sidebarToggle.textContent = sidebar.hidden ? "›" : "‹";
-  });
-  multi.addEventListener("click", () => setViewMode(false));
-  render3d.addEventListener("click", () => setViewMode(true));
-  get("results-crosshairs").addEventListener("change", event => {
-    nv.setCrosshairWidth(event.target.checked ? 0.5 : 0);
-  });
-  zoom.addEventListener("input", applyZoom);
-  get("results-zoom-out").addEventListener("click", () => { zoom.stepDown(2); applyZoom(); });
-  get("results-zoom-in").addEventListener("click", () => { zoom.stepUp(2); applyZoom(); });
   layerStyles.addEventListener("input", event => {
     const key = event.target.closest("[data-results-layer]")?.dataset.resultsLayer;
     if (key && displayed.has(key)) {
@@ -333,7 +309,7 @@
   });
   try {
     await nv.attachToCanvas(canvas);
-    setViewMode(false);
+    bindWorkspaceControls(nv);
     nv.onLocationChange = location => {
       const mm = Array.from(location.mm).slice(0, 3).map(value => Number(value.toFixed(3)));
       const readout = get("readout");

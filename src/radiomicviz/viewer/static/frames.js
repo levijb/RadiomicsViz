@@ -58,7 +58,7 @@ function createFrameRenderer(nv, names, readout) {
           if (active.has(key)) return active.get(key);
           let response;
           for (let attempt = 0; attempt < 6 && ticket === generation; attempt++) {
-            response = await fetch(url);
+            response = await viewerFetch(url);
             if (response.ok) break;
             const error = await response.json();
             if (error.error !== "frame_busy" || attempt === 5) throw new Error(error.message);

@@ -36,13 +36,7 @@
   </div>
   {% endif %}
   {% if not published or published.image %}
-  <label {% if published %}hidden{% endif %}>Overlay <select id="overlay" disabled><option value="">None</option></select></label>
-  <p id="relationship" aria-live="polite"></p>
-  <details><summary>Spatial geometry</summary><pre id="geometry"></pre></details>
-  <button id="confirm-space" type="button" hidden>Confirm common physical space for this session</button>
-  <button id="confirm-order" type="button" hidden>Confirm same-order frame correspondence for this session</button>
-  <label id="independent-control" hidden><input id="independent-overlay" type="checkbox"> Inspect overlay independently</label>
-  {% include "frame_controls.html" %}
+  {% include "direct_controls.html" %}
   <div class="canvas-wrap"><canvas id="gl" width="900" height="560"></canvas></div>
   <pre id="readout" class="readout" aria-live="polite"></pre>
   {% endif %}
@@ -52,6 +46,7 @@
 <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>
 <script src="{{ url_for('static', filename='frames.js') }}"></script>
 {% endif %}
+<script src="{{ url_for('static', filename='study.js') }}"></script>
 <script src="{{ url_for('static', filename='direct.js') }}"></script>
 </body>
 </html>

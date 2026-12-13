@@ -209,8 +209,19 @@ produce a nonzero exit code.
 
 ## Viewer
 
-`radiomicviz view` opens a read-only browser dashboard for one output tree: images, region
-masks, voxelwise maps, habitat masks, feature tables, cohort context, QC, and provenance.
+Run `radiomicviz view` on your desktop to start with an empty Multi viewer. Use
+**File → Open results folder…** for a bundle containing `results.json`, or
+**File → Open background image…** for a loose volume. Once a background is open,
+use the same menu to add masks, labels, or maps from any folder and confirm the
+physical-space relationship before displaying them. Open another background or
+results folder from the File menu to switch studies. Results bundles retain
+their recorded regions, habitat rows, and QC.
+The server has one active study. If another tab switches studies, reload the
+old tab when prompted.
+
+The dialogs run on the computer hosting the viewer. Windows uses system file
+dialogs and other desktops use Tk. On a headless host, supply `--results`,
+`--image`, `--dataset`, or `--manifest` directly.
 Install the separate `radiomicsviz` viewer wheel. It never writes to
 `data_root` or `output_root`.
 

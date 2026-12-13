@@ -1,0 +1,27 @@
+"use strict";
+
+const viewerFetch = (() => {
+  const study = document.body.dataset.study;
+  if (!study) return (url, options) => fetch(url, options);
+
+  const studyHeader = "X-RadiomicsViz-Study";
+  const pending = new AbortController();
+  return async (url, options) => {
+    const headers = new Headers(options?.headers);
+    headers.set(studyHeader, study);
+    const response = await fetch(url, {
+      ...options,
+      headers,
+      signal: pending.signal.aborted ? undefined : pending.signal,
+    });
+    if (response.status === 409 && response.headers.get(studyHeader) === "stale") {
+      const {message} = await response.json();
+      pending.abort();
+      document.getElementById("study-status").textContent = message;
+      document.getElementById("file-status").hidden = true;
+      document.dispatchEvent(new Event("viewer-study-stale"));
+      throw new Error(message);
+    }
+    return response;
+  };
+})();

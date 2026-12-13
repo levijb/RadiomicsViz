@@ -24,7 +24,9 @@ OWNED = {
     "viewer/results_index.py", "viewer/zones.py", "viewer/static/results.js", "viewer/static/results.css",
     "viewer/static/zone_selection.js", "viewer/templates/results.html", "viewer/templates/zone_selection.html",
     "viewer/_frames.py", "viewer/static/frames.js", "viewer/templates/frame_controls.html",
-    "viewer/published.py",
+    "viewer/published.py", "viewer/launcher.py", "viewer/desktop_picker.py",
+    "viewer/templates/direct_controls.html", "viewer/static/open.js", "viewer/static/workspace.js",
+    "viewer/static/study.js",
 }
 
 
@@ -131,6 +133,9 @@ def check_installed_wheel(check, fixture=None):
             check_migrations(exe, work, env)
             run([controller, TESTS / "acceptance/browser.py", exe], cwd=work, env=env)
             if check == "viewer-wheel":
+                run([python, "-I", TESTS / "acceptance/desktop_picker.py"], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/open_viewer.py", python], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/study_tabs.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/published_browser.py", exe], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/results_workspace.py", exe, work / "synthetic-results.png"],
                     cwd=work, env=env)
