@@ -7,16 +7,54 @@
   const regions = get("results-region"), images = get("results-image"), overlays = get("results-overlay");
   const rois = get("results-roi"), independent = get("independent-overlay");
   const refresh = get("results-rescan"), message = get("results-message");
+  const sidebar = get("results-sidebar"), sidebarToggle = get("results-sidebar-toggle");
+  const multi = get("results-multi"), render3d = get("results-3d"), zoom = get("results-zoom");
+  const layerStyles = get("results-layer-styles");
   const reports = new Set(["recorded_qc", "summary", "provenance"]);
   const blind = document.body.dataset.blind === "true";
   let results, region;
   const names = new Map();
+  const styles = new Map(Array.from(layerStyles.querySelectorAll("[data-results-layer]"), fieldset => [
+    fieldset.dataset.resultsLayer, {
+      fieldset, visible: fieldset.querySelector("[data-visible]"),
+      opacity: fieldset.querySelector("[data-opacity]"), colormap: fieldset.querySelector("[data-colormap]"),
+      output: fieldset.querySelector("output"),
+    },
+  ]));
+  const defaultColormaps = {image: "gray", mask: "red", labels: "warm", map: "viridis"};
+  let displayed = new Map();
   const nv = new niivue.Niivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
+    backColor: [0, 0, 0, 1], crosshairColor: [1, 0.35, 0.35, 0.85], show3Dcrosshair: true,
   });
   const renderer = createFrameRenderer(nv, names, get("readout"));
-  const nav = createFrameNavigation(nv, () => renderVolumes());
+  const nav = createFrameNavigation(nv, () => renderVolumes(), true);
+
+  function applyLayerStyle(key, item) {
+    const style = styles.get(key);
+    style.fieldset.hidden = !item;
+    style.output.value = Number(style.opacity.value).toFixed(2);
+    if (!item) return;
+    // Keep hidden volumes on the same physical grid and frame as visible volumes.
+    const opacity = style.visible.checked ? Number(style.opacity.value) : 0;
+    const colormap = style.colormap.value || defaultColormaps[item.role];
+    if (item.volume.colormap !== colormap) item.volume.setColormap(colormap);
+    if (item.volume.opacity !== opacity) item.volume.opacity = opacity;
+  }
+
+  function applyZoom() {
+    const scale = zoom.valueAsNumber;
+    get("results-zoom-value").value = scale.toFixed(2) + "×";
+    nv.scene.pan2Dxyzmm[3] = scale;
+    nv.setScale(scale);
+  }
+
+  function setViewMode(is3D) {
+    multi.setAttribute("aria-pressed", String(!is3D));
+    render3d.setAttribute("aria-pressed", String(is3D));
+    nv.setSliceType(is3D ? nv.sliceTypeRender : nv.sliceTypeMultiplanar);
+  }
 
   async function request(url, options) {
     const response = await fetch(url, options);
@@ -52,6 +90,7 @@
             const output = get("results-report");
             output.hidden = false;
             output.textContent = "";
+            output.scrollIntoView({block: "nearest"});
             try {
               const data = await (await request("/api/results/report/" + scope + "/" + file.id)).json();
               output.textContent = data.text;
@@ -89,11 +128,12 @@
     return "/api/results/" + region.id + "/layer/" + layer.id;
   }
 
-  function draw(render, layer, frame, background = null) {
+  async function draw(render, layer, frame, background = null) {
     const query = "?revision=" + layer.revision + (background
       ? "&background=" + background.id + "&source_frame=" + frame + "&source_revision=" + background.revision
       : "&frame=" + frame);
-    return render.load(layer, layerUrl(layer) + query, Boolean(background));
+    const item = await render.load(layer, layerUrl(layer) + query, Boolean(background));
+    return item && {...item, role: layer.role};
   }
 
   async function renderVolumes() {
@@ -113,12 +153,17 @@
     const frame = nav.choose(driver);
     nav.pending();
     const drawn = [];
+    const active = new Map();
     let label;
     try {
       if (driver && driver.availability !== "present") {
         throw new Error(driver.name + " — " + driver.availability);
       }
-      if (driver) drawn.push(await draw(render, driver, frame));
+      if (driver) {
+        const item = await draw(render, driver, frame);
+        drawn.push(item);
+        active.set(driver === image ? "image" : "overlay", item);
+      }
       if (!render.current()) return;
       for (const layer of [!solo && image && roi !== overlay ? roi : null, overlay]) {
         if (!layer) continue;
@@ -142,12 +187,16 @@
         const item = await draw(render, layer, frame, image);
         if (!render.current()) return;
         drawn.push(item);
+        active.set(layer === overlay ? "overlay" : "roi", item);
         if (layer.role === "labels") label = item;
       }
     } catch (error) {
       if (!render.current()) return;
       message.textContent = error.message;
     }
+    if (!render.current()) return;
+    displayed = active;
+    for (const key of styles.keys()) applyLayerStyle(key, displayed.get(key));
     if (!render.commit(drawn)) return;
     if (driver && !drawn.length) nav.failed();
     else nav.display(frame);
@@ -168,8 +217,9 @@
 
   function chooseRois(defaultRoi) {
     const image = region?.layers.find(layer => layer.id === images.value);
-    const choices = image?.sequence ? region.layers.filter(layer => layer.role === "mask" &&
-      !layer.sequence && layer.sources.includes(image.id) && !layer.frame_map && layer.availability === "present") : [];
+    const choices = image ? region.layers.filter(layer => layer.role === "mask" &&
+      !layer.sequence && !layer.frame_map && layer.availability === "present" &&
+      (layer.sources.includes(image.id) || (!image.sequence && !layer.sources.length))) : [];
     options(rois, choices, "None");
     if (defaultRoi && !rois.value && choices.length) rois.value = choices[0].id;
     get("results-roi-control").hidden = !choices.length;
@@ -230,6 +280,29 @@
   rois.addEventListener("change", () => renderVolumes());
   independent.addEventListener("change", () => renderVolumes());
   refresh.addEventListener("click", () => update("refresh"));
+  sidebarToggle.addEventListener("click", () => {
+    sidebar.hidden = !sidebar.hidden;
+    const label = sidebar.hidden ? "Show sidebar" : "Hide sidebar";
+    sidebarToggle.setAttribute("aria-expanded", String(!sidebar.hidden));
+    sidebarToggle.setAttribute("aria-label", label);
+    sidebarToggle.title = label;
+    sidebarToggle.textContent = sidebar.hidden ? "›" : "‹";
+  });
+  multi.addEventListener("click", () => setViewMode(false));
+  render3d.addEventListener("click", () => setViewMode(true));
+  get("results-crosshairs").addEventListener("change", event => {
+    nv.setCrosshairWidth(event.target.checked ? 0.5 : 0);
+  });
+  zoom.addEventListener("input", applyZoom);
+  get("results-zoom-out").addEventListener("click", () => { zoom.stepDown(2); applyZoom(); });
+  get("results-zoom-in").addEventListener("click", () => { zoom.stepUp(2); applyZoom(); });
+  layerStyles.addEventListener("input", event => {
+    const key = event.target.closest("[data-results-layer]")?.dataset.resultsLayer;
+    if (key && displayed.has(key)) {
+      applyLayerStyle(key, displayed.get(key));
+      nv.updateGLVolume();
+    }
+  });
   get("reconnect-submit").addEventListener("click", async (event) => {
     const button = event.currentTarget;
     const lid = get("reconnect-image").value;
@@ -260,11 +333,13 @@
   });
   try {
     await nv.attachToCanvas(canvas);
-    nv.setSliceType(nv.sliceTypeAxial);
+    setViewMode(false);
     nv.onLocationChange = location => {
       const mm = Array.from(location.mm).slice(0, 3).map(value => Number(value.toFixed(3)));
-      get("readout").textContent = ["World (RAS mm) " + mm.join(", "), ...location.values
+      const readout = get("readout");
+      readout.textContent = ["World (RAS mm) " + mm.join(", "), ...location.values
         .filter(sample => names.has(sample.id)).map(sample => names.get(sample.id) + ": " + sample.value)].join(" · ");
+      readout.title = readout.textContent;
     };
     await update("refresh");
   } catch (error) {

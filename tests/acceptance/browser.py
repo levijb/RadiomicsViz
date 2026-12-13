@@ -95,29 +95,25 @@ def observe_renderer(page):
     }""")
 
 
-def click_world(page, world):
+def click_world(page, world, plane="Axial"):
     """Project the known native landmark onto the canvas and click its screen position."""
     page.locator("#gl").scroll_into_view_if_needed()
-    coordinate = page.evaluate("""world => {
+    coordinate = page.evaluate("""([world, plane]) => {
       const viewer = window.nativeAcceptanceViewer;
       const canvas = document.getElementById('gl');
+      const sliceType = viewer["sliceType" + plane];
       const fraction = viewer.mm2frac(world, 0, true);
       viewer.scene.crosshairPos = fraction;
       viewer.drawScene();
       viewer.createOnLocationChange();
-      let best = {distance: Infinity};
-      for (let y = 3; y < canvas.height; y += 3) {
-        for (let x = 3; x < canvas.width; x += 3) {
-          const at = viewer.canvasPos2frac([x, y]);
-          if (!Array.from(at).every(value => value >= 0 && value <= 1)) continue;
-          const distance = Math.hypot(...Array.from(at).slice(0, 3).map((value, i) => value - fraction[i]));
-          if (distance < best.distance) best = {x, y, distance};
-        }
+      const {pos, tileIndex} = viewer.frac2canvasPosWithTile(fraction, sliceType);
+      if (viewer.screenSlices[tileIndex]?.axCorSag !== sliceType) {
+        throw new Error("Unable to locate the landmark in the " + plane + " pane");
       }
-      if (best.distance > 0.02) throw new Error('Unable to locate the physical landmark on canvas');
       const bounds = canvas.getBoundingClientRect();
-      return [bounds.left + best.x / viewer.uiData.dpr, bounds.top + best.y / viewer.uiData.dpr];
-    }""", world)
+      return [bounds.left + pos[0] * bounds.width / canvas.width,
+              bounds.top + pos[1] * bounds.height / canvas.height];
+    }""", [world, plane])
     page.mouse.click(*coordinate)
 
 

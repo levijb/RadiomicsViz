@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import page_at, server
+from browser import click_world, observe_renderer, page_at, server
 from fixtures import snapshot_tree
 from zone_fixtures import (
     ALTERNATE_TABLE, BLOCKED, FEATURE, KEY, PRIMARY_TABLE, SHORT_ID_REASON, alternate_rows, indexed,
@@ -18,6 +18,9 @@ from zone_fixtures import (
 
 
 def click_label(page, x):
+    if page.locator("body.results-viewer").count():
+        click_world(page, (x, 3, 4))
+        return
     # The axial slice is at z=4. The affine is identity and the 9x9 slice is square.
     canvas = page.locator("#gl")
     box = canvas.bounding_box()
@@ -28,6 +31,7 @@ def click_label(page, x):
 
 def setup(page, fixture):
     if fixture.indexed:
+        observe_renderer(page)
         page.locator("#results-region").select_option(label=" / ".join(KEY))
         page.locator("#results-overlay").select_option(label="Fixed k2")
         expect(page.locator("#results-legend")).to_contain_text("2 central_habitat")
@@ -260,6 +264,7 @@ def check_indexed_blind(browser, exe, work):
     for blind in (False, True):
         args = [*fixture.args, "--blind"] if blind else fixture.args
         with server(exe, args, work) as url, page_at(browser, url) as page:
+            observe_renderer(page)
             data = page.evaluate("async () => (await fetch('/api/results')).json()")
             region = next(item for item in data["regions"] if item["layers"])
             key = tuple(region["key"])
@@ -299,6 +304,7 @@ def check_short_id_blind(browser, exe, work):
     for blind in (False, True):
         args = [*fixture.args, "--blind"] if blind else fixture.args
         with server(exe, args, work) as url, page_at(browser, url) as page:
+            observe_renderer(page)
             data = page.evaluate("async () => (await fetch('/api/results')).json()")
             region = next(item for item in data["regions"] if item["layers"])
             key = tuple(region["key"])

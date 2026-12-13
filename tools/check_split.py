@@ -21,7 +21,7 @@ OWNED = {
     "viewer/templates/direct.html", "viewer/static/viewer.js", "viewer/static/viewer.css",
     "viewer/static/direct.js", "viewer/static/vendor/niivue/LICENSE",
     "viewer/static/vendor/niivue/VENDOR.json", "viewer/static/vendor/niivue/niivue.umd.js",
-    "viewer/results_index.py", "viewer/zones.py", "viewer/static/results.js",
+    "viewer/results_index.py", "viewer/zones.py", "viewer/static/results.js", "viewer/static/results.css",
     "viewer/static/zone_selection.js", "viewer/templates/results.html", "viewer/templates/zone_selection.html",
     "viewer/_frames.py", "viewer/static/frames.js", "viewer/templates/frame_controls.html",
     "viewer/published.py",
@@ -132,6 +132,8 @@ def check_installed_wheel(check, fixture=None):
             run([controller, TESTS / "acceptance/browser.py", exe], cwd=work, env=env)
             if check == "viewer-wheel":
                 run([controller, TESTS / "acceptance/published_browser.py", exe], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/results_workspace.py", exe, work / "synthetic-results.png"],
+                    cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)
             run([python, "-m", "pytest", "-q", "-ra", *sorted(TESTS.glob("test_viewer_*.py"))], cwd=work, env=env)
