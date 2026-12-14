@@ -151,7 +151,7 @@ def view(executable, work):
                 page.locator("#results-region").select_option(region["id"])
                 page.locator("#results-image").select_option(label="T1")
                 page.locator("#results-overlay").select_option(label="ROI")
-                expect(page.locator("#readout")).to_contain_text("ROI: ")
+                expect(page.locator("#readout")).to_contain_text("ROI  |  Label: ")
                 for label, world in LANDMARKS.items():
                     click_world(page, list(world))
                     assert_readout(page, world, "ROI", int(label == int(key[-3:])))

@@ -95,30 +95,39 @@ def check_space(base, overlay):
 
 
 def compare_grids(base, overlay):
-    """Compare voxel-center corners and allow small header roundoff in RAS mm."""
-    def corners(grid):
-        indices = np.array(list(product(*[(0, size - 1) for size in grid.geometry.size])))
-        return indices @ grid.affine[:3, :3].T + grid.affine[:3, 3]
-
+    """Classify overlapping grids using RAS voxel centers and header tolerances."""
     def directions(grid):
         basis = grid.affine[:3, :3]
         return basis / np.linalg.norm(basis, axis=0)
 
-    delta = float(np.linalg.norm(corners(base) - corners(overlay), axis=1).max())
+    size = np.array(overlay.geometry.size)
+    indices = np.array(list(product(*[(0, length - 1) for length in size])))
+    origin = overlay.affine[:3, 3] - base.affine[:3, 3]
+    offset = np.rint(np.linalg.solve(base.affine[:3, :3], origin))
+    axes_match = np.allclose(directions(base), directions(overlay), rtol=0, atol=1e-4)
+    spacing_match = np.allclose(base.geometry.spacing, overlay.geometry.spacing, rtol=0, atol=0.001)
+    dimensions_match = base.geometry.size == overlay.geometry.size
+    corners = indices @ (overlay.affine[:3, :3] - base.affine[:3, :3]).T + origin
+    crop_delta = np.linalg.norm(corners - base.affine[:3, :3] @ offset, axis=1).max()
+    crop = (not dimensions_match and axes_match and spacing_match and crop_delta <= 0.005
+            and np.all(offset >= 0) and np.all(offset + size <= base.geometry.size))
+    delta = float(crop_delta if crop else np.linalg.norm(corners, axis=1).max())
     differences = []
-    if base.geometry.size != overlay.geometry.size:
-        differences.append("dimensions")
-    if not np.allclose(base.affine[:3, 3], overlay.affine[:3, 3], rtol=0, atol=0.005):
-        differences.append("origin")
-    if not np.allclose(directions(base), directions(overlay), rtol=0, atol=1e-4):
-        differences.append("orientation")
-    if not np.allclose(base.geometry.spacing, overlay.geometry.spacing, rtol=0, atol=0.001):
-        differences.append("spacing")
-    if delta > 0.005:
-        differences.append("physical corners")
+    if not crop:
+        if not dimensions_match:
+            differences.append("dimensions")
+        if not np.allclose(origin, 0, rtol=0, atol=0.005):
+            differences.append("origin")
+        if not axes_match:
+            differences.append("orientation")
+        if not spacing_match:
+            differences.append("spacing")
+        if delta > 0.005:
+            differences.append("physical corners")
     if "unknown" in (base.units, overlay.units):
-        differences.append("unspecified units")
-    return dict(differences=differences, corner_delta_mm=round(delta, 5))
+        differences.append("unspecified spatial units")
+    return dict(differences=differences, corner_delta_mm=round(delta, 5),
+                crop_offset=[int(value) for value in offset] if crop else None)
 
 
 @dataclass(frozen=True)
@@ -138,14 +147,14 @@ def _file_layers(kind, paths, *, blind, start=1):
     for number, path in enumerate(paths, start=start):
         lid = secrets.token_hex(8)
         title = f"{kind} {number}" if blind else path.name
-        yield FileLayer(lid, kind, path.resolve(), title)
+        yield FileLayer(lid, kind, path, title)
 
 
 def register_direct_files(app, volumes, image, masks, labels, maps, *, blind, cache_mb):
     layers = {
         layer.id: layer
         for kind, paths in (("image", (image,)), ("mask", masks), ("labels", labels), ("map", maps))
-        for layer in _file_layers(kind, paths, blind=blind)
+        for layer in _file_layers(kind, (path.resolve() for path in paths), blind=blind)
     }
     _register_file_routes(app, volumes, layers, cache_mb=cache_mb, base=next(iter(layers.values())))
 
@@ -166,24 +175,29 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
     app.secret_key = secrets.token_bytes(32)
     frames = manual.frames if manual else FrameStore(cache_mb)
 
-    def inspect(layer, *, independent=False):
-        grid, revision = _inspect_source(layer.path)
-        if layer.kind == "image" or independent:
-            return grid, revision, None
-        base_grid, base_revision = _inspect_source(base.path)
+    def pair(grid, revision, source):
+        base_grid, base_revision = source
         check_space(base_grid, grid)
         pair_revision = hashlib.sha256((base_revision + revision).encode("ascii")).hexdigest()
         return grid, pair_revision, base_grid
 
-    def approved(layer, revision, order=False):
+    def inspect(layer, *, independent=False):
+        grid, revision = _inspect_source(layer.path)
+        if layer.kind == "image" or independent:
+            return grid, revision, None
+        return pair(grid, revision, _inspect_source(base.path))
+
+    def order_confirmed(layer, revision):
         if manual:
-            return manual.approved(base.id, layer.id, revision, order)
-        return session.get(layer.id + ("_order" if order else "")) == revision
+            return manual.order_confirmed(base.id, layer.id, revision)
+        return session.get(layer.id) == revision
 
     @app.get("/api/files")
     def files():
         if manual:
             visible = manual.layers.values()
+            requested = set(request.args.getlist("layer"))
+            titles = manual.titles(visible)
         elif base is None:
             selected = layers.get(request.args.get("image"))
             if selected is None:
@@ -191,27 +205,41 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
             visible = (selected,)
         else:
             visible = layers.values()
+
+        source = None
+        source_issue = None
+        if base is not None:
+            try:
+                source = _inspect_source(base.path)
+            except VolumeError as error:
+                source_issue = error
+
         entries = []
         for layer in visible:
             info = dict(id=layer.id, name=layer.name, kind=layer.kind, title=layer.title)
+            entries.append(info)
             if manual:
-                info["title"] = manual.title(layer)
+                info["title"] = titles[layer.id]
                 info["categorical"] = layer.kind == "labels"
+                if layer != base and (base is None or layer.kind == "image" or layer.id not in requested):
+                    continue
             try:
-                grid, standalone_revision = _inspect_source(layer.path)
+                if layer == base and source_issue:
+                    raise source_issue
+                grid, standalone_revision = source if layer == base else _inspect_source(layer.path)
                 info.update(size=grid.geometry.size, affine=grid.affine[:3].tolist(), units=grid.units,
                             **frame_metadata(grid.series), standalone_revision=standalone_revision)
                 revision, driver = standalone_revision, None
                 if layer.kind != "image" and base is not None:
-                    _, revision, driver = inspect(layer)
-                info.update(revision=revision, confirmed=bool(driver and approved(layer, revision)),
-                            same_order=bool(driver and approved(layer, revision, True)),
+                    if source_issue:
+                        raise source_issue
+                    _, revision, driver = pair(grid, revision, source)
+                info.update(revision=revision, same_order=bool(driver and order_confirmed(layer, revision)),
                             can_pair=bool(driver and grid.series and driver.series and driver.frames == grid.frames))
-                if manual and driver:
+                if driver:
                     info["comparison"] = compare_grids(driver, grid)
             except VolumeError as error:
                 info.update(error=error.message)
-            entries.append(info)
         if manual:
             return jsonify(files=entries, background=base.id if base else None, workspace=manual.id)
         return jsonify(entries)
@@ -228,24 +256,19 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
         if request.args.get("revision") != revision:
             return jsonify(message="File geometry changed. Select the layer again to review its geometry."), 409
         if request.method == "POST":
-            order = request.args.get("same_order") == "1"
-            if order:
-                if (driver is None or grid.series is None or driver.series is None or grid.frames != driver.frames
-                        or not approved(layer, revision)):
-                    raise VolumeError("frame", "Confirm common space and use sequences with the same frame count.")
-            if not independent and layer.kind != "image":
-                if manual:
-                    from .launcher import STUDY_HEADER, stale_study
-                    if not manual.approve(request.headers.get(STUDY_HEADER), base.id, lid, revision, order):
-                        return stale_study()
-                else:
-                    session[lid + ("_order" if order else "")] = revision
+            if (request.args.get("same_order") != "1" or driver is None or grid.series is None
+                    or driver.series is None or grid.frames != driver.frames):
+                raise VolumeError("frame", "Use overlapping sequences with the same frame count.")
+            if manual:
+                from .launcher import STUDY_HEADER, stale_study
+
+                if not manual.confirm_order(request.headers.get(STUDY_HEADER), base.id, lid, revision):
+                    return stale_study()
+            else:
+                session[lid] = revision
             return Response(status=204)
-        if driver is not None:
-            if not approved(layer, revision):
-                return jsonify(message="Confirm common physical space for this overlay."), 409
-            if grid.series and not approved(layer, revision, True):
-                raise VolumeError("frame", "Confirm same-order frame correspondence or inspect independently.")
+        if driver is not None and grid.series and not order_confirmed(layer, revision):
+            raise VolumeError("frame", "Confirm same-order frame correspondence or inspect independently.")
         frame = frame_number(request.args.get("frame"), grid.frames)
 
         def validate():
@@ -255,7 +278,8 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
         if grid.series:
             return frames.response(layer.path, lid, grid.series, frame,
                                    discrete=layer.kind in {"mask", "labels"}, validate=validate)
-        kind, payload, _ = volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels")
+        kind, payload, _ = volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels",
+                                         mask=layer.kind == "mask")
         validate()
         if kind == "file":
             return send_file(payload, mimetype="application/octet-stream", conditional=False, max_age=0)

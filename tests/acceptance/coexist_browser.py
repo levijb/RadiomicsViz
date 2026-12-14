@@ -27,8 +27,7 @@ def check_survivor(browser, viewer, work):
         page_at(browser, url) as page,
     ):
         page.get_by_role("combobox", name="Overlay", exact=True).select_option(label="mask · left.nii.gz")
-        page.locator("#confirm-space").click()
-        expect(page.locator("#relationship")).to_have_text("Showing left.nii.gz")
+        expect(page.locator("#relationship")).to_be_empty()
         read_direct(page, 4, 87, "left.nii.gz  1")
     with server(viewer, ["--manifest", manifest, "--verify-integrity"], work) as url, page_at(browser, url) as page:
         check_november(page, report_present=True)

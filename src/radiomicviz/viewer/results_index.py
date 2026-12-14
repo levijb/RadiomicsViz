@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -193,11 +194,11 @@ class Selector:
     source: str
     key: dict[str, str]
 
-    def read(self, index, tables):
+    def read(self, index, tables, generation):
         if (availability := index.availability(self.table)) != "present":
             raise RowLookupError(f"The recorded table is unavailable ({availability}).")
         path = index.path(self.table)
-        table = tables.get(path) if path is not None else None
+        table = tables.get(path, generation=generation) if path is not None else None
         if table is None:
             raise RowLookupError("The recorded table is unavailable.")
         return table.exact_row(tuple(self.key), tuple(self.key.values()))
@@ -445,6 +446,12 @@ def _indexed_text_scrubber(regions, visible_keys):
 def register_results(app, index, volumes, tables, *, blind, cache_mb):
     """Expose only declared, region-scoped artifact IDs through the shared server."""
     frames = FrameStore(cache_mb)
+    generation = 0
+    cache_lock = threading.Lock()
+
+    def cache_generation():
+        with cache_lock:
+            return generation
     visible_keys = {
         rid: tuple("R-" + stable_id(*region.key[:i])[:6] for i in (1, 2, 3)) if blind else region.key
         for rid, region in index.regions.items()
@@ -460,16 +467,25 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
     def inspect(artifact):
         return _inspect_artifact(artifact, index.path(artifact))
 
+    def paired_source(background, expected=None):
+        try:
+            grid, revision = inspect(background)
+        except VolumeError as error:
+            raise VolumeError("source_unavailable", error.message) from error
+        if expected is not None and expected != revision:
+            raise VolumeError("source_unavailable", "Source geometry changed. Refresh files before viewing this frame.")
+        return grid, revision
+
     def paired_frame(rid, artifact, grid, background_id):
         background = region_layers[rid].get(background_id)
         if (background is None or background.role != "image" or
-                index.availability(background) != "present" or
                 artifact.fields["space"] != background.fields["space"] or
                 (artifact.sources and background.id not in artifact.sources)):
             raise VolumeError("space", "The layer has no common declared space with this image.")
-        other, revision = inspect(background)
-        if request.args.get("source_revision", revision) != revision:
-            raise VolumeError("changed", "Source geometry changed. Refresh files before viewing this frame.")
+        availability = index.availability(background)
+        if availability != "present":
+            raise VolumeError("source_unavailable", availability)
+        other, revision = paired_source(background, request.args.get("source_revision"))
         if (grid.series or other.series) and background.id not in artifact.sources:
             raise VolumeError("space", "The overlay has no declared source image for this sequence.")
         if grid.units != other.units or not overlaps(grid, other):
@@ -498,8 +514,11 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
             frame_info = {"frames": artifact.frames, "sources": [stable_id(rid, source) for source in artifact.sources]}
             if availability == "present":
                 try:
-                    grid, revision = inspect(artifact)
+                    path = index.path(artifact)
+                    grid, revision = _inspect_artifact(artifact, path)
                     frame_info.update(frame_metadata(grid.series), revision=revision)
+                    if artifact.role == "image" and not blind:
+                        frame_info["filename"] = path.name
                 except VolumeError as error:
                     availability = error.message
             if mapping := artifact.fields.get("frame_map"):
@@ -518,8 +537,15 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
             "measurement_modalities": [{"id": modality, "name": modality} for modality in sorted(modalities)],
         }
 
-    @app.get("/api/results")
+    @app.route("/api/results", methods=["GET", "POST"])
     def results():
+        nonlocal generation
+        if request.method == "POST":
+            with cache_lock:
+                generation += 1
+                volumes.invalidate(generation)
+                tables.invalidate(generation)
+                frames.invalidate(generation)
         scrub = scrub_for()
         run = {**index.run, "id": scrub(index.run["id"]), "producer": scrub(index.run["producer"])}
         protocol = index.run["protocol"]
@@ -535,6 +561,7 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
 
     @app.get("/api/results/<rid>/layer/<lid>")
     def result_layer(rid, lid):
+        requested_generation = cache_generation()
         artifact = region_layers.get(rid, {}).get(lid)
         if artifact is None or artifact.role not in _VOLUMES:
             return jsonify(message="Unknown volume artifact."), 404
@@ -553,13 +580,17 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
             background, background_revision, _, frame = paired_frame(rid, artifact, grid, background_id)
 
         def validate():
-            if inspect(artifact)[1] != revision or (background and inspect(background)[1] != background_revision):
+            if inspect(artifact)[1] != revision:
                 raise VolumeError("changed", "File geometry changed. Refresh files before viewing this frame.")
+            if background:
+                paired_source(background, background_revision)
 
         if grid.series:
             return frames.response(path, lid, grid.series, frame,
-                                   discrete=artifact.role in {"mask", "labels"}, validate=validate)
-        kind, payload, _ = volumes.layer(path, expected_geometry=grid.geometry, label_map=artifact.role == "labels")
+                                   discrete=artifact.role in {"mask", "labels"}, validate=validate,
+                                   generation=requested_generation)
+        kind, payload, _ = volumes.layer(path, expected_geometry=grid.geometry, label_map=artifact.role == "labels",
+                                         mask=artifact.role == "mask", generation=requested_generation)
         validate()
         return send_file(payload, mimetype="application/octet-stream", conditional=False) if kind == "file" else (
             Response(payload, mimetype="application/octet-stream")
@@ -577,6 +608,7 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
 
     @app.get("/api/results/<rid>/layer/<lid>/zone")
     def result_zone(rid, lid):
+        requested_generation = cache_generation()
         artifact = region_layers.get(rid, {}).get(lid)
         if artifact is None or artifact.role != "labels" or index.availability(artifact) != "present":
             return jsonify(message="The selected label layer is unavailable."), 404
@@ -633,7 +665,7 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
                 raise RowLookupError("Multiple recorded row selectors match the selected key in this table.")
             selector = selectors[0]
             selected_source_frame = selector.key.get("source_frame")
-            return selector.read(index, tables)
+            return selector.read(index, tables, requested_generation)
 
         try:
             selection = scope.select(request.args.get("label"), modality, lookup,

@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urljoin
 
 import nibabel as nib
 import numpy as np
@@ -102,25 +103,107 @@ def pick(page, name):
     page.get_by_role("button", name=name, exact=True).click()
 
 
-def confirm(page, name, text="Grids match."):
+def displayed(page, name):
     panel = layer_panel(page, name)
-    expect(panel.locator(".manual-relationship")).to_contain_text(text)
-    panel.get_by_role("button", name="Confirm aligned space").click()
+    expect(panel.locator(".color-trigger")).to_be_visible()
     return panel
 
 
 def masks(page, name, enabled):
-    menu = page.locator("#manual-masks")
-    if not menu.get_attribute("open") == "":
-        menu.locator("summary").click()
-    label = menu.get_by_role("checkbox", name=name, exact=True)
-    label.set_checked(enabled)
-    menu.locator("summary").click()
+    trigger, menu = page.locator("#manual-masks"), page.locator("#manual-mask-options")
+    if not menu.is_visible():
+        trigger.click()
+    menu.get_by_role("checkbox", name=name, exact=True).set_checked(enabled)
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
 
 
-def read(page, name, value, world):
+def footer(page, *, narrow=False):
+    status = page.locator(".results-status")
+    ras = page.locator("#ras-controls").bounding_box()
+    readout = status.locator(".footer-readouts").evaluate("element => element.getBoundingClientRect().toJSON()")
+    disclaimer = status.locator(".viewer-disclaimer").bounding_box()
+    width = page.viewport_size["width"]
+    assert abs(ras["x"] + ras["width"] / 2 - width / 2) <= 1, ras
+    assert readout["x"] + readout["width"] < (disclaimer if narrow else ras)["x"]
+    if narrow:
+        assert ras["y"] >= max(readout["y"] + readout["height"], disclaimer["y"] + disclaimer["height"])
+        assert ras["x"] >= 0 and ras["x"] + ras["width"] <= width
+    else:
+        assert ras["x"] + ras["width"] < disclaimer["x"]
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    assert page.locator("#gl").bounding_box()["height"] > page.viewport_size["height"] * 0.78
+
+
+def mask_menu(page, *, populated=False):
+    trigger = page.locator("#manual-masks")
+    popup = page.locator("#manual-mask-options")
+    anchors = [trigger, page.get_by_role("button", name="Browse for mask or segmentation"), page.locator("#manual-map")]
+    dimensions = [item.bounding_box() for item in anchors]
+    assert dimensions[0]["height"] == dimensions[1]["height"] == dimensions[2]["height"], dimensions
+    trigger.press("Home")
+    expect(popup).to_be_visible()
+    none = popup.get_by_role("button", name="None", exact=True)
+    expect(none).to_be_visible()
+    expect(none).to_be_focused()
+    assert [item.bounding_box() for item in anchors] == dimensions
+    menu_bounds = popup.bounding_box()
+    assert abs(menu_bounds["x"] - dimensions[0]["x"]) <= 1
+    assert menu_bounds["y"] >= 0 and menu_bounds["y"] + menu_bounds["height"] <= page.viewport_size["height"]
+    if populated:
+        none.press("ArrowDown")
+        expect(popup.get_by_role("checkbox").first).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(trigger).to_be_focused()
+        trigger.click()
+        page.locator("#gl").click(position={"x": 10, "y": 10})
+        expect(popup).to_be_hidden()
+        trigger.click()
+    else:
+        snapshot(page, "empty-mask-menu")
+    none.press("Enter")
+    expect(popup).to_be_hidden()
+    expect(trigger).to_have_text("None")
+    assert [item.bounding_box() for item in anchors] == dimensions
+
+
+def color_bounds(page, panel, count, points):
+    trigger, menu = panel.locator(".color-trigger"), panel.locator(".color-options")
+    trigger.press("Home")
+    options = menu.get_by_role("button")
+    expect(options).to_have_count(count)
+    previews = options.locator("canvas").evaluate_all("canvases => canvases.map(canvas => canvas.toDataURL())")
+    assert len(previews) == count and len(set(previews)) == count
+    expect(options.first).to_be_focused()
+    size = menu.evaluate("menu => [menu.clientHeight, menu.firstElementChild.offsetHeight, menu.scrollHeight]")
+    assert 5 <= size[0] / size[1] <= 8 and size[2] > size[0], size
+    page.keyboard.press("End")
+    expect(options.last).to_be_focused()
+    assert menu.evaluate("menu => menu.scrollTop > 0")
+    page.keyboard.press("Enter")
+    expect(menu).to_be_hidden()
+    last_pixels = sample(page, points)
+    trigger.click()
+    expect(options.last).to_be_focused()
+    assert menu.evaluate("menu => menu.scrollTop > 0")
+    menu.hover()
+    page.mouse.wheel(0, -5000)
+    page.wait_for_function("() => document.querySelector('.color-options:popover-open').scrollTop === 0")
+    page.mouse.wheel(0, 5000)
+    page.wait_for_function("""() => {
+      const menu = document.querySelector(".color-options:popover-open");
+      return menu.scrollTop + menu.clientHeight >= menu.scrollHeight - 1;
+    }""")
+    options.last.click()
+    assert sample(page, points) == last_pixels
+    trigger.press("Home")
+    options.first.click()
+    assert sample(page, points) != last_pixels
+
+
+def read(page, name, value, world, *, quantity="Label"):
     click_world(page, world)
-    expect(page.locator("#readout")).to_contain_text(f"{name}  {value}")
+    expect(page.locator("#readout")).to_contain_text(f"{name}  |  {quantity}: {value}")
 
 
 def ready(page, title):
@@ -154,8 +237,10 @@ def check(python):
                 expect(page.locator("#manual-background")).to_be_disabled()
                 expect(page.get_by_role("button", name="Browse for mask or segmentation")).to_be_disabled()
                 expect(page.locator("#world-go")).to_be_disabled()
+                footer(page)
                 page.get_by_role("button", name="Browse for background").click()
                 ready(page, "T1.nii")
+                mask_menu(page)
                 for axis in "ras":
                     expect(page.locator("#world-" + axis)).to_have_value("0")
                 expect(page.locator("#readout")).to_contain_text("0, 0, 0")
@@ -180,10 +265,13 @@ def check(python):
                 baseline = sample(page, [*points, (-9, -5, 0)])
                 page.get_by_role("button", name="Browse for mask or segmentation").click()
                 for name in ("ROI.nii", "ROI.nii (2)", "Sparse segmentation.nii"):
-                    panel = confirm(page, name)
-                    expect(panel.locator(".manual-relationship")).to_have_text("Showing " + name)
+                    expect(displayed(page, name).locator(".layer-warning, .manual-relationship")).to_have_count(0)
+                mask_menu(page, populated=True)
+                expect(page.locator("#manual-layers fieldset")).to_have_count(0)
+                for name in ("ROI.nii", "ROI.nii (2)", "Sparse segmentation.nii"):
+                    masks(page, name, True)
                 read(page, "ROI.nii", 1, (0, 5, 0))
-                expect(page.locator("#readout")).to_contain_text("ROI.nii (2)  1")
+                expect(page.locator("#readout")).to_contain_text("ROI.nii (2)  |  Label: 1")
                 mask_color = sample(page, [(-6, 5, 0), (6, 5, 0)])
                 assert mask_color[0] != mask_color[1], mask_color
                 first = layer_panel(page, "ROI.nii")
@@ -194,19 +282,23 @@ def check(python):
                 masks(page, "Sparse segmentation.nii", False)
                 expect(page.locator("#manual-layers fieldset")).to_have_count(2)
                 expect(page.locator("#readout")).not_to_contain_text("Sparse segmentation")
-                snapshot(page, "manual-two-masks")
+                footer(page)
+                snapshot(page, "manual-two-masks-footer")
                 masks(page, "Sparse segmentation.nii", True)
                 sparse = layer_panel(page, "Sparse segmentation.nii")
-                expect(sparse.locator(".color-menu summary")).to_contain_text("By label · Atlas")
+                expect(sparse.locator(".color-trigger")).to_contain_text("By label · Atlas")
                 for world, value in zip(points, (2, 17, 1001)):
                     read(page, "Sparse segmentation.nii", value, world)
                 original = sample(page, [*points, (-9, -5, 0)])
                 assert len({tuple(pixel) for pixel in original[:3]}) == 3 and original[3] == baseline[3], original
-                menu = sparse.locator(".color-menu summary")
+                menu = sparse.locator(".color-trigger")
                 menu.press("ArrowDown")
                 expect(sparse.locator(".color-options canvas").first).to_be_visible()
-                sparse.locator(".color-options").evaluate("list => list.scrollIntoView({block: 'center'})")
-                snapshot(page, "manual-color-previews")
+                options = sparse.locator(".color-options button")
+                expect(options).to_have_count(27)
+                assert options.all_text_contents()[3:11] == ["Solid color · " + name for name in
+                    ("Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Magenta")]
+                snapshot(page, "manual-categorical-menu")
                 sparse.get_by_role("button", name="By label · High contrast", exact=True).click()
                 assert sample(page, points) != original[:3]
                 menu.click()
@@ -218,38 +310,58 @@ def check(python):
                 menu.click()
                 sparse.get_by_role("button", name="By label · Atlas", exact=True).click()
                 assert sample(page, points) == original[:3]
+                color_bounds(page, sparse, 27, points)
+                expect(menu).to_contain_text("By label · Atlas")
+                assert sample(page, points) == original[:3]
                 masks(page, "Sparse segmentation.nii", False)
                 print("Two simultaneous masks, independent opacity, categorical pixels, previews, zero transparency and exact original IDs.", flush=True)
 
                 page.get_by_role("button", name="Browse for quantitative map").click()
-                crop = confirm(page, "Cropped map.nii", "dimensions")
-                expect(crop.locator(".manual-relationship")).to_contain_text("Showing")
-                read(page, "Cropped map.nii", 41.25, (4, 0, 0))
-                read(page, "Cropped map.nii", -7.5, (-4, 0, 0))
+                page.get_by_role("button", name="Add file…", exact=True).click()
+                crop = displayed(page, "Cropped map.nii")
+                expect(crop.locator(".layer-warning")).to_have_count(0)
+                crop.get_by_text("Spatial geometry information").click()
+                expect(crop.locator("pre")).to_contain_text("Aligned crop at image voxel offset 8, 8, 11")
+                read(page, "Cropped map.nii", 41.25, (4, 0, 0), quantity="Voxel value")
+                read(page, "Cropped map.nii", -7.5, (-4, 0, 0), quantity="Voxel value")
                 expect(page.locator("#readout")).not_to_contain_text("recorded")
-                page.get_by_role("button", name="Browse for quantitative map").click()
-                integer = confirm(page, "Integer map.nii", "physical corners")
-                expect(integer.locator(".color-menu summary")).to_contain_text("Viridis")
-                read(page, "Integer map.nii", 82, (4, 0, 0))
+                page.get_by_role("button", name="Add folder or file").click()
+                page.get_by_role("button", name="Add file…", exact=True).click()
+                integer = displayed(page, "Integer map.nii")
+                expect(integer.locator(".color-trigger")).to_contain_text("Viridis")
+                read(page, "Integer map.nii", 82, (4, 0, 0), quantity="Voxel value")
                 assert len({tuple(color) for color in sample(page, [(-3, 0, 0), (0, 0, 0), (3, 0, 0)])}) == 3
-                integer.locator(".color-menu summary").click()
-                expect(integer.get_by_role("button", name="Plasma", exact=True).locator("canvas")).to_be_visible()
-                integer.locator(".color-options").evaluate("list => list.scrollIntoView({block: 'center'})")
-                snapshot(page, "manual-quantitative-preview")
-                integer.locator(".color-menu summary").press("Escape")
+                color_before = sample(page, [(-3, 0, 0), (0, 0, 0), (3, 0, 0)])
+                integer.locator(".color-trigger").click()
+                ramps = integer.locator(".color-options button")
+                expect(ramps).to_have_count(12)
+                assert ramps.all_text_contents() == ["Gray", "Green", "Warm", "Viridis", "Plasma", "Inferno",
+                                                    "Red", "Magma", "Cividis", "Turbo", "Cool", "Blue"]
+                data = ramps.locator("canvas").evaluate_all("ramps => ramps.map(ramp => ramp.toDataURL())")
+                assert len(set(data)) == 12
+                snapshot(page, "manual-quantitative-menu")
+                page.keyboard.press("Escape")
+                color_bounds(page, integer, 12, [(-3, 0, 0), (0, 0, 0), (3, 0, 0)])
+                expect(integer.locator(".color-trigger")).to_contain_text("Gray")
+                assert sample(page, [(-3, 0, 0), (0, 0, 0), (3, 0, 0)]) != color_before
+                read(page, "Integer map.nii", 82, (4, 0, 0), quantity="Voxel value")
                 page.locator("#manual-map").select_option(label="Cropped map.nii")
-                expect(crop.locator(".manual-relationship")).to_contain_text("Showing")
+                displayed(page, "Cropped map.nii")
 
                 pick(page, "Open background image…")
                 ready(page, "FLAIR.nii")
                 expect(page.locator("#readout")).to_contain_text("4, 0, 0")
                 masks(page, "ROI.nii", True)
-                expect(layer_panel(page, "ROI.nii").locator(".manual-relationship")).to_contain_text("origin")
-                confirm(page, "ROI.nii", "Overlapping grids differ")
+                shifted = displayed(page, "ROI.nii")
+                expect(shifted.locator(".layer-warning")).to_have_text("Image and mask grids differ. Check alignment visually.")
+                shifted.get_by_text("Spatial geometry information").click()
+                expect(shifted.locator("pre")).to_contain_text("origin, physical corners")
+                read(page, "ROI.nii", 1, (-6, 5, 0))
+                snapshot(page, "manual-overlay-warning")
                 page.locator("#manual-background").select_option(label="T1.nii")
                 ready(page, "T1.nii")
                 expect(layer_panel(page, "ROI.nii").get_by_role("slider")).to_have_value("0.4")
-                expect(layer_panel(page, "ROI.nii (2)").locator(".manual-relationship")).to_contain_text("Showing")
+                expect(displayed(page, "ROI.nii (2)").locator(".layer-warning")).to_have_count(0)
                 expect(page.locator("#manual-map").locator("option:checked")).to_have_text("Cropped map.nii")
                 pick(page, "Add mask / segmentation…")
                 expect(page.locator("#file-status")).to_be_empty()
@@ -260,25 +372,41 @@ def check(python):
 
                 pick(page, "Add mask / segmentation…")
                 for name in ("Header roundoff.nii", "Empty mask.nii", "Single region 255.nii", "Exact labels.nii"):
-                    panel = confirm(page, name)
-                    expect(panel.locator(".manual-relationship")).to_contain_text("Showing")
+                    expect(displayed(page, name).locator(".layer-warning")).to_have_count(0)
                 expect(layer_panel(page, "Empty mask.nii")).to_contain_text("Empty mask")
-                expect(layer_panel(page, "Single region 255.nii").locator(".color-menu summary")).to_contain_text("Solid color")
+                expect(displayed(page, "Single region 255.nii").locator(".color-trigger")).to_contain_text("Solid color")
                 read(page, "Single region 255.nii", 255, (5, 5, 0))
                 read(page, "Exact labels.nii", 2**24, points[0])
+                lid = layer_panel(page, "Header roundoff.nii").get_attribute("data-layer")
+                headers = {"X-RadiomicsViz-Study": page.locator("body").get_attribute("data-study")}
+                geometry = page.request.get(urljoin(page.url, f"/api/files?layer={lid}"), headers=headers).json()
+                revision = next(entry["revision"] for entry in geometry["files"] if entry["id"] == lid)
                 try:
                     patch_origin(roundoff, before=-11.998, after=-10.0)
+                    stale = page.request.get(urljoin(page.url, f"/api/files/{lid}?revision={revision}"), headers=headers)
+                    assert stale.status == 409 and "geometry changed" in stale.json()["message"]
                     masks(page, "Header roundoff.nii", False)
                     masks(page, "Header roundoff.nii", True)
-                    expect(layer_panel(page, "Header roundoff.nii").locator("[data-confirm-space]")).to_be_visible()
-                    expect(layer_panel(page, "Header roundoff.nii")).to_contain_text("origin")
+                    revised = displayed(page, "Header roundoff.nii")
+                    expect(revised.locator(".layer-warning")).to_contain_text("grids differ")
+                    read(page, "Header roundoff.nii", 1, (5, 5, 0))
                 finally:
                     patch_origin(roundoff, before=-10.0, after=-11.998)
+                masks(page, "Header roundoff.nii", False)
+                masks(page, "Header roundoff.nii", True)
+                expect(displayed(page, "Header roundoff.nii").locator(".layer-warning")).to_have_count(0)
+                page.get_by_role("button", name="Hide sidebar").click()
+                footer(page)
+                page.set_viewport_size({"width": 390, "height": 760})
+                footer(page, narrow=True)
+                snapshot(page, "manual-narrow-footer")
+                page.set_viewport_size({"width": 1200, "height": 900})
+                page.get_by_role("button", name="Show sidebar").click()
                 for diagnostic in ("Quantitative map", "disjoint physical extents", "Unsupported labels"):
                     pick(page, "Add mask / segmentation…")
                     expect(page.locator("#file-status")).to_contain_text(diagnostic)
                 expect(page.locator("#image-name")).to_have_text("T1.nii")
-                print("History, distinct approvals, same names, cancel and deduplication. Crop, shift, small corner drift, same-stat edit, disjoint and invalid labels.", flush=True)
+                print("Background history, duplicate names, cancellation and deduplication. Crop, shift, small header drift, stale geometry, disjoint and invalid labels.", flush=True)
 
                 pick(page, "Open background image…")
                 ready(page, "Outside origin.nii")
@@ -289,19 +417,21 @@ def check(python):
                 pick(page, "Open background image…")
                 ready(page, "Cine.nii")
                 pick(page, "Add mask / segmentation…")
-                temporal = confirm(page, "Cine labels.nii")
+                temporal = layer_panel(page, "Cine labels.nii")
                 temporal.get_by_role("button", name="Confirm same-order frames").click()
-                expect(temporal.locator(".manual-relationship")).to_contain_text("Showing")
-                temporal.locator(".color-menu summary").click()
+                displayed(page, "Cine labels.nii")
+                footer(page)
+                expect(page.locator("#results-sidebar #frame-index")).to_be_visible()
+                temporal.locator(".color-trigger").click()
                 expect(temporal.get_by_role("button", name="By label · Atlas", exact=True)).to_be_visible()
-                temporal.locator(".color-menu summary").press("Escape")
+                page.keyboard.press("Escape")
                 read(page, "Cine labels.nii", 2, points[0])
                 first_frame = sample(page, [points[0]])
                 page.locator("#frame-index").fill("1")
-                expect(page.locator("#readout")).to_contain_text("Cine labels.nii  17")
+                expect(page.locator("#readout")).to_contain_text("Cine labels.nii  |  Label: 17")
                 assert sample(page, [points[0]]) != first_frame
                 page.locator("#frame-index").fill("2")
-                expect(page.locator("#readout")).to_contain_text("Cine labels.nii  2")
+                expect(page.locator("#readout")).to_contain_text("Cine labels.nii  |  Label: 2")
                 assert sample(page, [points[0]]) == first_frame
                 pick(page, "Clear workspace")
                 expect(page.locator("#manual-background option")).to_have_count(1)
@@ -310,7 +440,7 @@ def check(python):
                 ready(page, "Cine.nii")
                 expect(page.locator("#manual-mask-options input")).to_have_count(0)
                 expect(page.locator("#manual-map option")).to_have_count(1)
-                print("Out-of-volume navigation, bounded 4D label colors, and cleared file history and approvals.", flush=True)
+                print("Out-of-volume navigation, bounded 4D label colors, and cleared file history and frame confirmations.", flush=True)
             with viewer_process(command, work) as url, page_at(browser, url) as fresh:
                 expect(fresh.locator("#manual-background option")).to_have_count(1)
                 expect(fresh.locator("#manual-mask-options input")).to_have_count(0)

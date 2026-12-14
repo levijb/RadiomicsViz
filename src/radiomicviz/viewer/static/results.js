@@ -8,11 +8,12 @@
   const rois = get("results-roi"), independent = get("independent-overlay");
   const refresh = get("results-rescan"), message = get("results-message");
   const report = get("results-report");
+  let reportSelection = 0;
   const layerStyles = get("results-layer-styles");
   const reports = new Set(["recorded_qc", "summary", "provenance"]);
   const blind = document.body.dataset.blind === "true";
   let results, region;
-  const names = new Map();
+  const readout = createWorkspaceReadout();
   const styles = new Map(Array.from(layerStyles.querySelectorAll("[data-results-layer]"), fieldset => [
     fieldset.dataset.resultsLayer, {
       fieldset, visible: fieldset.querySelector("[data-visible]"),
@@ -20,20 +21,27 @@
       output: fieldset.querySelector("output"),
     },
   ]));
-  let displayed = new Map();
+  let displayed = new Map(), lastView;
   const nv = new niivue.Niivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
-    backColor: [0, 0, 0, 1], crosshairColor: [1, 0.35, 0.35, 0.85], show3Dcrosshair: true,
+    backColor: [0, 0, 0, 1], loadingText: "", crosshairColor: [1, 0, 0, 1],
   });
-  const renderer = createFrameRenderer(nv, names, get("readout"));
+  const renderer = createFrameRenderer(nv, null, null, {
+    loadStarted: () => setViewerLoading(true),
+    displayLayers: readout.setLayers,
+  });
   const nav = createFrameNavigation(nv, () => renderVolumes(), true);
 
   function applyLayerStyle(key, item) {
     const style = styles.get(key);
     style.fieldset.hidden = !item;
     style.output.value = Number(style.opacity.value).toFixed(2);
-    if (!item) return;
+    if (!item) {
+      style.item = null;
+      style.color.replaceChildren();
+      return;
+    }
     // Keep hidden volumes on the same physical grid and frame as visible volumes.
     const opacity = style.visible.checked ? Number(style.opacity.value) : 0;
     const config = colorChoices(nv, item, key === "roi" ? 1 : 0);
@@ -69,10 +77,16 @@
     if (layers.some(layer => layer.id === previous)) select.value = previous;
   }
 
+  function clearReport() {
+    reportSelection++;
+    report.textContent = "";
+    report.hidden = true;
+  }
+
   function listFiles() {
     const table = get("results-files").tBodies[0];
     table.replaceChildren();
-    report.hidden = true;
+    clearReport();
     for (const [scope, files] of [["run", results.artifacts], [region?.id, region?.layers || []]]) {
       for (const file of files) {
         const row = table.insertRow();
@@ -85,14 +99,15 @@
           const open = document.createElement("button");
           open.textContent = file.name;
           open.addEventListener("click", async () => {
+            const selection = ++reportSelection;
             report.hidden = false;
             report.textContent = "";
             report.scrollIntoView({block: "nearest"});
             try {
               const data = await (await request("/api/results/report/" + scope + "/" + file.id)).json();
-              if (!report.hidden) report.textContent = data.text;
+              if (selection === reportSelection) report.textContent = data.text;
             } catch (error) {
-              if (!report.hidden) report.textContent = error.message;
+              if (selection === reportSelection) report.textContent = error.message;
             }
           });
           name.replaceChildren(open);
@@ -124,8 +139,9 @@
   document.addEventListener("viewer-study-stale", () => {
     renderer.next();
     picker.setLayer(null);
-    report.textContent = "";
-    report.hidden = true;
+    clearReport();
+    readout.clear();
+    setViewerLoading(false);
   });
 
   function layerUrl(layer) {
@@ -140,35 +156,55 @@
     return item && {...item, role: layer.role, recorded: layer.labels};
   }
 
-  async function renderVolumes() {
-    const render = renderer.next();
-    picker.setLayer(null);
+  function displayVolumes(render, drawn, active, world = null) {
+    displayed = active;
     get("results-legend").textContent = "";
-    message.textContent = "";
+    for (const key of styles.keys()) applyLayerStyle(key, displayed.get(key));
+    render.commit(drawn, world);
+  }
+
+  function currentPosition() {
+    if (lastView?.driver && nv.volumes.length) {
+      return {driverId: lastView.driver.id, frame: lastView.frame,
+        world: nv.frac2mm(nv.scene.crosshairPos, 0, true)};
+    }
+    return null;
+  }
+
+  async function renderVolumes({rollbackImage = false, fresh = false, position = null, notice = ""} = {}) {
+    const render = renderer.next({fresh});
+    picker.setLayer(null);
+    setViewerNotice(message, notice);
     const layers = region?.layers || [];
     const selectedImage = layers.find(layer => layer.id === images.value);
     const image = selectedImage?.availability === "present" ? selectedImage : null;
     const overlay = layers.find(layer => layer.id === overlays.value);
     const roi = layers.find(layer => layer.id === rois.value);
     const solo = overlay?.sequence && independent.checked;
-    const driver = solo ? overlay : image || overlay;
+    const driver = solo ? overlay : selectedImage ? image : overlay;
     get("independent-control").hidden = !image || !overlay?.sequence;
-    if (selectedImage && !image) message.textContent = selectedImage.name + " — " + selectedImage.availability;
-    const frame = nav.choose(driver);
+    const requestedFrame = nav.choose(driver);
+    const resume = driver && position?.driverId === driver.id;
+    const frame = resume ? Math.min(position.frame, driver.frames - 1) : requestedFrame;
     nav.pending();
     const drawn = [];
     const active = new Map();
+    const issues = notice ? [notice] : [];
     let label;
+
     try {
+      if (selectedImage && !image && !solo) {
+        throw new Error(selectedImage.name + " — " + selectedImage.availability);
+      }
       if (driver && driver.availability !== "present") {
         throw new Error(driver.name + " — " + driver.availability);
       }
       if (driver) {
         const item = await draw(render, driver, frame);
+        if (!render.current()) return;
         drawn.push(item);
         active.set(driver === image ? "image" : "overlay", item);
       }
-      if (!render.current()) return;
       for (const layer of [!solo && image && roi !== overlay ? roi : null, overlay]) {
         if (!layer) continue;
         if (layer === driver) {
@@ -176,48 +212,73 @@
           continue;
         }
         if (layer.availability !== "present") {
-          message.textContent = layer.name + " — " + layer.availability;
+          issues.push(layer.name + " — " + layer.availability);
           continue;
         }
         const mapping = layer.frame_map?.source === image.id ? layer.frame_map.overlay_frame_by_source_frame : null;
         if (mapping && mapping[frame] === null) {
-          message.textContent = "No overlay for this frame.";
+          issues.push("No overlay for this frame.");
           continue;
         }
         if (!mapping && (layer.sequence || layer.frame_map)) {
-          message.textContent = "No declared frame correspondence. Inspect this layer independently.";
+          issues.push("No declared frame correspondence. Inspect this layer independently.");
           continue;
         }
-        const item = await draw(render, layer, frame, image);
-        if (!render.current()) return;
-        drawn.push(item);
-        active.set(layer === overlay ? "overlay" : "roi", item);
-        if (layer.role === "labels") label = item;
+        try {
+          const item = await draw(render, layer, frame, image);
+          if (!render.current()) return;
+          drawn.push(item);
+          active.set(layer === overlay ? "overlay" : "roi", item);
+          if (layer.role === "labels") label = item;
+        } catch (error) {
+          if (!render.current()) return;
+          if (error.code === "source_unavailable") {
+            // A paired request can discover source invalidation after the image request succeeded.
+            drawn.length = 0;
+            active.clear();
+            label = null;
+            throw new Error(image.name + " — " + error.message);
+          }
+          issues.push(layer.name + " — " + error.message);
+        }
       }
     } catch (error) {
       if (!render.current()) return;
-      message.textContent = error.message;
+      const prior = lastView;
+      if (rollbackImage && selectedImage && !drawn.length && prior?.region === region?.id
+          && prior.imageId && prior.imageId !== selectedImage.id) {
+        const previousPosition = currentPosition();
+        images.value = prior.imageId;
+        overlays.value = prior.overlayId;
+        independent.checked = prior.independent;
+        chooseRois(false);
+        rois.value = prior.roiId;
+        // Revalidate the previous image and its layers before restoring them.
+        return renderVolumes({fresh: true, position: previousPosition, notice: error.message});
+      }
+      issues.push(error.message);
+    } finally {
+      if (render.current()) setViewerLoading(false);
     }
-    if (!render.current()) return;
-    displayed = active;
-    for (const key of styles.keys()) applyLayerStyle(key, displayed.get(key));
-    if (!render.commit(drawn)) return;
-    if (driver && !drawn.length) nav.failed();
+
+    setViewerNotice(message, issues.join(" "));
+    displayVolumes(render, drawn, active, resume ? position.world : null);
+    if ((driver || selectedImage) && !drawn.length) nav.failed();
     else nav.display(frame);
-    if (!label) return;
-    const volume = label.volume;
     const source = image && overlay !== driver ? {id: image.id, frame, revision: image.revision} : null;
-    picker.setLayer({viewer: nv, volume, url: layerUrl(overlay) + "/zone", bindings: overlay.bindings,
-      modalities: overlay.measurement_modalities, source});
+    if (label) picker.setLayer({viewer: nv, volume: label.volume, url: layerUrl(overlay) + "/zone",
+      bindings: overlay.bindings, modalities: overlay.measurement_modalities, source});
+    lastView = drawn.length ? {region: region?.id, imageId: active.has("image") ? image.id : "",
+      overlayId: overlays.value, roiId: rois.value, driver, frame, independent: independent.checked} : null;
   }
 
   function chooseRois(defaultRoi) {
-    const image = region?.layers.find(layer => layer.id === images.value);
+    const image = region?.layers.find(layer => layer.id === images.value && layer.availability === "present");
     const choices = image ? region.layers.filter(layer => layer.role === "mask" &&
-      !layer.sequence && !layer.frame_map && layer.availability === "present" &&
+      !layer.sequence && !layer.frame_map && (layer.availability === "present" || layer.id === rois.value) &&
       (layer.sources.includes(image.id) || (!image.sequence && !layer.sources.length))) : [];
     options(rois, choices, "None");
-    if (defaultRoi && !rois.value && choices.length) rois.value = choices[0].id;
+    if (defaultRoi && !rois.value) rois.value = choices.find(layer => layer.availability === "present")?.id || "";
     get("results-roi-control").hidden = !choices.length;
   }
 
@@ -239,27 +300,42 @@
   }
 
   async function update(change) {
-    for (const control of [regions, images, overlays, refresh]) control.disabled = true;
+    const controls = [regions, images, overlays, rois, independent, refresh, get("frame-index")];
+    for (const control of controls) control.disabled = true;
     picker.setLayer(null);
-    message.textContent = "";
+    clearReport();
+    setViewerNotice(message, "");
     get("reconnect-status").textContent = "";
+    const position = currentPosition();
     try {
-      if (change === "refresh") {
+      if (change !== "region") {
+        // Cancel prior render work and stop sampling files while their integrity is being checked.
+        const revalidation = renderer.next();
+        nav.choose(null);
+        nav.pending();
+        displayVolumes(revalidation, [], new Map());
+        lastView = null;
+        setViewerLoading(true);
         const prior = regions.value;
-        results = await (await request("/api/results")).json();
+        const options = change === "refresh" ? {method: "POST"} : undefined;
+        const data = await (await request("/api/results", options)).json();
+        if (!revalidation.current()) return;
+        results = data;
         const run = results.run;
-        get("results-run").textContent = [run.id, run.producer + " " + run.producer_version,
+        const runTitle = get("results-run");
+        runTitle.textContent = runTitle.title = [run.id, run.producer + " " + run.producer_version,
           run.protocol.id + " " + run.protocol.version].join(" · ");
         regions.replaceChildren(...results.regions.map(item => new Option(item.key.join(" / "), item.id)));
         if (results.regions.some(item => item.id === prior)) regions.value = prior;
       }
-      independent.checked = false;
-      chooseRegion();
-      await renderVolumes();
+      if (change !== "refresh") independent.checked = false;
+      chooseRegion(!region || change !== "refresh");
+      await renderVolumes({position: change === "refresh" ? position : null});
     } catch (error) {
-      message.textContent = error.message;
+      setViewerNotice(message, error.message);
+      setViewerLoading(false);
     } finally {
-      for (const control of [regions, images, overlays, refresh]) control.disabled = false;
+      for (const control of controls) control.disabled = false;
     }
   }
 
@@ -267,7 +343,7 @@
   images.addEventListener("change", () => {
     independent.checked = false;
     chooseRois(true);
-    renderVolumes();
+    renderVolumes({rollbackImage: true});
   });
   overlays.addEventListener("change", () => {
     independent.checked = false;
@@ -300,7 +376,7 @@
         method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path}),
       });
       const data = await (await request("/api/results")).json();
-      if (region?.id !== rid) return;
+      if (region?.id !== rid || refresh.disabled) return;
       results = data;
       chooseRegion(false);
       status.textContent = "Source verified and reconnected.";
@@ -314,15 +390,11 @@
   try {
     await nv.attachToCanvas(canvas);
     bindWorkspaceControls(nv);
-    nv.onLocationChange = location => {
-      const mm = Array.from(location.mm).slice(0, 3).map(value => Number(value.toFixed(3)));
-      const readout = get("readout");
-      readout.textContent = ["World (RAS mm) " + mm.join(", "), ...location.values
-        .filter(sample => names.has(sample.id)).map(sample => names.get(sample.id) + ": " + sample.value)].join(" · ");
-      readout.title = readout.textContent;
-    };
-    await update("refresh");
+    nv.onLocationChange = readout.show;
+    await update("initial");
   } catch (error) {
-    message.textContent = error.message;
+    setViewerNotice(message, error.message);
+  } finally {
+    setViewerLoading(false);
   }
 })();

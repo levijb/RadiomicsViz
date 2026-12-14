@@ -326,6 +326,8 @@
     const mm = location.mm || [];
     box.append(el("div", { text: "world (mm, RAS): " + Array.from(mm).slice(0, 3).map((value) => fmt(Number(value))).join(", ") }));
     for (const item of location.values || []) {
+      const volume = state.nv.volumes.find(volume => volume.id === item.id);
+      if (!volume || !voxelInLayer(volume, item.vox)) continue;
       const name = state.readoutNames[item.id] || item.name || "";
       box.append(el("div", { text: name + ": " + fmt(Number(item.value)) }));
     }

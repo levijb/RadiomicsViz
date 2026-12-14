@@ -23,12 +23,14 @@ def physical_affine(image):
     return np.diag([-1, -1, 1, 1]) @ result
 
 
-def assert_readout(page, world, name, value):
+def assert_readout(page, world, name, value, *, quantity="Label"):
     report = page.locator("#readout")
     expected_world = ", ".join(f"{axis:g}" for axis in world)
-    expect(report).to_contain_text(f"World (RAS mm) {expected_world}")
-    expect(report).to_contain_text(name + ": ")
-    matches = re.search(re.escape(name) + r": ([^ ·]+)", report.inner_text())
+    expect(report).to_contain_text(f"World (RAS mm)  {expected_world}")
+    if quantity == "Voxel intensity":
+        report = page.locator("#background-readout")
+    expect(report).to_contain_text(name + "  |  " + quantity + ": ")
+    matches = re.search(re.escape(name) + r"\s+\|\s+" + quantity + r": (\S+)", report.inner_text())
     assert matches and np.isclose(float(matches[1]), value, atol=1e-8, rtol=1e-6), (report.inner_text(), value)
 
 
@@ -106,18 +108,18 @@ def check_browser(exe, bundle, native, inputs, work):
                 payload(name, maps[modality], modality)
                 page.locator("#results-image").select_option(label=modality)
                 page.locator("#results-overlay").select_option(label=name)
-                expect(page.locator("#readout")).to_contain_text(name + ": ")
+                expect(page.locator("#readout")).to_contain_text(name + "  |  Voxel value: ")
                 click_world(page, ras)
                 image_value = original[modality].GetPixel(original[modality].TransformPhysicalPointToIndex(lps))
                 map_value = maps[modality].GetPixel(maps[modality].TransformPhysicalPointToIndex(lps))
-                assert_readout(page, ras, modality, image_value)
-                assert_readout(page, ras, name, map_value)
+                assert_readout(page, ras, layers[modality]["filename"], image_value, quantity="Voxel intensity")
+                assert_readout(page, ras, name, map_value, quantity="Voxel value")
                 print(f"{modality} at RAS {ras}: source {image_value}, cropped {MEAN} {map_value}; served geometry matched.")
 
             page.locator("#results-image").select_option(label="T1")
             payload("ROI", original_roi, "T1")
             page.locator("#results-overlay").select_option(label="ROI")
-            expect(page.locator("#readout")).to_contain_text("ROI: ")
+            expect(page.locator("#readout")).to_contain_text("ROI  |  Label: ")
             click_world(page, ras)
             assert original_roi.GetPixel(original_roi.TransformPhysicalPointToIndex(lps)) == 1
             assert_readout(page, ras, "ROI", 1)

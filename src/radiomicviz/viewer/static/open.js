@@ -22,6 +22,7 @@
     const action = event.target.closest("[data-pick]");
     if (!action || action.disabled) return;
     if (menu.contains(action)) summary.focus();
+    action.closest("[popover]")?.hidePopover();
     open(action.dataset.pick);
   });
   document.addEventListener("viewer-background", event => open("background", {id: event.detail}));
@@ -31,7 +32,7 @@
     menu.open = false;
     pending = true;
     summary.setAttribute("aria-disabled", "true");
-    status.textContent = ["clear", "background"].includes(role) ? "" : "Choose in the file dialog on the viewer computer.";
+    setViewerNotice(status, ["clear", "background"].includes(role) ? "" : "Choose in the file dialog on the viewer computer.");
     try {
       const options = {method: "POST"};
       if (body) {
@@ -46,6 +47,9 @@
           const workspace = sessionStorage.getItem("rvz-manual-active");
           if (workspace) sessionStorage.removeItem("rvz-manual-" + workspace);
           sessionStorage.removeItem("rvz-manual-active");
+        } else {
+          setViewerNotice(status, "");
+          setViewerLoading(true);
         }
         window.location.replace("/");
         return;
@@ -53,9 +57,9 @@
       if (data.added) {
         document.dispatchEvent(new CustomEvent("viewer-layers-added", {detail: data}));
       }
-      status.textContent = "";
+      setViewerNotice(status, data.message || "");
     } catch (error) {
-      status.textContent = error.message;
+      setViewerNotice(status, error.message);
     } finally {
       document.dispatchEvent(new Event("viewer-dialog-finished"));
       pending = false;

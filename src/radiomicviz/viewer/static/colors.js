@@ -10,13 +10,25 @@ const seriesAddressSpace = seriesLevels ** 3;
 const minSeriesLabel = -32768;
 const maxSeriesLabel = 65535;
 const solids = [
-  ["coral", "Coral", [245, 112, 96]], ["cyan", "Cyan", [53, 213, 218]],
-  ["amber", "Amber", [255, 191, 82]], ["violet", "Violet", [184, 144, 250]],
-  ["mint", "Mint", [98, 224, 151]], ["rose", "Rose", [240, 121, 184]],
-  ["blue", "Blue", [106, 161, 255]],
+  ["red", "Red", [232, 57, 61]], ["orange", "Orange", [245, 132, 35]],
+  ["yellow", "Yellow", [249, 220, 48]], ["green", "Green", [57, 191, 93]],
+  ["cyan", "Cyan", [53, 213, 218]], ["blue", "Blue", [106, 161, 255]],
+  ["purple", "Purple", [141, 76, 224]], ["magenta", "Magenta", [222, 58, 197]],
+  ["coral", "Coral", [245, 112, 96]], ["amber", "Amber", [255, 191, 82]],
+  ["violet", "Violet", [184, 144, 250]], ["mint", "Mint", [98, 224, 151]],
+  ["rose", "Rose", [240, 121, 184]], ["white", "White", [255, 255, 255]],
+  ["black", "Black", [0, 0, 0]], ["lime", "Lime", [177, 231, 54]],
+  ["teal", "Teal", [15, 142, 147]], ["navy", "Navy", [32, 55, 131]],
+  ["indigo", "Indigo", [84, 83, 182]], ["maroon", "Maroon", [129, 37, 59]],
+  ["olive", "Olive", [138, 140, 50]], ["pink", "Pink", [250, 174, 218]],
+  ["brown", "Brown", [153, 96, 64]], ["silver", "Silver", [182, 193, 206]],
 ];
+const initialSolidIds = ["coral", "cyan", "amber", "violet", "mint", "rose", "blue"];
+const solidDefaults = [...initialSolidIds, ...solids.map(([id]) => id).filter(id => !initialSolidIds.includes(id))];
+const atlasColors = [[245, 112, 96], [53, 213, 218], [255, 191, 82], [184, 144, 250],
+  [98, 224, 151], [240, 121, 184], [106, 161, 255]];
 const categories = [
-  ["atlas", "Atlas", solids.map(([, , rgb]) => rgb), {offset: 36, step: 4, stride: 7919, start: 21409}],
+  ["atlas", "Atlas", atlasColors, {offset: 36, step: 4, stride: 7919, start: 21409}],
   ["contrast", "High contrast", [[37, 198, 255], [252, 122, 36], [220, 108, 253], [235, 234, 81], [32, 220, 130], [245, 111, 135]],
     {offset: 11, step: 5, stride: 18373, start: 57618}],
   ["pastel", "Pastel", [[117, 219, 196], [244, 170, 165], [196, 184, 255], [250, 218, 138], [147, 195, 250], [245, 176, 217]],
@@ -26,7 +38,8 @@ const categories = [
 }));
 const ramps = [
   ["gray", "Gray"], ["green", "Green"], ["warm", "Warm"], ["viridis", "Viridis"],
-  ["plasma", "Plasma"], ["inferno", "Inferno"], ["red", "Red"],
+  ["plasma", "Plasma"], ["inferno", "Inferno"], ["red", "Red"], ["magma", "Magma"],
+  ["cividis", "Cividis"], ["turbo", "Turbo"], ["cool", "Cool"], ["blue", "Blue"],
 ];
 function cubeCoordinates(index, levels) {
   return [index % levels, Math.floor(index / levels) % levels, Math.floor(index / (levels * levels))];
@@ -135,7 +148,7 @@ function colorChoices(nv, item, ordinal = 0) {
       ...option, preview: info.ordered.slice(0, 5).map((id, rank) => labelColor(info, option, id, rank)),
     }));
     const preferred = !info.overflow && (info.sequence || info.ordered.length > 1)
-      ? categorical[0] : single[ordinal % solids.length];
+      ? categorical[0] : single.find(option => option.id === "solid-" + solidDefaults[ordinal % solidDefaults.length]);
     return {
       choices: [...categorical, ...single],
       fallback: preferred.id,
@@ -177,17 +190,26 @@ function paintPreview(option) {
   return preview;
 }
 
+let nextColorMenu = 0;
+
 function colorMenu(host, title, config, selected, choose) {
-  const menu = document.createElement("details");
-  const summary = document.createElement("summary");
+  const menu = document.createElement("div");
+  const trigger = document.createElement("button");
   const list = document.createElement("div");
   menu.className = "color-menu";
-  list.className = "color-options";
-  summary.setAttribute("aria-label", title + " color");
+  trigger.type = "button";
+  trigger.className = "select-trigger color-trigger";
+  list.className = "viewer-popup color-options";
+  list.id = "layer-colors-" + ++nextColorMenu;
+  list.setAttribute("popover", "auto");
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", title + " colors");
+  trigger.setAttribute("popovertarget", list.id);
+
   function show(value) {
     const option = config.choices.find(choice => choice.id === value);
-    summary.replaceChildren(paintPreview(option), document.createTextNode(option.name));
-    summary.setAttribute("aria-label", title + " color: " + option.name);
+    trigger.replaceChildren(paintPreview(option), document.createTextNode(option.name));
+    trigger.setAttribute("aria-label", title + " color: " + option.name);
     for (const button of list.children) button.setAttribute("aria-pressed", String(button.value === value));
   }
   for (const option of config.choices) {
@@ -198,27 +220,13 @@ function colorMenu(host, title, config, selected, choose) {
     button.addEventListener("click", () => {
       choose(option.id);
       show(option.id);
-      menu.open = false;
-      summary.focus();
+      list.hidePopover();
+      trigger.focus();
     });
     list.append(button);
   }
-  menu.addEventListener("keydown", event => {
-    if (event.key === "Escape" && menu.open) {
-      event.stopPropagation();
-      menu.open = false;
-      summary.focus();
-    }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
-    menu.open = true;
-    const options = [...list.children];
-    const current = options.indexOf(document.activeElement);
-    const next = {Home: 0, End: options.length - 1, ArrowDown: (current + 1) % options.length,
-      ArrowUp: current <= 0 ? options.length - 1 : current - 1}[event.key];
-    options[next].focus();
-  });
-  menu.append(summary, list);
+  menu.append(trigger, list);
+  bindViewerPopup(trigger, list, () => list.querySelector('[aria-pressed="true"]'));
   show(selected);
   host.replaceChildren(menu);
   if (config.notice) {

@@ -263,6 +263,7 @@ def build_app(
             version=__version__,
             desktop_study=desktop_study,
             source="manual" if manual else "loose" if direct else "results",
+            background=background,
         )
 
     @app.get("/favicon.ico")
@@ -624,7 +625,8 @@ def build_app(
     def api_layer(rid: str, lid: str):
         region = region_or_404(rid)
         layer = layer_or_404(region, lid)
-        kind, payload, _geometry = volumes.layer(layer["path"])
+        mask = layer["kind"] in {"region_mask", "habitat_mask_cropped", "habitat_mask_source_grid"}
+        kind, payload, _geometry = volumes.layer(layer["path"], mask=mask)
         if kind == "file":
             return send_file(payload, mimetype="application/octet-stream", conditional=False, max_age=0)
         return Response(payload, mimetype="application/octet-stream")

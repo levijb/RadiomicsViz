@@ -1,7 +1,7 @@
 """Sample categorical colors from the installed viewer's rendered Chromium canvas."""
 
-import argparse
 import json
+import sys
 import tempfile
 from pathlib import Path
 
@@ -11,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser import click_world, page_at, viewer_process
 from fixtures import snapshot_tree
-from manual_workspace import confirm, masks, pick, ready, sample
+from manual_workspace import displayed, masks, pick, ready, sample
 from open_viewer import PICKER_DRIVER, layer_panel
 
 
@@ -71,7 +71,7 @@ def inputs(root):
 
 
 def choose_color(panel, name):
-    panel.locator(".color-menu summary").click()
+    panel.locator(".color-trigger").click()
     panel.get_by_role("button", name=name, exact=True).click()
 
 
@@ -90,7 +90,7 @@ def swatches(canvas, count):
 
 def verify_previews(page, panel, points):
     count = min(len(points), 5)
-    preview = swatches(panel.locator(".color-menu summary canvas"), count)
+    preview = swatches(panel.locator(".color-trigger canvas"), count)
     legend = [swatches(chip, 1)[0] for chip in panel.locator(".label-chip canvas").all()[:count]]
     assert preview == legend, (preview, legend)
     opacity = panel.get_by_role("slider")
@@ -110,8 +110,9 @@ def original_readouts(page, name, points, labels):
     readout = page.locator("#readout")
     for point, label in zip(points, labels):
         click_world(page, point)
-        expect(readout).to_contain_text(f"{name}  {label}")
-        assert f"{name}  {label}" in readout.text_content().splitlines()
+        line = f"{name}  |  Label: {label}"
+        expect(readout).to_contain_text(line)
+        assert line in readout.text_content().splitlines()
 
 
 def frame(page, index):
@@ -119,11 +120,11 @@ def frame(page, index):
     expect(page.locator("#frame-position")).to_have_text(f"{index + 1} / 3")
 
 
-def verify_colors(page, name, sample_points, labels, uncovered, baseline, *, sequence=False):
+def verify_colors(page, name, sample_points, labels, uncovered, *, sequence=False):
     panel = layer_panel(page, name)
     pair_points = sample_points if sequence else [sample_points[label - 1] for label in labels]
     solid = "Solid color · Coral"
-    expect(panel.locator(".color-menu summary")).to_contain_text("By label · Atlas")
+    expect(panel.locator(".color-trigger")).to_contain_text("By label · Atlas")
     for palette in PALETTES:
         if palette != "Atlas":
             choose_color(panel, "By label · " + palette)
@@ -131,11 +132,6 @@ def verify_colors(page, name, sample_points, labels, uncovered, baseline, *, seq
         before = rgb_samples(page, [*sample_points, ZERO])
         pair = before[:2] if sequence else [before[label - 1] for label in labels]
         print(f"{name} {palette} {labels}: {pair}", flush=True)
-        if baseline:
-            if palette == "Atlas" or labels == (264, 1024):
-                assert pair[0] == pair[1], pair
-            continue
-
         assert len(set(before[:-1])) == len(sample_points), (palette, before)
         assert before[-1] == uncovered, (palette, before[-1], uncovered)
         verify_previews(page, panel, sample_points)
@@ -153,12 +149,11 @@ def verify_colors(page, name, sample_points, labels, uncovered, baseline, *, seq
             original_readouts(page, name, pair_points, labels)
             assert rgb_samples(page, [*pair_points, ZERO]) == before
             frame(page, 0)
-    if not baseline:
-        print(f"Verified readouts, matching preview and legend pixels, transparency and solid override for {name}.",
-              flush=True)
+    print(f"Verified readouts, matching preview and legend pixels, transparency and solid override for {name}.",
+          flush=True)
 
 
-def check(python, baseline=False):
+def check(python):
     with tempfile.TemporaryDirectory(prefix="rvz-palette-") as temp, sync_playwright() as pw:
         work = Path(temp)
         data = work / "synthetic"
@@ -172,58 +167,52 @@ def check(python, baseline=False):
                 pick(page, "Open background image…")
                 ready(page, "Uniform.nii")
                 background = uncovered_pixel(page)
-                if not baseline:
-                    assert page.evaluate("""() => categories.every(option => {
-                      const assigned = new Set();
-                      for (let id = minSeriesLabel; id <= maxSeriesLabel; id++) {
-                        assigned.add(sequenceColor(option.series, id).join(","));
-                      }
-                      return assigned.size === maxSeriesLabel - minSeriesLabel + 1
-                        && new Set(option.ranks.map(rgb => rgb.join(","))).size === maxColorSlots;
-                    })"""), "Each palette must be unique throughout its supported domain"
+                assert page.evaluate("""() => categories.every(option => {
+                  const assigned = new Set();
+                  for (let id = minSeriesLabel; id <= maxSeriesLabel; id++) {
+                    assigned.add(sequenceColor(option.series, id).join(","));
+                  }
+                  return assigned.size === maxSeriesLabel - minSeriesLabel + 1
+                    && new Set(option.ranks.map(rgb => rgb.join(","))).size === maxColorSlots;
+                })"""), "Each palette must be unique throughout its supported domain"
                 pick(page, "Add mask / segmentation…")
                 name = "Labels 1-66.nii"
-                expect(confirm(page, name).locator(".manual-relationship")).to_have_text("Showing " + name)
-                verify_colors(page, name, GRID, (45, 66), background, baseline)
+                displayed(page, name)
+                verify_colors(page, name, GRID, (45, 66), background)
                 pick(page, "Open background image…")
                 ready(page, "Uniform sequence.nii")
                 background = uncovered_pixel(page)
                 for labels in ((13, 16), (264, 1024)):
                     name = f"Pair {labels[0]}-{labels[1]}.nii"
                     pick(page, "Add mask / segmentation…")
-                    panel = confirm(page, name)
+                    panel = layer_panel(page, name)
                     panel.get_by_role("button", name="Confirm same-order frames").click()
-                    expect(panel.locator(".manual-relationship")).to_have_text("Showing " + name)
-                    verify_colors(page, name, PAIR, labels, background, baseline, sequence=True)
+                    displayed(page, name)
+                    verify_colors(page, name, PAIR, labels, background, sequence=True)
                     masks(page, name, False)
-                if not baseline:
-                    page.locator("#manual-background").select_option(label="Uniform.nii")
-                    ready(page, "Uniform.nii")
-                    masks(page, "Labels 1-66.nii", False)
-                    pick(page, "Add mask / segmentation…")
-                    name = "Labels at capacity.nii"
-                    expect(confirm(page, name).locator(".manual-relationship")).to_have_text("Showing " + name)
-                    original_readouts(page, name, LIMIT_POINTS, LIMIT_LABELS)
-                    pixels = rgb_samples(page, [*LIMIT_POINTS, ZERO])
-                    assert len(set(pixels[:-1])) == len(LIMIT_POINTS) and pixels[-1] == background, pixels
-                    masks(page, name, False)
-                    pick(page, "Add mask / segmentation…")
-                    panel = confirm(page, "Labels beyond capacity.nii")
-                    expect(panel.locator(".color-notice")).to_contain_text(f"{CAPACITY:,} foreground IDs")
-                    expect(panel.locator(".color-menu summary")).to_contain_text("Solid color")
-                    expect(page.locator("#readout")).to_contain_text("Uniform.nii")
-                    world = (0, 0, SHAPE[2] - 1 - CENTER[2])
-                    original_readouts(page, "Labels beyond capacity.nii", [world], [CAPACITY + 1])
-                    print("Full capacity preserved distinct colors and transparency. Overflow visibly used solid color.",
-                          flush=True)
+                page.locator("#manual-background").select_option(label="Uniform.nii")
+                ready(page, "Uniform.nii")
+                masks(page, "Labels 1-66.nii", False)
+                pick(page, "Add mask / segmentation…")
+                name = "Labels at capacity.nii"
+                displayed(page, name)
+                original_readouts(page, name, LIMIT_POINTS, LIMIT_LABELS)
+                pixels = rgb_samples(page, [*LIMIT_POINTS, ZERO])
+                assert len(set(pixels[:-1])) == len(LIMIT_POINTS) and pixels[-1] == background, pixels
+                masks(page, name, False)
+                pick(page, "Add mask / segmentation…")
+                panel = displayed(page, "Labels beyond capacity.nii")
+                expect(panel.locator(".color-notice")).to_contain_text(f"{CAPACITY:,} foreground IDs")
+                expect(panel.locator(".color-trigger")).to_contain_text("Solid color")
+                expect(page.locator("#background-readout")).to_contain_text("Uniform.nii")
+                world = (0, 0, SHAPE[2] - 1 - CENTER[2])
+                original_readouts(page, "Labels beyond capacity.nii", [world], [CAPACITY + 1])
+                print("Full capacity preserved distinct colors and transparency. Overflow visibly used solid color.",
+                      flush=True)
         finally:
             browser.close()
         assert snapshot_tree(data) == original
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("python", type=Path, help="Python from the installed viewer environment.")
-    parser.add_argument("--baseline", action="store_true", help="Reproduce the collisions on the earlier wheel.")
-    args = parser.parse_args()
-    check(args.python.resolve(strict=True), baseline=args.baseline)
+    check(Path(sys.argv[1]).resolve(strict=True))

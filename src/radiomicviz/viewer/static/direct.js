@@ -14,7 +14,7 @@
     }));
     if (!dataset.dataset.image) return;
   }
-  const chooser = get("overlay"), confirm = get("confirm-space"), message = get("relationship");
+  const chooser = get("overlay"), message = get("relationship");
   const workspace = document.body.classList.contains("loose-viewer");
   const order = get("confirm-order"), independent = get("independent-overlay");
   async function checked(url, options) {
@@ -43,16 +43,17 @@
     await nv.attachToCanvas(get("gl"));
     if (workspace) bindWorkspaceControls(nv);
     else nv.setSliceType(nv.sliceTypeAxial);
-    const names = new Map();
+    const displayed = new Map();
     nv.onLocationChange = (location) => {
       const mm = Array.from(location.mm).slice(0, 3).map(n => Number(n.toFixed(3)));
       const rows = ["World (RAS mm)  " + mm.join(", ")];
       for (const sample of location.values) {
-        if (names.has(sample.id)) rows.push(names.get(sample.id) + "  " + sample.value);
+        const layer = displayed.get(sample.id);
+        if (layer && voxelInLayer(layer.volume, sample.vox)) rows.push(layer.name + "  " + sample.value);
       }
       get("readout").textContent = rows.join("\n");
     };
-    const renderer = createFrameRenderer(nv, names, get("readout"));
+    const renderer = createFrameRenderer(nv, displayed, get("readout"));
     const nav = createFrameNavigation(nv, () => select(), Boolean(dataset) || workspace);
     const url = (layer, frame = 0, solo = false) => "/api/files/" + layer.id + "?revision="
       + (solo ? layer.standalone_revision : layer.revision) + "&frame=" + frame + (solo ? "&independent=1" : "");
@@ -61,10 +62,9 @@
       for (const layer of layers) chooser.add(new Option(layer.kind + " · " + layer.title, layer.id));
     }
     addOptions(overlays);
-    async function select(approval, initialEntries) {
+    async function select(confirmOrder, initialEntries) {
       const render = renderer.next();
-      const approvedRevision = approval ? offeredRevision : null;
-      confirm.hidden = true;
+      const confirmedRevision = confirmOrder ? offeredRevision : null;
       order.hidden = true;
       offeredRevision = null;
       const drawn = [];
@@ -75,8 +75,10 @@
         const layer = currentOverlays.find(item => item.id === chooser.value);
         const solo = layer?.sequence && independent.checked;
         get("independent-control").hidden = !layer?.sequence;
-        get("geometry").textContent = [currentBase, ...(layer ? [layer] : [])].map(geometry).join("\n\n");
+        get("geometry").textContent = [currentBase, ...(layer ? [layer] : [])].map(geometry).join("\n\n")
+          + (layer ? gridDetails(layer) : "");
         message.textContent = "";
+        message.classList.remove("warn-text");
         const driver = solo ? layer : currentBase;
         frame = nav.choose(driver);
         nav.pending();
@@ -88,25 +90,24 @@
         } else if (layer?.error) {
           message.textContent = "Overlay unavailable — " + layer.error;
         } else if (layer) {
-          if (approvedRevision === layer.revision) {
-            await checked(url(layer) + (approval === "order" ? "&same_order=1" : ""), {method: "POST"});
+          if (confirmedRevision === layer.revision) {
+            await checked(url(layer) + "&same_order=1", {method: "POST"});
             if (!render.current()) return;
-            if (approval === "space") layer.confirmed = true;
-            if (approval === "order") layer.same_order = true;
+            layer.same_order = true;
           }
           offeredRevision = layer.revision;
-          if (!layer.confirmed) {
-            message.textContent = "Common physical space is uncertain. Compare the spatial geometry before confirming.";
-            confirm.hidden = false;
-          } else if (layer.sequence && !layer.same_order) {
-            message.textContent = layer.can_pair
+          const warning = gridWarning(layer);
+          message.classList.toggle("warn-text", Boolean(warning));
+          if (layer.sequence && !layer.same_order) {
+            const frames = layer.can_pair
               ? "No confirmed frame correspondence. Inspect the overlay independently or confirm same-order correspondence."
               : "No confirmed frame correspondence. Inspect the overlay independently.";
+            message.textContent = [warning, frames].filter(Boolean).join(" ");
             order.hidden = !layer.can_pair;
           } else {
             drawn.push(await render.load(layer, url(layer, layer.sequence ? frame : 0), true));
             if (!render.current()) return;
-            message.textContent = "Showing " + layer.title;
+            message.textContent = warning;
           }
         }
         if (render.commit(drawn)) nav.display(frame);
@@ -115,6 +116,7 @@
         render.commit(drawn);
         if (drawn.length) nav.display(frame);
         else nav.failed();
+        message.classList.remove("warn-text");
         message.textContent = error.message;
       }
     }
@@ -124,8 +126,7 @@
     }
     chooser.addEventListener("change", changeOverlay);
     independent.addEventListener("change", () => select());
-    confirm.addEventListener("click", () => select("space"));
-    order.addEventListener("click", () => select("order"));
+    order.addEventListener("click", () => select(true));
     await select(null, entries);
     chooser.disabled = false;
     document.addEventListener("viewer-layers-added", event => {

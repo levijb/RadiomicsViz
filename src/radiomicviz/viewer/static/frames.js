@@ -1,8 +1,8 @@
 "use strict";
 
 function createFrameNavigation(nv, onFrame, worldFor3D = false) {
-  const element = document.getElementById("frame-controls");
-  const sliderControls = document.getElementById("frame-slider-controls");
+  const sliderControls = document.getElementById("frame-controls");
+  const ras = document.getElementById("ras-controls");
   const slider = document.getElementById("frame-index");
   const position = document.getElementById("frame-position");
   const go = document.getElementById("world-go");
@@ -50,11 +50,12 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       if (driver?.id !== layer?.id || driver?.revision !== layer?.revision) slider.value = "0";
       driver = layer;
       slider.max = String((driver?.frames || 1) - 1);
-      element.hidden = !driver?.sequence && !worldFor3D;
       sliderControls.hidden = !driver?.sequence;
+      ras.hidden = !driver?.sequence && !worldFor3D;
       return Number(slider.value);
     },
     display(frame) {
+      slider.value = String(frame);
       const time = driver?.time;
       const timing = time ? " · " + Number((time.origin + frame * time.step).toPrecision(8)) + " " + time.unit : "";
       position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + timing : "";
@@ -74,26 +75,56 @@ function insideVolume(fraction) {
   return Array.from(fraction).slice(0, 3).every(value => value >= 0 && value <= 1);
 }
 
-function createFrameRenderer(nv, names, readout) {
+function voxelInLayer(volume, voxel) {
+  return voxel.every((value, axis) => value >= 0 && value < volume.dimsRAS[axis + 1]);
+}
+
+function gridDetails(layer) {
+  const comparison = layer.comparison;
+  if (!comparison) return "";
+  const {differences, corner_delta_mm, crop_offset} = comparison;
+  const lines = [];
+  if (crop_offset) lines.push("Aligned crop at image voxel offset " + crop_offset.join(", ") + ".");
+  if (differences.length) lines.push("Grid differences: " + differences.join(", ") + ".");
+  if (crop_offset || differences.length) lines.push("Maximum corner difference: " + corner_delta_mm + " mm.");
+  return lines.length ? "\n\n" + lines.join("\n") : "";
+}
+
+function gridWarning(layer, classification) {
+  const differences = layer.comparison?.differences || [];
+  if (!differences.length) return "";
+  const type = layer.kind === "map" ? "quantitative map"
+    : layer.kind === "mask" || (classification && !classification.sequence && classification.ordered.length <= 1)
+      ? "mask" : "segmentation";
+  const grids = differences.some(name => name !== "unspecified spatial units")
+    ? "Image and " + type + " grids differ. " : "";
+  const units = differences.includes("unspecified spatial units") ? "Spatial units are unspecified. " : "";
+  return grids + units + "Check alignment visually.";
+}
+
+function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers} = {}) {
   const colors = {image: "gray", mask: "red", labels: "warm", map: "viridis"};
   let generation = 0;
   let active = new Map();
   let backgroundId;
   return {
-    next() {
+    next({fresh = false} = {}) {
       const ticket = ++generation;
       return {
         current: () => ticket === generation,
         async load(layer, url, background) {
           if (ticket !== generation) return null;
           const key = url + "|overlay=" + background;
-          if (active.has(key)) return active.get(key);
+          if (!fresh && active.has(key)) return active.get(key);
+          loadStarted?.(layer);
           let response;
           for (let attempt = 0; attempt < 6 && ticket === generation; attempt++) {
             response = await viewerFetch(url);
             if (response.ok) break;
             const error = await response.json();
-            if (error.error !== "frame_busy" || attempt === 5) throw new Error(error.message);
+            if (error.error !== "frame_busy" || attempt === 5) {
+              throw Object.assign(new Error(error.message), {code: error.error});
+            }
             await new Promise(resolve => setTimeout(resolve, 40 * (attempt + 1)));
           }
           if (ticket !== generation) return null;
@@ -110,12 +141,13 @@ function createFrameRenderer(nv, names, readout) {
           }
           const classification = layer.categorical || (layer.role && discrete)
             ? prepareCategorical(volume, layer.sequence) : null;
-          return {key, volume, name: layer.title || layer.name, id: layer.id, classification};
+          return {key, volume, name: layer.title || layer.name, filename: layer.filename,
+            kind: role, id: layer.id, classification};
         },
-        commit(layers) {
+        commit(layers, savedWorld = null) {
           if (ticket !== generation) return false;
-          const world = nv.volumes.length && layers[0]?.id === backgroundId
-            ? nv.frac2mm(nv.scene.crosshairPos, 0, true) : null;
+          const world = savedWorld ?? (nv.volumes.length && layers[0]?.id === backgroundId
+            ? nv.frac2mm(nv.scene.crosshairPos, 0, true) : null);
           if (layers[0]?.volume !== nv.volumes[0]) {
             for (const volume of nv.volumes.slice().reverse()) nv.removeVolume(volume);
           } else {
@@ -127,18 +159,21 @@ function createFrameRenderer(nv, names, readout) {
           }
           active = new Map(layers.map(layer => [layer.key, layer]));
           backgroundId = layers[0]?.id;
-          names.clear();
-          for (const layer of layers) names.set(layer.volume.id, layer.name);
+          if (displayed) {
+            displayed.clear();
+            for (const layer of layers) displayed.set(layer.volume.id, layer);
+          }
+          displayLayers?.(layers);
           for (const layer of layers.slice(nv.volumes.length)) nv.addVolume(layer.volume);
-        if (world) {
+          if (world) {
             const fraction = nv.mm2frac(world, 0, true);
-          if (insideVolume(fraction)) {
+            if (insideVolume(fraction)) {
               nv.scene.crosshairPos = fraction;
             }
           }
           nv.drawScene();
           if (layers.length) nv.createOnLocationChange();
-          else readout.textContent = "";
+          else if (readout) readout.textContent = "";
           return true;
         },
       };

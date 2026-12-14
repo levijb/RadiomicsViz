@@ -29,7 +29,11 @@
     <div class="file-actions">
       <button type="button" data-pick="image">Open background image…</button>
       <button type="button" data-pick="segmentation" data-overlay disabled>Add mask / segmentation…</button>
-      <button type="button" data-pick="map" data-overlay disabled>Add quantitative map…</button>
+      <div class="file-group" role="group" aria-label="Quantitative map">
+        <span>Quantitative map</span>
+        <button type="button" data-pick="map" data-overlay disabled>Add file…</button>
+        <button type="button" data-pick="map-folder" data-overlay disabled>Add folder…</button>
+      </div>
       <hr>
       <button type="button" data-pick="results">Open Compute results…</button>
       <button type="button" data-pick="clear">Clear workspace</button>
@@ -37,16 +41,21 @@
   </details>
   {% endif %}
   <h1>RadiomicsViz viewer</h1>
-  {% if source == "results" %}
-  <span class="workspace-title" id="results-run"></span>
-  <button id="results-rescan" type="button">Refresh files</button>
-  {% elif source == "manual" %}
-  <span class="workspace-title" id="image-name"></span>
-  {% endif %}
-  {% if desktop_study %}
-    <span class="workspace-status" id="file-status" role="status"></span>
-    <span class="workspace-status" id="study-status" role="status"></span>
-  {% endif %}
+  <div class="toolbar-notifications">
+    {% if desktop_study %}
+      <span class="workspace-status" id="file-status" role="status"></span>
+      <span class="workspace-status" id="study-status" role="status"></span>
+    {% endif %}
+    <span class="workspace-status" id="{{ 'manual-message' if source == 'manual' else 'results-message' }}" role="status"></span>
+    <span class="workspace-status" id="loading-status" role="status"></span>
+  </div>
+  <div class="toolbar-context">
+    {% if source == "results" %}
+      <span class="workspace-title" id="results-run"></span>
+      <button id="results-rescan" type="button">Refresh files</button>
+    {% endif %}
+    <span class="workspace-title" id="image-name"></span>
+  </div>
 </header>
 <main class="results-layout">
   <aside id="results-sidebar" aria-label="Viewer controls">
@@ -79,7 +88,6 @@
       <label>Overlay <select id="results-overlay"></select></label>
       <label id="results-roi-control" hidden>ROI mask <select id="results-roi"></select></label>
       <label id="independent-control" class="results-check" hidden><input id="independent-overlay" type="checkbox"> Inspect overlay independently</label>
-      <p id="results-message" role="status"></p>
       <div id="results-legend" class="legend"></div>
     </section>
     {% include "frame_controls.html" %}
@@ -106,15 +114,26 @@
     </details>
     {% endif %}
   </aside>
+  <div id="results-sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical"
+       aria-controls="results-sidebar" aria-label="Resize sidebar" title="Drag to resize. Double-click to reset."></div>
   <div class="results-canvas">
     <canvas id="gl" aria-label="Image viewer"></canvas>
+    <canvas id="slice-crosshairs" aria-hidden="true"></canvas>
+    {% set idle = source == "manual" and not background %}
+    <p id="canvas-status"{% if not idle %} class="is-loading"{% endif %}>{{ "Click File to begin." if idle else "Loading…" }}</p>
     <button id="results-sidebar-toggle" type="button" aria-controls="results-sidebar" aria-expanded="true"
             aria-label="Hide sidebar" title="Hide sidebar">‹</button>
   </div>
 </main>
 <footer class="results-status">
-  <div id="readout" class="readout" aria-live="polite"></div>
-  <span>{{ disclaimer }}</span>
+  <div class="footer-readouts" aria-live="polite">
+    <div id="readout" class="readout"></div>
+    <div id="background-readout" class="readout">
+      <span id="background-voxel-name"></span><span id="background-voxel-value"></span>
+    </div>
+  </div>
+  {% include "ras_controls.html" %}
+  <span class="viewer-disclaimer">{{ disclaimer }}</span>
 </footer>
 <script src="{{ url_for('static', filename='workspace.js') }}"></script>
 <script src="{{ url_for('static', filename='study.js') }}"></script>

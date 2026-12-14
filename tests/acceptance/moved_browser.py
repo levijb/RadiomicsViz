@@ -42,8 +42,14 @@ def selected(page, digest, modality="T1"):
 
 def sample(page, name, expected):
     locator = page.locator("#readout")
-    expect(locator).to_contain_text("World (RAS mm) -19.25, 15.5, 30.75")
-    match = re.search(re.escape(name) + r": ([^ ·]+)", locator.inner_text())
+    expect(locator).to_contain_text("World (RAS mm)  -19.25, 15.5, 30.75")
+    if name in {"T1", "FLAIR"}:
+        expect(page.locator("#results-image option:checked")).to_have_text(name)
+        locator = page.locator("#background-readout")
+        pattern = r"\|\s+Voxel intensity: (\S+)"
+    else:
+        pattern = re.escape(name) + r"\s+\|\s+(?:Label|Voxel value): (\S+)"
+    match = re.search(pattern, locator.inner_text())
     assert match and math.isclose(float(match[1]), expected, rel_tol=1e-6), locator.inner_text()
 
 
@@ -114,7 +120,7 @@ def check_independent(browser, exe, bundles, work, historical, edited, record):
                 available(page, "FLAIR", "present")
                 overlay = "ROI" if stage == "whole" else FLAIR_MAP
                 select(page, "#results-overlay", overlay)
-                expect(page.locator("#readout")).to_contain_text(overlay + ": ")
+                expect(page.locator("#readout")).to_contain_text(overlay + "  |  ")
                 click_world(page, WORLD)
                 sample(page, "FLAIR", 142.5)
                 sample(page, overlay, 1 if stage == "whole" else 127.94444444444444)
@@ -124,7 +130,7 @@ def check_independent(browser, exe, bundles, work, historical, edited, record):
                 else:
                     select(page, "#results-image", "None")
                     select(page, "#results-overlay", t1_map)
-                    expect(page.locator("#readout")).to_contain_text(t1_map + ": ")
+                    expect(page.locator("#readout")).to_contain_text(t1_map + "  |  Voxel value: ")
                     click_world(page, WORLD)
                     sample(page, t1_map, evidence["old_mean"])
         for case, root, expected, source_value in (
@@ -137,7 +143,7 @@ def check_independent(browser, exe, bundles, work, historical, edited, record):
                 available(page, "T1", "present")
                 overlay = "ROI" if stage == "whole" else t1_map
                 select(page, "#results-overlay", overlay)
-                expect(page.locator("#readout")).to_contain_text(overlay + ": ")
+                expect(page.locator("#readout")).to_contain_text(overlay + "  |  ")
                 click_world(page, WORLD)
                 sample(page, "T1", source_value)
                 if stage == "whole":
@@ -184,7 +190,7 @@ def check_habitat_features(browser, exe, bundles, work, historical, edited, reco
             data = response.json()
             assert "measurements" not in data and data["historical_qc"] == {"status": "complete", "reason": ""}
         select(page, "#results-overlay", FLAIR_MAP)
-        expect(page.locator("#readout")).to_contain_text(FLAIR_MAP + ": ")
+        expect(page.locator("#readout")).to_contain_text(FLAIR_MAP + "  |  Voxel value: ")
         click_world(page, WORLD)
         sample(page, FLAIR_MAP, 127.94444444444444)
         page.get_by_role("button", name="Habitat QC").click()
@@ -271,7 +277,7 @@ def check(exe, fixture):
             selected(page, digest)
             select(page, "#results-image", "FLAIR")
             select(page, "#results-overlay", FLAIR_MAP)
-            expect(page.locator("#readout")).to_contain_text(FLAIR_MAP + ": ")
+            expect(page.locator("#readout")).to_contain_text(FLAIR_MAP + "  |  Voxel value: ")
             click_world(page, WORLD)
             sample(page, "FLAIR", 142.5)
             sample(page, FLAIR_MAP, 127.94444444444444)

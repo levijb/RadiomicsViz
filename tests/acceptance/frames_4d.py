@@ -110,8 +110,14 @@ def read(page, value, *overlays, direct=False, image=None):
         expected = [f"World (RAS mm)  {WORLD_TEXT}", f"{image or 't1.nii.gz'}  {value}", *overlays]
         expect(locator).to_have_text("\n".join(expected), use_inner_text=True)
     else:
-        expected = [f"World (RAS mm) {WORLD_TEXT}", f"{image or 'T1'}: {value}", *overlays]
-        expect(locator).to_have_text(" · ".join(expected))
+        expected = [f"World (RAS mm)  {WORLD_TEXT}"]
+        background = page.locator("#background-readout")
+        if image == "Unmapped labels":
+            expected.append(f"{image}  |  Label: {value}")
+            expect(background).to_be_empty()
+        else:
+            expect(background).to_have_text(f"t1.nii.gz  |  Voxel intensity: {value}")
+        expect(locator).to_have_text("\n".join([*expected, *overlays]))
 
 
 def direct(page):
@@ -119,9 +125,8 @@ def direct(page):
     expect(position).to_have_text("1 / 3 · 1.25 sec")
     chooser = page.locator("#overlay")
     chooser.select_option(label="mask · roi.nii")
-    expect(page.locator("#relationship")).to_contain_text("Common physical space is uncertain")
-    page.locator("#confirm-space").click()
-    expect(page.locator("#relationship")).to_have_text("Showing roi.nii")
+    expect(page.locator("#readout")).to_contain_text("roi.nii")
+    expect(page.locator("#relationship")).to_be_empty()
     go_to_landmark(page)
     for index, value in enumerate((10, 20, 30)):
         frame(page, index)
@@ -134,7 +139,6 @@ def direct(page):
     read(page, 30, direct=True)
     assert canvas.screenshot() != roi_pixels, "The direct ROI did not change the rendered pixels."
     chooser.select_option(label="labels · unmapped.nii")
-    page.locator("#confirm-space").click()
     expect(page.locator("#relationship")).to_contain_text("No confirmed frame correspondence")
     read(page, 30, direct=True)
     page.locator("#independent-overlay").check()
@@ -145,7 +149,8 @@ def direct(page):
     read(page, 9, direct=True, image="unmapped.nii")
     page.locator("#independent-overlay").uncheck()
     page.locator("#confirm-order").click()
-    expect(page.locator("#relationship")).to_have_text("Showing unmapped.nii")
+    expect(page.locator("#readout")).to_contain_text("unmapped.nii")
+    expect(page.locator("#relationship")).to_be_empty()
     go_to_landmark(page)
     frame(page, 2)
     read(page, 30, "unmapped.nii  9", direct=True)
@@ -160,19 +165,19 @@ def indexed(page):
     only_roi = []
     for index, value in enumerate((10, 20, 30)):
         frame(page, index)
-        read(page, value, "Static ROI: 1")
+        read(page, value, "Static ROI  |  Label: 1")
         only_roi.append(canvas.screenshot())
 
     chooser.select_option(label="Mapped labels")
-    read(page, 30, "Static ROI: 1", "Mapped labels: 7")
+    read(page, 30, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 7")
     final_pixels = canvas.screenshot()
     assert final_pixels != only_roi[2], "Mapped frame 1 did not affect the rendered canvas."
     frame(page, 1)
-    read(page, 20, "Static ROI: 1")
+    read(page, 20, "Static ROI  |  Label: 1")
     expect(message).to_have_text("No overlay for this frame.")
     assert canvas.screenshot() == only_roi[1], "Null correspondence left overlay pixels."
     frame(page, 0)
-    read(page, 10, "Static ROI: 1", "Mapped labels: 2")
+    read(page, 10, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 2")
     assert canvas.screenshot() != only_roi[0], "Mapped frame 0 did not affect the rendered canvas."
     print(f"Indexed RAS ({WORLD_TEXT}): T1 10, 20, 30; ROI 1, 1, 1; mapped label 2, absent, 7.")
     print("Null-frame canvas matched the identical frame with only the static ROI.")
@@ -186,19 +191,19 @@ def indexed(page):
                                                   if x["id"] == keys["Header count mismatch"])
 
     chooser.select_option(label="Frame-specific mask")
-    read(page, 10, "Static ROI: 1")
+    read(page, 10, "Static ROI  |  Label: 1")
     expect(message).to_have_text("No overlay for this frame.")
     frame(page, 1)
-    read(page, 20, "Static ROI: 1", "Frame-specific mask: 5")
+    read(page, 20, "Static ROI  |  Label: 1", "Frame-specific mask  |  Label: 5")
     assert canvas.screenshot() != only_roi[1]
     frame(page, 2)
-    read(page, 30, "Static ROI: 1")
+    read(page, 30, "Static ROI  |  Label: 1")
     assert canvas.screenshot() == only_roi[2]
     print("Static restriction [null, 0, null]: only middle frame displayed mask value 5 and changed pixels.")
 
     chooser.select_option(label="Unmapped labels")
     expect(message).to_contain_text("No declared frame correspondence.")
-    read(page, 30, "Static ROI: 1")
+    read(page, 30, "Static ROI  |  Label: 1")
     assert canvas.screenshot() == only_roi[2]
     page.locator("#independent-overlay").check()
     expect(position).to_have_text("1 / 3")
@@ -207,7 +212,7 @@ def indexed(page):
     read(page, 9, image="Unmapped labels")
     page.locator("#results-image").select_option(label="FLAIR")
     expect(position).to_be_hidden()
-    expect(page.locator("#readout")).to_contain_text("FLAIR:")
+    expect(page.locator("#background-readout")).to_contain_text("flair.nii  |  Voxel intensity: ")
     # Switch back to the 4D source and restore the same independently known point.
     page.locator("#results-image").select_option(label="T1")
     chooser.select_option(label="Mapped labels")
@@ -216,11 +221,11 @@ def indexed(page):
     except AssertionError as error:
         raise AssertionError(message.inner_text()) from error
     go_to_landmark(page)
-    read(page, 10, "Static ROI: 1", "Mapped labels: 2")
+    read(page, 10, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 2")
     print("Equal-length indexed overlay stayed separate and independently displayed label 9. Static FLAIR hid frame controls.")
 
     frame(page, 1)
-    read(page, 20, "Static ROI: 1")
+    read(page, 20, "Static ROI  |  Label: 1")
     # Keep the actual network response from the viewer until the last frame has
     # rendered. Reading a clone confirms that the earlier server body finished.
     page.evaluate("""path => {
@@ -245,12 +250,12 @@ def indexed(page):
         page.wait_for_function("() => Boolean(window.delayedFrame.release)", polling=25, timeout=6000)
         assert page.evaluate("[window.delayedFrame.status, window.delayedFrame.bytes]") == [200, 352 + 2 * math.prod(SHAPE)]
         frame(page, 2)
-        read(page, 30, "Static ROI: 1", "Mapped labels: 7")
+        read(page, 30, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 7")
         assert canvas.screenshot() == final_pixels
         page.evaluate("() => { window.delayedFrame.release(); }")
         page.wait_for_function("() => window.delayedFrame.delivered", polling=25, timeout=6000)
         page.wait_for_timeout(150)
-        read(page, 30, "Static ROI: 1", "Mapped labels: 7")
+        read(page, 30, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 7")
         assert canvas.screenshot() == final_pixels, "A delayed earlier overlay changed the final pixels."
     finally:
         page.evaluate("() => { window.delayedFrame.release?.(); window.delayedFrame.restore(); }")

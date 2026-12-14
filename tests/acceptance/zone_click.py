@@ -80,7 +80,7 @@ def assert_voxel(page, label, x):
     text = f"{x}, 3, 4"
     expect(page.locator("#readout")).to_contain_text(text)
     expect(page.locator("#readout")).to_contain_text(
-        re.compile(r"(?:habitat fixed_k2|Fixed k2): " + str(label) + r"(?!\d)")
+        re.compile(r"(?:habitat fixed_k2: |Fixed k2  \|  Label: )" + str(label) + r"(?!\d)")
     )
 
 
@@ -290,7 +290,7 @@ def check_indexed_blind(browser, exe, work):
             assert selection["status"] == "blocked" and selection["reason"] == reason and selection["name"] == name
             assert_selected(page, zone=fixture.zone, name=name, label=2, modality="FLAIR", status="Blocked",
                             reason=reason, value="", key=key)
-            expect(page.locator("#readout")).to_contain_text(title + ": 2")
+            expect(page.locator("#readout")).to_contain_text(title + "  |  Label: 2")
             for output in (json.dumps(data), json.dumps(selection), page.locator("body").inner_text()):
                 for identifier in KEY:
                     assert (identifier in output) == (not blind), (identifier, output)
@@ -334,7 +334,7 @@ def check_short_id_blind(browser, exe, work):
             expect(page.locator("#zone-modality")).to_have_value("T1")
             click_label(page, 3)
             assert_clear(page, "Choose a table")
-            expect(page.locator("#readout")).to_contain_text(title + ": 2")
+            expect(page.locator("#readout")).to_contain_text(title + "  |  Label: 2")
 
             def verify_selection(response, *, modality, table, value, status, row_reason):
                 assert response.ok

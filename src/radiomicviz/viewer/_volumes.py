@@ -13,6 +13,7 @@ import math
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -136,17 +137,101 @@ def nifti_bytes_from_array(array_xyz: np.ndarray, geometry: Geometry, dtype=np.f
     return image.to_bytes()
 
 
-def _read_nifti_array(path: Path) -> tuple[np.ndarray, Geometry]:
-    """Check the header and compressed stream before decoding voxel data."""
-    read_geometry(path)
+def _nifti_payload(path: Path):
+    """Require the declared voxel payload before passing it to the decoder."""
+    from ._frames import nifti_header
+
+    geometry = read_geometry(path)
+    header = nifti_header(path)
+    offset = header["vox_offset"].item()
+    try:
+        start = int(offset)
+        dtype = header.get_data_dtype()
+    except (KeyError, ValueError, OverflowError):
+        raise VolumeError("unreadable", "the volume data offset or type is invalid") from None
+    if start != offset or start < len(header.binaryblock) + 4:
+        raise VolumeError("unreadable", "the volume data offset is invalid")
+    if header.get_data_shape() != geometry.size or int(header["bitpix"]) != dtype.itemsize * 8:
+        raise VolumeError("unreadable", "the volume data do not match the header")
+    expected = start + geometry.voxels * dtype.itemsize
     if path.name.casefold().endswith(".gz"):
+        length = 0
         try:
             with gzip.open(path, "rb") as handle:
-                while handle.read(8 * 1024 * 1024):
-                    pass
+                while chunk := handle.read(8 * 1024 * 1024):
+                    length += len(chunk)
         except (OSError, EOFError):
             raise VolumeError("unreadable", "the compressed volume is truncated or corrupt") from None
+    else:
+        length = signature(path)[2]
+    if length < expected:
+        raise VolumeError("unreadable", "the volume voxel data are truncated")
+    return geometry, header, start, dtype
+
+
+def _read_nifti_array(path: Path) -> tuple[np.ndarray, Geometry]:
+    _nifti_payload(path)
     return read_array(path)
+
+
+def _unsupported_labels() -> VolumeError:
+    return VolumeError(
+        "unsupported_labels",
+        f"Unsupported labels: the renderer requires integer values from "
+        f"{-_MAX_EXACT_LABEL:,} through {_MAX_EXACT_LABEL:,}. "
+        "Open probability or continuous data as a Quantitative map.",
+    )
+
+
+def _scaled_labels(raw: np.ndarray, slope: Fraction, intercept: Fraction) -> np.ndarray:
+    # NIfTI scaling coefficients are binary rationals. Validate each distinct raw
+    # value exactly, including fractions or large integers that a float can round.
+    if raw.dtype.kind == "f" and not np.isfinite(raw).all():
+        raise _unsupported_labels()
+    distinct, positions = np.unique(raw, return_inverse=True)
+    labels = np.empty(len(distinct), dtype=np.float32)
+    for i, value in enumerate(distinct.tolist()):
+        scaled = Fraction(value) * slope + intercept
+        if scaled.denominator != 1 or abs(scaled.numerator) > _MAX_EXACT_LABEL:
+            raise _unsupported_labels()
+        labels[i] = scaled.numerator
+    return labels[positions]
+
+
+def _read_nifti_labels(path: Path, *, preserve_unscaled: bool = False) -> tuple[np.ndarray | None, Geometry]:
+    from nibabel.spatialimages import HeaderDataError
+
+    geometry, header, start, dtype = _nifti_payload(path)
+    if dtype.kind not in "iuf" or dtype.itemsize > 8:
+        raise _unsupported_labels()
+    try:
+        slope, intercept = header.get_slope_inter()
+    except HeaderDataError:
+        raise _unsupported_labels() from None
+    scaled = slope is not None and (slope, intercept) != (1.0, 0.0)
+    if scaled:
+        slope, intercept = Fraction(slope), Fraction(intercept)
+    labels = np.empty(geometry.voxels, dtype=np.float32) if scaled or not preserve_unscaled else None
+    opener = gzip.open if path.name.casefold().endswith(".gz") else open
+    block = 64 * 1024
+    try:
+        with opener(path, "rb") as stream:
+            stream.seek(start)
+            for offset in range(0, geometry.voxels, block):
+                count = min(block, geometry.voxels - offset) * dtype.itemsize
+                data = stream.read(count)
+                if len(data) != count:
+                    raise VolumeError("unreadable", "the volume voxel data are truncated")
+                raw = np.frombuffer(data, dtype=dtype)
+                if scaled:
+                    raw = _scaled_labels(raw, slope, intercept)
+                else:
+                    _check_label_values(raw)
+                if labels is not None:
+                    labels[offset:offset + raw.size] = raw
+    except (OSError, EOFError):
+        raise VolumeError("unreadable", "the volume data cannot be read") from None
+    return (labels.reshape(geometry.size, order="F") if labels is not None else None), geometry
 
 
 def _check_label_values(array: np.ndarray) -> None:
@@ -157,12 +242,7 @@ def _check_label_values(array: np.ndarray) -> None:
         or not (-_MAX_EXACT_LABEL <= array.min() and array.max() <= _MAX_EXACT_LABEL)
         or (array.dtype.kind == "f" and not np.equal(array, np.trunc(array)).all())
     ):
-        raise VolumeError(
-            "unsupported_labels",
-            f"Unsupported labels: the renderer requires integer values from "
-            f"{-_MAX_EXACT_LABEL:,} through {_MAX_EXACT_LABEL:,}. "
-            "Open probability or continuous data as a Quantitative map.",
-        )
+        raise _unsupported_labels()
 
 
 def display_window(array: np.ndarray, *, kind: str) -> dict[str, Any]:
@@ -250,6 +330,11 @@ class ByteLRU:
                 _, (_, evicted) = self._items.popitem(last=False)
                 self._bytes -= evicted
 
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+            self._bytes = 0
+
     @property
     def size_bytes(self) -> int:
         with self._lock:
@@ -275,34 +360,51 @@ class VolumeStore:
 
     def __init__(self, cache_mb: int = 512) -> None:
         self._cache = ByteLRU(max(16, int(cache_mb)) * 1024 * 1024)
-        self._validated: dict[tuple[tuple[str, int, int], Geometry | None], Geometry] = {}
+        self._validated: dict[tuple, Geometry] = {}
         self._lock = threading.Lock()
+        self._generation = 0
+
+    def invalidate(self, generation: int) -> None:
+        with self._lock:
+            self._generation = generation
+            self._validated.clear()
+            self._cache.clear()
 
     def layer(
         self, path: Path, *, expected_geometry: Geometry | None = None, label_map: bool = False,
+        mask: bool = False, generation: int | None = None,
     ) -> tuple[str, bytes | Path, Geometry]:
         """Return ``("file", path, geometry)`` for NIfTI or ``("bytes", data, geometry)``."""
-        key = (signature(path), expected_geometry)
         source_is_nifti = is_nifti(path)
-        if source_is_nifti and not label_map:
-            with self._lock:
-                geometry = self._validated.get(key)
-            if geometry is None:
-                _, geometry = _read_nifti_array(path)
-                _require_geometry(geometry, expected_geometry)
-                with self._lock:
-                    self._validated[key] = geometry
+        cache_key = ("nifti", signature(path), expected_geometry, label_map, mask)
+        with self._lock:
+            generation = self._generation if generation is None else generation
+            current = generation == self._generation
+            geometry = self._validated.get(cache_key) if current else None
+            cached = self._cache.get(cache_key) if current else None
+        if geometry is not None:
             return "file", path, geometry
-        cache_key = ("nifti", key, label_map)
-        cached = self._cache.get(cache_key)
         if cached is not None:
             return "bytes", cached[0], cached[1]
-        array, geometry = _read_nifti_array(path) if source_is_nifti else read_array(path)
+        if source_is_nifti and (label_map or mask):
+            array, geometry = _read_nifti_labels(path, preserve_unscaled=mask and not label_map)
+        elif source_is_nifti:
+            _, geometry = _read_nifti_array(path)
+            array = None
+        else:
+            array, geometry = read_array(path)
+            if label_map:
+                _check_label_values(array)
         _require_geometry(geometry, expected_geometry)
-        if label_map:
-            _check_label_values(array)
+        if array is None:
+            with self._lock:
+                if generation == self._generation:
+                    self._validated[cache_key] = geometry
+            return "file", path, geometry
         data = nifti_bytes_from_array(array, geometry)
-        self._cache.put(cache_key, (data, geometry), len(data))
+        with self._lock:
+            if generation == self._generation:
+                self._cache.put(cache_key, (data, geometry), len(data))
         return "bytes", data, geometry
 
     def centroid(self, path: Path, label: int | None) -> list[float] | None:

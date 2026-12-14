@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urljoin
 
 import numpy as np
 import SimpleITK as sitk
@@ -12,6 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser import click_world, page_at, server
 from fixtures import snapshot_tree, write_csv, write_json, write_volume
+from manual_workspace import footer
 from zone_click import assert_selected, setup
 from zone_fixtures import FEATURE, RAS_DIRECTION, fingerprint, indexed
 
@@ -106,6 +108,37 @@ def check_viewer(exe, screenshot):
                 assert canvas.bounding_box()["width"] > bounds["width"]
                 sidebar.click()
                 expect(sidebar).to_have_attribute("aria-expanded", "true")
+                footer(page)
+                for axis, value in zip("ras", world):
+                    page.locator(f"#world-{axis}").fill(str(value))
+                page.locator("#world-go").click()
+                expect(page.locator("#world-status")).to_be_empty()
+                expect(page.locator("#readout")).to_contain_text("Fixed k2  |  Label: 2")
+
+                run = page.request.get(urljoin(page.url, "/api/results")).json()
+                region, = run["regions"]
+                artifacts = {layer["name"]: layer for layer in region["layers"]}
+                missing_flair = f"**/api/results/{region['id']}/layer/{artifacts['FLAIR']['id']}?*"
+                background = page.locator("#background-readout")
+                image_name = page.locator("#image-name")
+                images = page.locator("#results-image")
+                original = background.text_content()
+                page.route(missing_flair, lambda route: route.fulfill(
+                    status=422, json={"message": "Synthetic replacement image could not be read."}))
+                images.select_option(label="FLAIR")
+                expect(page.locator("#results-message")).to_have_text("Synthetic replacement image could not be read.")
+                expect(images.locator("option:checked")).to_have_text("T1")
+                expect(image_name).to_have_text(artifacts["T1"]["filename"])
+                expect(background).to_have_text(original)
+                page.unroute(missing_flair)
+                images.select_option(label="FLAIR")
+                expect(image_name).to_have_text(artifacts["FLAIR"]["filename"])
+                click_world(page, world)
+                flair = sitk.ReadImage(str(next(fixture.source.parent.rglob(artifacts["FLAIR"]["filename"]))))
+                expected = flair.GetPixel(flair.TransformPhysicalPointToIndex((-world[0], -world[1], world[2])))
+                expect(background).to_have_text(f"{artifacts['FLAIR']['filename']}  |  Voxel intensity: {expected}")
+                images.select_option(label="T1")
+                expect(image_name).to_have_text(artifacts["T1"]["filename"])
 
                 for modality, measurement in measurements.items():
                     page.locator("#zone-modality").select_option(modality)
@@ -113,25 +146,25 @@ def check_viewer(exe, screenshot):
                         with page.expect_response(lambda response: "/zone?" in response.url) as clicked:
                             click_world(page, world, plane)
                         assert clicked.value.ok
-                        expect(page.locator("#readout")).to_contain_text("Fixed k2: 2")
+                        expect(page.locator("#readout")).to_contain_text("Fixed k2  |  Label: 2")
                         expect(page.locator("#readout")).to_contain_text(", ".join(f"{v:.3f}".rstrip("0").rstrip(".") for v in world))
                         assert_selected(page, zone="1", name="central_habitat", label=2, modality=modality,
                                         status="Complete", reason="", value=measurement)
                     print(f"Synthetic axial, coronal, sagittal: label 2, zone 1, {modality} Mean {measurement}.")
 
                 page.locator("#results-crosshairs").uncheck()
-                assert page.evaluate("() => window.nativeAcceptanceViewer.opts.crosshairWidth") == 0
+                assert page.evaluate("() => !window.nativeAcceptanceViewer.opts.show3Dcrosshair")
                 page.locator("#results-crosshairs").check()
 
                 overlay = page.locator('[data-results-layer="overlay"]')
                 original = canvas.screenshot()
-                overlay.locator(".color-menu summary").click()
+                overlay.locator(".color-trigger").click()
                 overlay.get_by_role("button", name="Solid color · Cyan", exact=True).click()
                 assert canvas.screenshot() != original
                 click_world(page, world)
                 assert_selected(page, zone="1", name="central_habitat", label=2, modality=modality,
                                 status="Complete", reason="", value=measurement)
-                overlay.locator(".color-menu summary").click()
+                overlay.locator(".color-trigger").click()
                 overlay.get_by_role("button", name="By label · Atlas", exact=True).click()
                 overlay.locator("[data-visible]").uncheck()
                 assert canvas.screenshot() != original

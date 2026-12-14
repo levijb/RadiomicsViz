@@ -10,7 +10,8 @@ import sys
 
 
 _TITLES = {"results": "Open Compute results", "image": "Open background image",
-           "segmentation": "Add mask / segmentation", "map": "Add quantitative map"}
+           "segmentation": "Add mask / segmentation", "map": "Add quantitative map file",
+           "map-folder": "Add quantitative map folder"}
 
 _WINDOWS_DIALOG = r"""
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,8 @@ $owner.TopMost = $true
 try {
     # Give the modal dialog a taskbar owner so it can be brought forward.
     $owner.Show()
-    if ($env:RVZ_PICK_ROLE -eq 'results') {
+    $folder = $env:RVZ_PICK_ROLE -in 'results', 'map-folder'
+    if ($folder) {
         $dialog = New-Object Windows.Forms.FolderBrowserDialog
         $dialog.Description = $env:RVZ_PICK_TITLE
         $dialog.ShowNewFolderButton = $false
@@ -37,7 +39,7 @@ try {
     }
     $paths = @()
     if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) {
-        if ($env:RVZ_PICK_ROLE -eq 'results') { $paths = @($dialog.SelectedPath) }
+        if ($folder) { $paths = @($dialog.SelectedPath) }
         else { $paths = @($dialog.FileNames) }
     }
     [Console]::Write((ConvertTo-Json -InputObject $paths -Compress))
@@ -96,7 +98,7 @@ def _tk_dialog(role):
     root.withdraw()
     try:
         options = {"parent": root, "title": _TITLES[role]}
-        if role == "results":
+        if role in {"results", "map-folder"}:
             path = filedialog.askdirectory(**options, mustexist=True)
         else:
             options["filetypes"] = [("MRI volumes", ("*.nii", "*.nii.gz", "*.nrrd"))]

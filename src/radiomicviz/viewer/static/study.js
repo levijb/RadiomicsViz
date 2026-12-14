@@ -17,7 +17,7 @@ const viewerFetch = (() => {
     if (response.status === 409 && response.headers.get(studyHeader) === "stale") {
       const {message} = await response.json();
       pending.abort();
-      document.getElementById("study-status").textContent = message;
+      setViewerNotice(document.getElementById("study-status"), message);
       document.getElementById("file-status").hidden = true;
       document.dispatchEvent(new Event("viewer-study-stale"));
       throw new Error(message);

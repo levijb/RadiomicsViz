@@ -1,13 +1,4 @@
 <div id="frame-controls" hidden>
-  <div id="frame-slider-controls">
-    <label>Frame <input id="frame-index" type="range" min="0" max="0" value="0" step="1"></label>
-    <output id="frame-position" for="frame-index" aria-live="polite"></output>
-  </div>
-  <div>
-    <label>R <input id="world-r" type="number" step="any" value="0" disabled></label>
-    <label>A <input id="world-a" type="number" step="any" value="0" disabled></label>
-    <label>S <input id="world-s" type="number" step="any" value="0" disabled></label>
-    <button id="world-go" type="button" disabled aria-describedby="world-status">Go to RAS (mm)</button>
-    <p id="world-status" role="status"></p>
-  </div>
+  <label>Frame <input id="frame-index" type="range" min="0" max="0" value="0" step="1"></label>
+  <output id="frame-position" for="frame-index" aria-live="polite"></output>
 </div>

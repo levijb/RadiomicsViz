@@ -161,15 +161,22 @@ class TableStore:
     def __init__(self) -> None:
         self._tables: dict[str, tuple[tuple[int, int], ColumnTable]] = {}
         self._lock = threading.Lock()
+        self._generation = 0
 
-    def get(self, path: Path) -> ColumnTable | None:
+    def invalidate(self, generation: int) -> None:
+        with self._lock:
+            self._generation = generation
+            self._tables.clear()
+
+    def get(self, path: Path, *, generation: int | None = None) -> ColumnTable | None:
         try:
             stat = path.stat()
         except OSError:
             return None
         key = (stat.st_mtime_ns, stat.st_size)
         with self._lock:
-            cached = self._tables.get(str(path))
+            generation = self._generation if generation is None else generation
+            cached = self._tables.get(str(path)) if generation == self._generation else None
             if cached is not None and cached[0] == key:
                 return cached[1]
         try:
@@ -177,7 +184,8 @@ class TableStore:
         except (OSError, UnicodeDecodeError, csv.Error, ValueError):
             return None
         with self._lock:
-            self._tables[str(path)] = (key, table)
+            if generation == self._generation:
+                self._tables[str(path)] = (key, table)
         return table
 
 

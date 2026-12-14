@@ -133,9 +133,9 @@ function createZoneSelection(canvas) {
     if (!Array.from(fraction).every(value => value >= 0 && value <= 1)) return;
     const mm = layer.viewer.frac2mm(fraction, 0, true);
     const volume = layer.volume;
-    const vox = Array.from(volume.mm2vox(mm));
-    if (vox.every((value, i) => value >= 0 && value < volume.dimsRAS[i + 1])) {
-      pressed.label = volume.getValue(...vox);
+    const vox = volume.mm2vox(mm);
+    if (voxelInLayer(volume, vox)) {
+      pressed.label = volume.getValue(...vox, volume.frame4D);
     }
   });
   canvas.addEventListener("click", () => {

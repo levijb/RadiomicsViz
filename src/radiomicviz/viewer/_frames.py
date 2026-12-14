@@ -181,12 +181,21 @@ class FrameStore:
         self._slot = threading.Lock()
         self._cache = OrderedDict()
         self._bytes = 0
+        self._cache_lock = threading.Lock()
+        self._generation = 0
+
+    def invalidate(self, generation):
+        # Clearing retained packets must not release the slot of a WSGI body still using one.
+        with self._cache_lock:
+            self._generation = generation
+            self._cache.clear()
+            self._bytes = 0
 
     def _trim(self, target):
         while self._cache and self._bytes > target:
             self._bytes -= len(self._cache.popitem(last=False)[1])
 
-    def response(self, path: Path, layer, series: FrameSeries, frame, *, discrete, validate):
+    def response(self, path: Path, layer, series: FrameSeries, frame, *, discrete, validate, generation=None):
         header = series.header.copy()
         if discrete and (header.get_data_dtype().str[1:] not in LABEL_DTYPES
                          or header.get_slope_inter() not in {(None, None), (1.0, 0.0)}):
@@ -210,21 +219,27 @@ class FrameStore:
             raise VolumeError("frame_busy", "another frame is being sent; retry this frame")
         try:
             key = (signature(path), layer, series.header.binaryblock, frame)
-            payload = self._cache.get(key)
-            hit = payload is not None
-            if hit:
-                self._cache.move_to_end(key)
-                live = self._bytes + BLOCK
-                expanded = 0
-            else:
-                self._trim(self.limits.live - reserve)
-                live = self._bytes + reserve
+            with self._cache_lock:
+                generation = self._generation if generation is None else generation
+                payload = self._cache.get(key) if generation == self._generation else None
+                hit = payload is not None
+                if hit:
+                    self._cache.move_to_end(key)
+                    live = self._bytes + BLOCK
+                    expanded = 0
+                else:
+                    self._trim(self.limits.live - reserve)
+                    live = self._bytes + reserve
+            if not hit:
                 payload, expanded = self._decode(path, header, offset, size, compressed)
             validate()
-            if not hit and len(payload) <= self.limits.cache:
-                self._cache[key] = payload
-                self._bytes += len(payload)
-                self._trim(min(self.limits.cache, self.limits.live - BLOCK))
+            with self._cache_lock:
+                if not hit and generation == self._generation and len(payload) <= self.limits.cache:
+                    self._cache[key] = payload
+                    self._bytes += len(payload)
+                    self._trim(min(self.limits.cache, self.limits.live - BLOCK))
+                retained = self._bytes
+
             def release():
                 nonlocal payload
                 if payload is not None:
@@ -241,7 +256,7 @@ class FrameStore:
             response = Response(body(), mimetype="application/octet-stream", headers={
                 "Content-Length": str(len(payload)),
                 "X-Frame-Expanded": str(expanded), "X-Frame-Live-Bound": str(live),
-                "X-Frame-Cache-Bytes": str(self._bytes), "X-Frame-Cache-Hit": str(int(hit)),
+                "X-Frame-Cache-Bytes": str(retained), "X-Frame-Cache-Hit": str(int(hit)),
             })
             response.call_on_close(release)
             return response

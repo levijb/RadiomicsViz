@@ -16,7 +16,8 @@ def check():
     root = os.environ["SYSTEMROOT"]
     folder = Path(root).anchor + "Synthetic study"
     image = str(Path(folder) / "tést image.nii.gz")
-    for role, paths in (("results", [folder]), ("image", [image]), ("image", [])):
+    for role, paths in (("results", [folder]), ("image", [image]), ("image", []),
+                        ("map", [image]), ("map-folder", [folder]), ("map-folder", [])):
         payload = json.dumps(paths, ensure_ascii=False).encode("utf-8")
         with patch.dict(os.environ, {"SYSTEMROOT": root}, clear=True), patch(
             "radiomicviz.viewer.desktop_picker.subprocess.run",
@@ -35,7 +36,8 @@ def check():
             assert "Windows PowerShell" in str(error) and "--results PATH" in str(error)
         else:
             raise AssertionError("Expected guidance after the dialog failed to launch")
-    print("Installed Windows picker: uppercase SYSTEMROOT, file and folder results, cancel, and startup error.")
+    print("Installed Windows picker with simulated PowerShell responses: uppercase SYSTEMROOT, file and folder "
+          "routing, cancellation, and startup error.")
 
 
 if __name__ == "__main__":

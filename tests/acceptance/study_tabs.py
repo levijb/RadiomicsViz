@@ -64,8 +64,8 @@ def check(python):
         choices.write_text(json.dumps({
             "results": [[a.source.parent], [b.source.parent]],
             "image": [[first_files / "image.nii.gz"], [second_image]],
-            "segmentation": [[second_files / "left.nii.gz"],
-                             {"release": release, "paths": [first_files / "left.nii.gz"]}],
+            "segmentation": [[second_files / "left.nii.gz"]],
+            "map-folder": [{"release": release, "paths": [first_files]}],
         }, default=str), encoding="utf-8")
         browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         try:
@@ -136,7 +136,7 @@ def check(python):
                 expect(tab2.locator("#manual-mask-options input")).to_have_count(0)
                 pick(tab2, "Add mask / segmentation")
                 expect(tab2.locator("#manual-mask-options input:checked")).to_have_count(1)
-                expect(tab2.locator("[data-confirm-space]")).to_be_visible()
+                expect(tab2.locator("#readout")).to_contain_text("left.nii.gz")
                 assert calls.read_text(encoding="utf-8").splitlines()[-1] == "segmentation"
                 tab2.locator("#manual-background").select_option(label="image.nii.gz")
                 expect(tab2.locator("#image-name")).to_have_text("image.nii.gz")
@@ -145,11 +145,11 @@ def check(python):
                 assert old.value.json()["error"] == "stale_study"
                 tab1.reload()
                 expect(tab1.locator("#manual-map")).to_be_enabled()
-                with tab1.expect_response(lambda response: response.url.endswith("/api/open/segmentation")) as late:
-                    with tab1.expect_request("**/api/open/segmentation"):
-                        pick(tab1, "Add mask / segmentation")
+                with tab1.expect_response("**/api/open/map-folder") as late:
+                    with tab1.expect_request("**/api/open/map-folder"):
+                        pick(tab1, "Add folder")
                     deadline = time.monotonic() + 5
-                    while calls.read_text(encoding="utf-8").splitlines().count("segmentation") < 2:
+                    while "map-folder" not in calls.read_text(encoding="utf-8").splitlines():
                         assert time.monotonic() < deadline, "The delayed picker did not start"
                         time.sleep(0.025)
                     pick(tab2, "Clear workspace")
@@ -158,9 +158,10 @@ def check(python):
                 assert late.value.json()["error"] == "stale_study"
                 expect(tab2.locator("#manual-mask-options input")).to_have_count(0)
                 expect(tab2.locator("#readout")).to_be_empty()
+                expect(tab2.locator("#manual-map option")).to_have_count(1)
                 assert not errors, errors
                 print("Stale loose tab could not open a picker or add an overlay. Active tab added its mask. "
-                      "Switch-away-and-back kept the old tab stale, and Clear rejected a delayed picker.")
+                      "Switch-away-and-back kept the old tab stale, and Clear rejected a delayed map-folder picker.")
         finally:
             browser.close()
         assert snapshot_tree(root) == before

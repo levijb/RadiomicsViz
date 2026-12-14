@@ -27,7 +27,7 @@ OWNED = {
     "viewer/published.py", "viewer/launcher.py", "viewer/desktop_picker.py",
     "viewer/templates/direct_controls.html", "viewer/static/open.js", "viewer/static/workspace.js",
     "viewer/static/study.js", "viewer/static/manual.js", "viewer/static/colors.js",
-    "viewer/manual.py", "viewer/templates/manual_controls.html",
+    "viewer/manual.py", "viewer/templates/manual_controls.html", "viewer/templates/ras_controls.html",
 }
 
 
@@ -137,11 +137,17 @@ def check_installed_wheel(check, fixture=None):
                 run([python, "-I", TESTS / "acceptance/desktop_picker.py"], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/open_viewer.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/manual_workspace.py", python], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/map_folder.py", python], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/sidebar_resize.py", python], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/display_polish.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/categorical_colors.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/study_tabs.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/published_browser.py", exe], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/results_workspace.py", exe, work / "synthetic-results.png"],
                     cwd=work, env=env)
+                run([controller, TESTS / "acceptance/results_integrity.py", exe], cwd=work, env=env)
+                for regression in ("viewer_accuracy", "results_refresh", "viewer_interactions"):
+                    run([controller, TESTS / f"acceptance/{regression}.py", exe, python], cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)
             run([python, "-m", "pytest", "-q", "-ra", *sorted(TESTS.glob("test_viewer_*.py"))], cwd=work, env=env)

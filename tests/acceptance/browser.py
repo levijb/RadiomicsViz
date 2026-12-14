@@ -61,10 +61,11 @@ def viewer_process(command, work, *, env=None):
 
 
 @contextmanager
-def page_at(browser, url):
+def page_at(browser, url, *, device_scale_factor=1):
     origin = urlsplit(url).netloc
     outside, errors = [], []
-    context = browser.new_context(viewport={"width": 1200, "height": 900}, service_workers="block")
+    context = browser.new_context(viewport={"width": 1200, "height": 900}, service_workers="block",
+                                  device_scale_factor=device_scale_factor)
 
     def local_only(route):
         target = urlsplit(route.request.url)
@@ -147,19 +148,20 @@ def read_direct(page, x, image_value, overlay=None, *, origin_x=10, image_name="
 def check_direct(page):
     chooser = page.get_by_role("combobox", name="Overlay", exact=True)
     message = page.locator("#relationship")
-    confirm = page.locator("#confirm-space")
     expect(chooser).to_be_enabled(timeout=20000)
     for role, name, x, value in (("mask", "left.nii.gz", 4, 1), ("mask", "right.nii.gz", 6, 1),
                                  ("labels", "zones.nii.gz", 4, 7), ("map", "cropped.nrrd", 4, 41.25)):
-        chooser.select_option(label=f"{role} · {name}")
-        expect(message).to_contain_text("Common physical space is uncertain")
+        chooser.select_option("")
         image_value = 123 if x == 6 else 87
         base_pixels = read_direct(page, x, image_value)
-        confirm.click()
-        expect(message).to_have_text("Showing " + name)
+        chooser.select_option(label=f"{role} · {name}")
         pixels = read_direct(page, x, image_value, f"{name}  {value}")
-        assert pixels != base_pixels, "Canvas did not change after confirming " + name
-        print(f"{name}: confirmed, canvas changed, RAS ({10 + x*2}, -12, 38), image {image_value}, overlay {value}")
+        assert pixels != base_pixels, "Selecting " + name + " did not change the canvas"
+        expect(message).to_be_empty()
+        if role == "map":
+            expect(page.locator("#geometry")).to_contain_text("Aligned crop at image voxel offset 3, 3, 3",
+                                                            use_inner_text=False)
+        print(f"{name}: displayed automatically at RAS ({10 + x*2}, -12, 38), image {image_value}, overlay {value}")
         if role == "mask":
             other = 6 if x == 4 else 4
             read_direct(page, other, 123 if other == 6 else 87, f"{name}  0")
@@ -167,18 +169,13 @@ def check_direct(page):
                          ("oversized.nii.gz", "safety limit")):
         chooser.select_option(label=f"map · {name}")
         expect(message).to_contain_text(reason)
-        expect(confirm).to_be_hidden()
         read_direct(page, 4, 87)
         print(name, message.inner_text(), "— base voxel still 87")
-    page.reload()
-    chooser.select_option(label="mask · left.nii.gz")
-    expect(message).to_have_text("Showing left.nii.gz")
-    print("Overlay confirmation persisted after reload in the same browser session.")
+    assert page.locator("#confirm-space").count() == 0
 
 
 def check_geometry_changes(page, base, crop):
     chooser = page.locator("#overlay")
-    confirm = page.locator("#confirm-space")
     message = page.locator("#relationship")
 
     def select():
@@ -188,48 +185,45 @@ def check_geometry_changes(page, base, crop):
         return read_direct(page, x, image_value, overlay, origin_x=origin_x, image_name=base.name, pixel_patch=True)
 
     select()
-    confirm.click()
-    expect(message).to_have_text("Showing cropped.nrrd")
     sample(4, 87, "cropped.nrrd  41.25")
-
+    expect(message).to_be_empty()
     patch_origin(crop, before=-16, after=-20)
-    page.reload()
-    select()
-    expect(message).to_contain_text("Common physical space is uncertain")
+    chooser.select_option(value="")
     before = sample(6, 123)
-    confirm.click()
-    expect(message).to_have_text("Showing cropped.nrrd")
+    select()
     assert sample(6, 123, "cropped.nrrd  41.25") != before
-    expect(page.locator("#geometry")).to_contain_text("2  0  0  20")
-    print("Same-stat overlay edit required reconfirmation and moved 41.25 to RAS (22, -12, 38).")
+    expect(message).to_be_empty()
+    expect(page.locator("#geometry")).to_contain_text("2  0  0  20", use_inner_text=False)
+    print("Same-stat overlay edit moved 41.25 to RAS (22, -12, 38).")
 
-    patch_origin(base, before=10, after=12)
+    patch_origin(base, before=10, after=11)
     chooser.select_option(value="")
     select()
-    expect(message).to_contain_text("Common physical space is uncertain")
+    expect(message).to_contain_text("Image and quantitative map grids differ")
+    expect(page.locator("#geometry")).to_contain_text("Grid differences: dimensions, origin, physical corners",
+                                                    use_inner_text=False)
+    patch_origin(base, before=11, after=12)
+    page.reload()
+    expect(chooser).to_be_enabled()
     before = sample(5, 13, origin_x=12)
-    confirm.click()
-    expect(message).to_have_text("Showing cropped.nrrd")
+    select()
     assert sample(5, 13, "cropped.nrrd  41.25", origin_x=12) != before
-    print("Same-stat base edit required reconfirmation. Image 13 and map 41.25 at RAS (22, -12, 38).")
+    expect(message).to_be_empty()
+    print("Same-stat base edits displayed a misaligned grid with a warning and cleared it after realignment.")
 
 
 def check_large_labels(page):
     page.locator("#overlay").select_option(label="labels · wide-labels.nrrd")
-    confirm = page.locator("#confirm-space")
     message = page.locator("#relationship")
-    expect(confirm).to_be_visible()
-    confirm.click()
     expect(message).to_contain_text("Unsupported labels")
-    expect(confirm).to_be_hidden()
     read_direct(page, 4, 87)
     read_direct(page, 5, 13)
     print("NRRD labels 16777216 and 16777217: explicit unsupported-label diagnostic; base image remained usable.")
     page.locator("#overlay").select_option(label="labels · exact-labels.nrrd")
-    confirm.click()
-    expect(message).to_have_text("Showing exact-labels.nrrd")
+    expect(page.locator("#readout")).to_contain_text("exact-labels.nrrd")
     read_direct(page, 4, 87, "exact-labels.nrrd  16777215")
     read_direct(page, 5, 13, "exact-labels.nrrd  16777216")
+    expect(message).to_be_empty()
     print("Supported uint32 NRRD labels 16777215 and 16777216 retained their distinct readouts.")
 
 
@@ -283,9 +277,8 @@ def main(exe):
                     check_direct(page)
                 with page_at(browser, url) as page:
                     page.get_by_role("combobox", name="Overlay", exact=True).select_option(label="mask · left.nii.gz")
-                    expect(page.locator("#relationship")).to_contain_text("Common physical space is uncertain")
-                    read_direct(page, 4, 87)
-                    print("A fresh browser session required its own confirmation.")
+                    read_direct(page, 4, 87, "left.nii.gz  1")
+                    expect(page.locator("#relationship")).to_be_empty()
             assert snapshot_tree(root) == before
             base, crop = geometry_edit_files(work / "geometry")
             with server(exe, ["--image", base, "--map", crop], work) as url, page_at(browser, url) as page:

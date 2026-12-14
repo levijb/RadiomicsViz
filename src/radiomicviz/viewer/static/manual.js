@@ -4,17 +4,24 @@
   const get = id => document.getElementById(id);
   const message = get("manual-message");
   const background = get("manual-background"), map = get("manual-map"), masks = get("manual-masks");
-  const maskOptions = get("manual-mask-options"), panels = get("manual-layers"), readout = get("readout");
+  const maskOptions = get("manual-mask-options"), maskFiles = get("manual-mask-files");
+  const panels = get("manual-layers");
   const inputs = ["r", "a", "s"].map(axis => get("world-" + axis));
-  const names = new Map();
+  const readout = createWorkspaceReadout((_, id) => visible.get(id)?.visible !== false);
   const nv = new niivue.Niivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
-    isColorbar: false, backColor: [0, 0, 0, 1], crosshairWidth: 0.5, crosshairWidthUnit: "percent",
+    isColorbar: false, backColor: [0, 0, 0, 1], loadingText: "",
+    crosshairWidth: 0.5, crosshairWidthUnit: "percent", crosshairColor: [1, 0, 0, 1],
   });
-  const renderer = createFrameRenderer(nv, names, readout);
-  const nav = createFrameNavigation(nv, () => update({refresh: true}), true);
+  const renderer = createFrameRenderer(nv, null, null, {
+    loadStarted: layer => { if (layer.kind === "image") setViewerLoading(true); },
+    displayLayers: readout.setLayers,
+  });
+  const nav = createFrameNavigation(nv, () => update(), true);
   let workspace, storage, prefs, selection, solo = null;
   let state, visible = new Map(), initialWorld;
+  let fileRequest = 0, shownFileRequest = 0;
+  let backgroundReady = false, displayedNavigation;
 
   async function request(url, options) {
     const response = await viewerFetch(url, options);
@@ -37,14 +44,34 @@
       + "\nSpacing " + spacing.join(", ") + "\nOrientation\n" + direction.join("\n");
   }
 
-  function pairing(layer) {
-    if (layer.error) return "Overlay unavailable — " + layer.error;
-    if (layer.confirmed) return "";
-    const {differences, corner_delta_mm} = layer.comparison;
-    const verify = "Confirm these files belong to the same subject, visit and aligned space.";
-    if (!differences.length) return "Grids match. " + verify;
-    return "Overlapping grids differ in " + differences.join(", ") + " (maximum corner difference "
-      + corner_delta_mm + " mm). " + verify;
+  async function fileList(ids = []) {
+    const ticket = ++fileRequest;
+    const query = new URLSearchParams();
+    for (const id of new Set(ids.filter(Boolean))) query.append("layer", id);
+    const inventory = await (await request("/api/files" + (query.size ? "?" + query : ""))).json();
+    if (ticket > shownFileRequest) {
+      const previous = state;
+      shownFileRequest = ticket;
+      state = inventory;
+      // A newer mask or frame change can supersede the render that requested the inventory.
+      if (selection && (!previous || previous.background !== state.background
+          || previous.files.length !== state.files.length || state.files.some((file, i) =>
+            file.id !== previous.files[i].id || file.title !== previous.files[i].title))) listing();
+    }
+    return inventory;
+  }
+
+  function maskCount() {
+    get("manual-mask-count").textContent = selection.masks.length ? selection.masks.length + " selected" : "None";
+  }
+
+  function enableOverlays() {
+    const alternate = state.files.some(file => file.kind === "image" && file.id !== state.background);
+    background.disabled = !backgroundReady && !alternate;
+    map.disabled = !backgroundReady;
+    for (const control of document.querySelectorAll("[data-overlay], [data-ready]")) {
+      control.disabled = !backgroundReady;
+    }
   }
 
   function styleFor(id) {
@@ -56,16 +83,12 @@
     background.replaceChildren(new Option("None", ""), ...files.filter(file => file.kind === "image")
       .map(file => new Option(file.title, file.id)));
     background.value = state.background || "";
-    background.disabled = !state.background;
-    get("image-name").textContent = files.find(file => file.id === state.background)?.title || "";
-    map.replaceChildren(new Option("None", ""), ...files.filter(file => file.kind === "map")
+    map.options.length = 0;
+    map.append(new Option("None", ""), ...files.filter(file => file.kind === "map")
       .map(file => new Option(file.title, file.id)));
     map.value = selection.map;
-    map.disabled = !state.background;
-    const summary = masks.querySelector("summary");
-    summary.setAttribute("aria-disabled", String(!state.background));
-    get("manual-mask-count").textContent = selection.masks.length ? selection.masks.length + " selected" : "None";
-    maskOptions.replaceChildren();
+    maskCount();
+    maskFiles.replaceChildren();
     for (const file of files.filter(file => file.kind === "labels")) {
       const label = document.createElement("label");
       const input = document.createElement("input");
@@ -75,14 +98,14 @@
       input.addEventListener("change", () => {
         selection.masks = input.checked ? [...selection.masks, file.id] : selection.masks.filter(id => id !== file.id);
         if (solo === file.id && !input.checked) solo = null;
-        get("manual-mask-count").textContent = selection.masks.length ? selection.masks.length + " selected" : "None";
+        maskCount();
         save();
-        update({refresh: true});
+        update();
       });
       label.append(input, document.createTextNode(file.title));
-      maskOptions.append(label);
+      maskFiles.append(label);
     }
-    for (const control of document.querySelectorAll("[data-overlay], [data-ready]")) control.disabled = !state.background;
+    enableOverlays();
   }
 
   function chooseURL(layer, frame = 0, independent = false) {
@@ -91,13 +114,13 @@
       + (independent ? "&independent=1" : "");
   }
 
-  async function approve(layer, order) {
+  async function confirmOrder(layer) {
     try {
-      await request(chooseURL(layer) + (order ? "&same_order=1" : ""), {method: "POST"});
+      await request(chooseURL(layer) + "&same_order=1", {method: "POST"});
     } catch (error) {
-      message.textContent = error.message;
+      setViewerNotice(message, error.message);
     }
-    await update({refresh: true});
+    await update();
   }
 
   function makeButton(name, action, attribute) {
@@ -117,30 +140,37 @@
     panel.append(title);
     const details = document.createElement("details");
     const summary = document.createElement("summary");
-    summary.textContent = "Spatial geometry";
+    summary.textContent = "Spatial geometry information";
     const geometry = document.createElement("pre");
-    geometry.textContent = describe(base) + "\n\n" + describe(layer);
+    geometry.textContent = describe(base) + "\n\n" + describe(layer) + gridDetails(layer);
     details.append(summary, geometry);
     panel.append(details);
     const relationship = document.createElement("p");
     relationship.className = "manual-relationship";
-    if (issue) relationship.textContent = issue;
-    else if (solo === layer.id) relationship.textContent = "Inspecting independently";
-    else if (!layer.confirmed || layer.error) relationship.textContent = pairing(layer);
-    else if (layer.sequence && !layer.same_order) {
+    if (issue || (layer.error && solo !== layer.id)) {
+      relationship.textContent = "Overlay unavailable — " + (issue || layer.error);
+    } else if (solo === layer.id) {
+      relationship.textContent = "Inspecting independently";
+    } else if (allowsPair && layer.sequence && !layer.same_order) {
       relationship.textContent = layer.can_pair ? "Confirm same-order frame correspondence before displaying."
         : "No matching frame correspondence. Inspect this sequence independently.";
-    } else relationship.textContent = "Showing " + layer.title;
-    panel.append(relationship);
-    if (allowsPair && !layer.error && !layer.confirmed) {
-      panel.append(makeButton("Confirm aligned space", () => approve(layer, false), "data-confirm-space"));
-    } else if (allowsPair && !layer.error && layer.sequence && layer.can_pair && !layer.same_order) {
-      panel.append(makeButton("Confirm same-order frames", () => approve(layer, true), "data-confirm-order"));
+    }
+    if (relationship.textContent) panel.append(relationship);
+    const warning = allowsPair && !layer.error && gridWarning(layer, item?.classification);
+    if (warning) {
+      const notice = document.createElement("p");
+      notice.className = "layer-warning";
+      notice.setAttribute("role", "status");
+      notice.textContent = warning;
+      panel.append(notice);
+    }
+    if (allowsPair && !layer.error && layer.sequence && layer.can_pair && !layer.same_order) {
+      panel.append(makeButton("Confirm same-order frames", () => confirmOrder(layer), "data-confirm-order"));
     }
     if (layer.sequence) {
       const button = makeButton(solo === layer.id ? "Return to background" : "Inspect independently", () => {
         solo = solo === layer.id ? null : layer.id;
-        update({refresh: true});
+        update();
       });
       panel.append(button);
     }
@@ -197,32 +227,39 @@
     return panel;
   }
 
-  async function update({refresh = false, added = null} = {}) {
+  function restoreNavigation() {
+    if (!displayedNavigation) {
+      nav.failed();
+      return;
+    }
+    nav.choose(displayedNavigation.layer);
+    nav.display(displayedNavigation.frame);
+  }
+
+  async function update({added = null, mapChoice = selection.map} = {}) {
     const render = renderer.next();
-    readout.textContent = "";
-    let frame = 0;
+    if (added?.kind === "labels") {
+      selection.masks = [...new Set([...selection.masks, ...added.added])];
+      listing();
+      save();
+    }
+    const mapId = added?.kind === "map" ? added.added[0] : mapChoice;
+    const selectingMap = mapId !== selection.map;
+    const nextSolo = selectingMap && solo === selection.map ? null : solo;
     try {
-      if (!state || refresh) {
-        const files = await (await request("/api/files")).json();
-        if (!render.current()) return;
-        state = files;
-        if (added) {
-          if (added.kind === "map") selection.map = added.added[0];
-          else selection.masks = [...new Set([...selection.masks, ...added.added])];
-          save();
-        }
-        if (added) listing();
-      }
-      const base = state.files.find(file => file.id === state.background);
+      const files = await fileList([mapId, ...selection.masks]);
+      if (!render.current()) return;
+      const base = files.files.find(file => file.id === files.background);
       if (!base) {
         nav.choose(null);
         return;
       }
-      const selected = [selection.map, ...selection.masks]
-        .map(id => state.files.find(file => file.id === id)).filter(Boolean);
-      const independent = selected.find(layer => layer.id === solo);
+      if (base.error) throw new Error(base.error);
+      const selected = [mapId, ...selection.masks]
+        .map(id => files.files.find(file => file.id === id)).filter(Boolean);
+      const independent = selected.find(layer => layer.id === nextSolo);
       const driver = independent || base;
-      frame = nav.choose(driver);
+      const frame = nav.choose(driver);
       nav.pending();
       const drawn = [await render.load(driver, chooseURL(driver, frame, Boolean(independent)), false)];
       if (!render.current()) return;
@@ -230,11 +267,13 @@
       const nodes = [];
       for (const layer of selected) {
         let item, issue;
-        const paired = !independent && !layer.error && layer.confirmed && (!layer.sequence || layer.same_order);
-        if (paired || layer === independent) {
+        const paired = !independent && !layer.error && (!layer.sequence || layer.same_order);
+        const checkNewSequence = selectingMap && layer.id === mapId && layer.sequence && !layer.error;
+        if (paired || layer === independent || checkNewSequence) {
           try {
-            item = layer === independent ? drawn[0]
-              : await render.load(layer, chooseURL(layer, layer.sequence ? frame : 0), true);
+            if (layer === independent) item = drawn[0];
+            else if (paired) item = await render.load(layer, chooseURL(layer, layer.sequence ? frame : 0), true);
+            else await render.load(layer, chooseURL(layer, 0, true), false);
           } catch (error) {
             issue = error.message;
           }
@@ -242,14 +281,27 @@
           if (item && paired) drawn.push(item);
           if (item) next.set(item.volume.id, styleFor(layer.id));
         }
+        if (selectingMap && layer.id === mapId && (issue || layer.error)) {
+          setViewerNotice(message, layer.title + " — " + (issue || layer.error) + ". Choose another map.");
+          restoreNavigation();
+          return;
+        }
         nodes.push(renderPanel(base, layer, item, !independent, issue));
       }
-      if (!render.current()) return;
       const world = initialWorld;
       initialWorld = null;
+      if (selectingMap) {
+        selection.map = mapId;
+        map.value = mapId;
+        solo = nextSolo;
+        setViewerNotice(message, "");
+        save();
+      }
       visible = next;
       panels.replaceChildren(...nodes);
       if (render.commit(drawn)) {
+        backgroundReady = true;
+        enableOverlays();
         if (world) {
           const fraction = nv.mm2frac(world, 0, true);
           if (insideVolume(fraction)) {
@@ -258,17 +310,20 @@
             nv.createOnLocationChange();
           }
         }
+        displayedNavigation = {layer: driver, frame};
         nav.display(frame);
       }
     } catch (error) {
       if (!render.current()) return;
-      message.textContent = error.message;
-      nav.failed();
+      setViewerNotice(message, error.message);
+      restoreNavigation();
+    } finally {
+      if (render.current()) setViewerLoading(false);
     }
   }
 
   try {
-    const initial = await (await request("/api/files")).json();
+    const initial = await fileList();
     workspace = initial.workspace;
     storage = "rvz-manual-" + workspace;
     const previous = sessionStorage.getItem("rvz-manual-active");
@@ -290,13 +345,7 @@
       if (!nv.volumes.length) return;
       prefs.world = Array.from(location.mm).slice(0, 3);
       if (prefs.world.every(Number.isFinite)) save();
-      const rows = ["World (RAS mm)  " + prefs.world.map(value => Number(value.toFixed(3))).join(", ")];
-      for (const sample of location.values) {
-        if (names.has(sample.id) && visible.get(sample.id)?.visible !== false) {
-          rows.push(names.get(sample.id) + "  " + sample.value);
-        }
-      }
-      readout.textContent = rows.join("\n");
+      readout.show(location);
     };
     background.addEventListener("change", () => {
       const choice = background.value;
@@ -304,23 +353,37 @@
       if (choice) document.dispatchEvent(new CustomEvent("viewer-background", {detail: choice}));
     });
     map.addEventListener("change", () => {
-      if (solo === selection.map) solo = null;
-      selection.map = map.value;
+      const mapChoice = map.value;
+      map.value = selection.map;
+      update({mapChoice});
+    });
+    const none = get("manual-mask-none");
+    bindViewerPopup(masks, maskOptions, () => maskFiles.querySelector("input:checked") || none);
+    none.addEventListener("click", () => {
+      maskOptions.hidePopover();
+      masks.focus();
+      if (!selection.masks.length) return;
+      if (selection.masks.includes(solo)) solo = null;
+      selection.masks = [];
+      for (const checkbox of maskFiles.querySelectorAll("input")) checkbox.checked = false;
+      maskCount();
       save();
-      update({refresh: true});
+      update();
     });
-    masks.querySelector("summary").addEventListener("click", event => {
-      if (!state.background) event.preventDefault();
-    });
-    document.addEventListener("viewer-layers-added", event => update({refresh: true, added: event.detail}));
+    const addMap = get("manual-map-add");
+    bindViewerPopup(addMap, get("manual-map-actions"), undefined, addMap.parentElement);
+    get("manual-map-shortcut").addEventListener("click", () => addMap.click());
+    document.addEventListener("viewer-layers-added", event => update({added: event.detail}));
     document.addEventListener("viewer-study-stale", () => {
+      shownFileRequest = ++fileRequest;
       renderer.next();
-      readout.textContent = "";
+      readout.clear();
+      setViewerLoading(false);
     });
-    state = initial;
     listing();
     await update();
   } catch (error) {
-    message.textContent = error.message;
+    setViewerNotice(message, error.message);
+    setViewerLoading(false);
   }
 })();

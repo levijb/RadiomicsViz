@@ -209,35 +209,42 @@ produce a nonzero exit code.
 
 ## Viewer
 
-Run `radiomicviz view` on your desktop to start with an empty Multi viewer.
-Use the **+** buttons beside **Background**, **Mask / Segmentation**, and
-**Quantitative map**, or use the same actions from **File**. Pick multiple
-masks or integer segmentations and use the checkboxes to show them together.
-Each active layer has independent visibility, opacity, color, and voxel
-readouts. Single-region masks start with a solid color. Multi-label layers
-start with categorical colors, with a palette preview and an optional solid
-override. Open probability or continuous data through **Quantitative map**.
-**By label** supports up to 2,031 distinct foreground IDs in a 3D volume or a
-displayed 4D frame. In a 4D sequence, each original integer ID keeps the same
-color across frames, including when it disappears and returns. A volume or
-frame over the limit shows a diagnostic and uses a solid color. Voxel readouts
-retain the original IDs in both modes.
+Run `radiomicviz view` on your desktop and use **File** or the **+** buttons
+to open local files in the Multi viewer. Under **Mask / Segmentation** you
+can pick multiple files, use checkboxes to display them together, or choose
+**None** to hide them. Each active layer has its own visibility, opacity,
+color, and voxel readout. Single-region masks start with a solid color.
+Multi-label layers start with categorical colors. Choose from three
+categorical palettes and 24 solid colors with previews. **By label** supports
+up to 2,031 distinct foreground IDs in a 3D volume or displayed 4D frame.
+In a sequence, each original ID keeps its color when it disappears and
+returns. Above the limit the viewer shows a diagnostic and uses a solid
+color. Voxel readouts retain the original IDs in both modes.
 
-The background list retains previously picked images for this viewer process.
-Returning to a background restores that tab's layer selections and appearance.
-Each image–overlay pair needs its own space confirmation. The comparison checks
-dimensions, units, origin and orientation, spacing, and physical voxel-center
-corners. It allows 0.005 mm in origin and corner comparisons, 0.001 mm in
-spacing, and 0.0001 in direction components. Unspecified units or overlapping
-grids with differences require review. Disjoint grids and unsupported units
-are blocked. Sequences also require confirmation of frame correspondence.
+Open continuous or probability data through **Quantitative map**. Add a
+single file to display it immediately or add a folder to list its top-level
+NIfTI and NRRD maps. Choose a map to load its voxel data. Maps have 12
+gradient choices and use Viridis by default.
 
-The R, A, and S targets start at 0 mm. The crosshair starts at the image center
-and moves with **Go to RAS** or Enter. **File → Clear workspace** forgets the
-picked files and approvals. Use **File → Open Compute results…** for a bundle
-containing `results.json`; its recorded regions, measurements, and QC are
-separate from the manual files. If another tab changes the active study,
-reload when prompted.
+Loose overlays display automatically in their supplied physical coordinates.
+Matching grids and aligned crops display without a warning. The comparison
+uses dimensions, units, origin, orientation, spacing, and physical
+voxel-center corners. It allows 0.005 mm for origin and corner comparisons,
+0.001 mm for spacing, and 0.0001 for direction components. Unspecified
+units and overlapping grid differences show a warning and geometry details.
+Verify subject identity and anatomical alignment independently. Disjoint
+grids, unusable transforms, and unsupported units are blocked. Sequences
+have separate controls for temporal correspondence and independent
+inspection.
+
+Returning to a previously picked background restores that tab's layer
+selections and appearance. The footer's R, A, and S targets start at 0 mm.
+Use **Go to RAS** or Enter to move the crosshair from its initial image
+center. The live cursor and layer values appear next to the target controls.
+**File → Clear workspace** forgets the picked files and frame confirmations.
+Use **File → Open Compute results…** to view a bundle containing
+`results.json` with recorded regions, measurements, and QC. If another tab
+changes the active study, reload when prompted.
 
 The dialogs run on the computer hosting the viewer. Windows uses system file
 dialogs and other desktops use Tk. On a headless host, supply `--results`,

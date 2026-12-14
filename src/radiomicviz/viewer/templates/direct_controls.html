@@ -1,7 +1,8 @@
 <label {% if published %}hidden{% endif %}>Overlay <select id="overlay" disabled><option value="">None</option></select></label>
 <p id="relationship" aria-live="polite"></p>
-<details><summary>Spatial geometry</summary><pre id="geometry"></pre></details>
-<button id="confirm-space" type="button" hidden>Confirm common physical space for this session</button>
+<details><summary>Spatial geometry information</summary><pre id="geometry"></pre></details>
 <button id="confirm-order" type="button" hidden>Confirm same-order frame correspondence for this session</button>
 <label id="independent-control" hidden><input id="independent-overlay" type="checkbox"> Inspect overlay independently</label>
 {% include "frame_controls.html" %}
+{% set inline_ras = true %}
+{% include "ras_controls.html" %}

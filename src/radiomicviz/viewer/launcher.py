@@ -66,7 +66,7 @@ def register_launcher(app, initial_study, selected_app, manual):
 
     @app.post("/api/open/<role>")
     def open_selection(role):
-        if role not in {*overlays, "results", "image", "background", "clear"}:
+        if role not in {*overlays, "map-folder", "results", "image", "background", "clear"}:
             abort(404)
         try:
             with lock:
@@ -83,7 +83,7 @@ def register_launcher(app, initial_study, selected_app, manual):
                         abort(404)
                     manual.validate(layer)
                     return activate(background=layer)
-                if role in overlays and background is None:
+                if (role in overlays or role == "map-folder") and background is None:
                     return jsonify(message="Open a background image before adding an overlay."), 409
             if not picker_lock.acquire(blocking=False):
                 return jsonify(message="Finish the open file dialog first."), 409
@@ -99,6 +99,9 @@ def register_launcher(app, initial_study, selected_app, manual):
                     return stale_study()
                 if not paths:
                     return jsonify(cancelled=True)
+                if role == "map-folder":
+                    indexed, message = manual.index_maps(paths[0])
+                    return jsonify(added=[layer.id for layer in indexed], kind=role, message=message)
                 if role in overlays:
                     added = manual.add(overlays[role], paths, background=background)
                     return jsonify(added=[layer.id for layer in added], kind=overlays[role])
