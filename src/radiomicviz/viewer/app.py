@@ -70,9 +70,15 @@ def build_app(
     access_token: str | None = None,
     allowed_hosts: tuple[str, ...] = (),
     desktop_study: str | None = None,
+    manual=None,
+    background=None,
 ) -> Flask:
     empty = all(source is None for source in (manifest_path, dataset, results, image))
-    if empty:
+    desktop_launcher = empty and desktop_study is None
+    if desktop_launcher:
+        from radiomicviz.viewer.manual import ManualFiles
+
+        manual = ManualFiles(cache_mb, blind)
         desktop_study = secrets.token_hex(16)
     catalog = layout.Catalog(manifest_path, variant=variant) if manifest_path is not None else None
     published = None
@@ -256,14 +262,14 @@ def build_app(
             published=choices,
             version=__version__,
             desktop_study=desktop_study,
-            source="empty" if empty else "loose" if direct else "results",
+            source="manual" if manual else "loose" if direct else "results",
         )
 
     @app.get("/favicon.ico")
     def favicon():
         return Response(status=204)
 
-    if empty:
+    if desktop_launcher:
         from radiomicviz.viewer.launcher import register_launcher
 
         def selected_app(study, **selection):
@@ -271,19 +277,22 @@ def build_app(
                              verify_integrity=verify_integrity, blind=blind, access_token=token,
                              allowed_hosts=allowed_hosts, desktop_study=study)
 
-        register_launcher(app, desktop_study, selected_app)
-        return app
-
-    if desktop_study is not None:
+        register_launcher(app, desktop_study, selected_app, manual)
+    elif desktop_study is not None:
         from radiomicviz.viewer.launcher import register_study_guard
 
         register_study_guard(app, desktop_study)
 
+    if manual is not None:
+        from radiomicviz.viewer.inputs import register_manual_files
+
+        register_manual_files(app, manual, background)
+        return app
+
     if image is not None:
         from radiomicviz.viewer.inputs import register_direct_files
 
-        register_direct_files(app, volumes, image, masks, labels, maps, blind=blind, cache_mb=cache_mb,
-                              desktop_menu=desktop_study is not None)
+        register_direct_files(app, volumes, image, masks, labels, maps, blind=blind, cache_mb=cache_mb)
         return app
 
     if published is not None:

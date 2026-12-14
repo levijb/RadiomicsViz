@@ -26,7 +26,8 @@ OWNED = {
     "viewer/_frames.py", "viewer/static/frames.js", "viewer/templates/frame_controls.html",
     "viewer/published.py", "viewer/launcher.py", "viewer/desktop_picker.py",
     "viewer/templates/direct_controls.html", "viewer/static/open.js", "viewer/static/workspace.js",
-    "viewer/static/study.js",
+    "viewer/static/study.js", "viewer/static/manual.js", "viewer/static/colors.js",
+    "viewer/manual.py", "viewer/templates/manual_controls.html",
 }
 
 
@@ -135,6 +136,8 @@ def check_installed_wheel(check, fixture=None):
             if check == "viewer-wheel":
                 run([python, "-I", TESTS / "acceptance/desktop_picker.py"], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/open_viewer.py", python], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/manual_workspace.py", python], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/categorical_colors.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/study_tabs.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/published_browser.py", exe], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/results_workspace.py", exe, work / "synthetic-results.png"],

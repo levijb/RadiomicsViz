@@ -16,11 +16,10 @@
   const styles = new Map(Array.from(layerStyles.querySelectorAll("[data-results-layer]"), fieldset => [
     fieldset.dataset.resultsLayer, {
       fieldset, visible: fieldset.querySelector("[data-visible]"),
-      opacity: fieldset.querySelector("[data-opacity]"), colormap: fieldset.querySelector("[data-colormap]"),
+      opacity: fieldset.querySelector("[data-opacity]"), color: fieldset.querySelector("[data-color]"),
       output: fieldset.querySelector("output"),
     },
   ]));
-  const defaultColormaps = {image: "gray", mask: "red", labels: "warm", map: "viridis"};
   let displayed = new Map();
   const nv = new niivue.Niivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
@@ -37,8 +36,21 @@
     if (!item) return;
     // Keep hidden volumes on the same physical grid and frame as visible volumes.
     const opacity = style.visible.checked ? Number(style.opacity.value) : 0;
-    const colormap = style.colormap.value || defaultColormaps[item.role];
-    if (item.volume.colormap !== colormap) item.volume.setColormap(colormap);
+    const config = colorChoices(nv, item, key === "roi" ? 1 : 0);
+    const selected = config.choices.some(choice => choice.id === style.selected) ? style.selected : config.fallback;
+    const apply = value => {
+      const color = applyColor(item, config, value);
+      if (key === "overlay" && color) labelLegend(get("results-legend"), item, color, item.recorded);
+    };
+    if (style.item !== item) {
+      style.item = item;
+      colorMenu(style.color, item.name, config, selected, value => {
+        style.selected = value;
+        apply(value);
+        nv.updateGLVolume();
+      });
+    }
+    apply(selected);
     if (item.volume.opacity !== opacity) item.volume.opacity = opacity;
   }
 
@@ -125,7 +137,7 @@
       ? "&background=" + background.id + "&source_frame=" + frame + "&source_revision=" + background.revision
       : "&frame=" + frame);
     const item = await render.load(layer, layerUrl(layer) + query, Boolean(background));
-    return item && {...item, role: layer.role};
+    return item && {...item, role: layer.role, recorded: layer.labels};
   }
 
   async function renderVolumes() {
@@ -194,14 +206,6 @@
     else nav.display(frame);
     if (!label) return;
     const volume = label.volume;
-    const labels = new Map(Object.entries(overlay.labels));
-    if (!labels.size) {
-      for (const label of volume.img) {
-        if (label !== 0) labels.set(String(label), "");
-        if (labels.size === 32) break;
-      }
-    }
-    get("results-legend").textContent = [...labels].map(([label, name]) => name ? label + " " + name : "Label " + label).join(" · ");
     const source = image && overlay !== driver ? {id: image.id, frame, revision: image.revision} : null;
     picker.setLayer({viewer: nv, volume, url: layerUrl(overlay) + "/zone", bindings: overlay.bindings,
       modalities: overlay.measurement_modalities, source});

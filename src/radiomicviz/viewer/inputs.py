@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -86,6 +87,40 @@ def overlaps(first, second):
     return True
 
 
+def check_space(base, overlay):
+    if base.units != overlay.units and "unknown" not in (base.units, overlay.units):
+        raise VolumeError("units", "incompatible spatial units")
+    if not overlaps(base, overlay):
+        raise VolumeError("disjoint", "disjoint physical extents")
+
+
+def compare_grids(base, overlay):
+    """Compare voxel-center corners and allow small header roundoff in RAS mm."""
+    def corners(grid):
+        indices = np.array(list(product(*[(0, size - 1) for size in grid.geometry.size])))
+        return indices @ grid.affine[:3, :3].T + grid.affine[:3, 3]
+
+    def directions(grid):
+        basis = grid.affine[:3, :3]
+        return basis / np.linalg.norm(basis, axis=0)
+
+    delta = float(np.linalg.norm(corners(base) - corners(overlay), axis=1).max())
+    differences = []
+    if base.geometry.size != overlay.geometry.size:
+        differences.append("dimensions")
+    if not np.allclose(base.affine[:3, 3], overlay.affine[:3, 3], rtol=0, atol=0.005):
+        differences.append("origin")
+    if not np.allclose(directions(base), directions(overlay), rtol=0, atol=1e-4):
+        differences.append("orientation")
+    if not np.allclose(base.geometry.spacing, overlay.geometry.spacing, rtol=0, atol=0.001):
+        differences.append("spacing")
+    if delta > 0.005:
+        differences.append("physical corners")
+    if "unknown" in (base.units, overlay.units):
+        differences.append("unspecified units")
+    return dict(differences=differences, corner_delta_mm=round(delta, 5))
+
+
 @dataclass(frozen=True)
 class FileLayer:
     id: str
@@ -106,14 +141,13 @@ def _file_layers(kind, paths, *, blind, start=1):
         yield FileLayer(lid, kind, path.resolve(), title)
 
 
-def register_direct_files(app, volumes, image, masks, labels, maps, *, blind, cache_mb, desktop_menu=False):
+def register_direct_files(app, volumes, image, masks, labels, maps, *, blind, cache_mb):
     layers = {
         layer.id: layer
         for kind, paths in (("image", (image,)), ("mask", masks), ("labels", labels), ("map", maps))
         for layer in _file_layers(kind, paths, blind=blind)
     }
-    _register_file_routes(app, volumes, layers, cache_mb=cache_mb, base=next(iter(layers.values())),
-                          desktop_menu=desktop_menu, blind=blind)
+    _register_file_routes(app, volumes, layers, cache_mb=cache_mb, base=next(iter(layers.values())))
 
 
 def register_published_files(app, volumes, images, *, blind, cache_mb):
@@ -124,15 +158,13 @@ def register_published_files(app, volumes, images, *, blind, cache_mb):
     _register_file_routes(app, volumes, layers, cache_mb=cache_mb)
 
 
-def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, desktop_menu=False, blind=False):
-    app.secret_key = secrets.token_bytes(32)
-    frames = FrameStore(cache_mb)
+def register_manual_files(app, manual, base):
+    _register_file_routes(app, manual.volumes, {}, cache_mb=manual.cache_mb, base=base, manual=manual)
 
-    def check_space(base_grid, grid):
-        if base_grid.units != grid.units and "unknown" not in (base_grid.units, grid.units):
-            raise VolumeError("units", "incompatible spatial units")
-        if not overlaps(base_grid, grid):
-            raise VolumeError("disjoint", "disjoint physical extents")
+
+def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=None):
+    app.secret_key = secrets.token_bytes(32)
+    frames = manual.frames if manual else FrameStore(cache_mb)
 
     def inspect(layer, *, independent=False):
         grid, revision = _inspect_source(layer.path)
@@ -143,27 +175,16 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, desktop_
         pair_revision = hashlib.sha256((base_revision + revision).encode("ascii")).hexdigest()
         return grid, pair_revision, base_grid
 
-    if desktop_menu:
-        def add_layers(kind, paths):
-            nonlocal layers
-            start = 1 + sum(layer.kind == kind for layer in layers.values())
-            paths = [path.resolve(strict=True) for path in paths]
-            base_grid = spatial_grid(base.path)
-            for path in paths:
-                grid = spatial_grid(path)
-                # Sequences can also be opened independently of the background.
-                if grid.series is None:
-                    check_space(base_grid, grid)
-            added = list(_file_layers(kind, paths, blind=blind, start=start))
-            # Readers already using the previous layer map can finish normally.
-            layers = {**layers, **{layer.id: layer for layer in added}}
-            return [dict(id=layer.id, kind=layer.kind, title=layer.title) for layer in added]
-
-        app.extensions["radiomicviz_add_layers"] = add_layers
+    def approved(layer, revision, order=False):
+        if manual:
+            return manual.approved(base.id, layer.id, revision, order)
+        return session.get(layer.id + ("_order" if order else "")) == revision
 
     @app.get("/api/files")
     def files():
-        if base is None:
+        if manual:
+            visible = manual.layers.values()
+        elif base is None:
             selected = layers.get(request.args.get("image"))
             if selected is None:
                 abort(404)
@@ -173,41 +194,57 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, desktop_
         entries = []
         for layer in visible:
             info = dict(id=layer.id, name=layer.name, kind=layer.kind, title=layer.title)
+            if manual:
+                info["title"] = manual.title(layer)
+                info["categorical"] = layer.kind == "labels"
             try:
                 grid, standalone_revision = _inspect_source(layer.path)
                 info.update(size=grid.geometry.size, affine=grid.affine[:3].tolist(), units=grid.units,
                             **frame_metadata(grid.series), standalone_revision=standalone_revision)
-                _, revision, driver = inspect(layer) if layer.kind != "image" else (grid, standalone_revision, None)
-                info.update(revision=revision, confirmed=session.get(layer.id) == revision,
-                            same_order=session.get(layer.id + "_order") == revision,
+                revision, driver = standalone_revision, None
+                if layer.kind != "image" and base is not None:
+                    _, revision, driver = inspect(layer)
+                info.update(revision=revision, confirmed=bool(driver and approved(layer, revision)),
+                            same_order=bool(driver and approved(layer, revision, True)),
                             can_pair=bool(driver and grid.series and driver.series and driver.frames == grid.frames))
+                if manual and driver:
+                    info["comparison"] = compare_grids(driver, grid)
             except VolumeError as error:
                 info.update(error=error.message)
             entries.append(info)
+        if manual:
+            return jsonify(files=entries, background=base.id if base else None, workspace=manual.id)
         return jsonify(entries)
 
     @app.route("/api/files/<lid>", methods=["GET", "POST"])
     def file_layer(lid):
-        layer = layers.get(lid)
+        layer = (manual.layers if manual else layers).get(lid)
         if layer is None:
+            abort(404)
+        if manual and (base is None or (layer.kind == "image" and layer.id != base.id)):
             abort(404)
         independent = request.args.get("independent") == "1" and layer.kind != "image"
         grid, revision, driver = inspect(layer, independent=independent)
         if request.args.get("revision") != revision:
             return jsonify(message="File geometry changed. Select the layer again to review its geometry."), 409
         if request.method == "POST":
-            if request.args.get("same_order") == "1":
+            order = request.args.get("same_order") == "1"
+            if order:
                 if (driver is None or grid.series is None or driver.series is None or grid.frames != driver.frames
-                        or session.get(lid) != revision):
+                        or not approved(layer, revision)):
                     raise VolumeError("frame", "Confirm common space and use sequences with the same frame count.")
-                session[lid + "_order"] = revision
-            elif not independent and layer.kind != "image":
-                session[lid] = revision
+            if not independent and layer.kind != "image":
+                if manual:
+                    from .launcher import STUDY_HEADER, stale_study
+                    if not manual.approve(request.headers.get(STUDY_HEADER), base.id, lid, revision, order):
+                        return stale_study()
+                else:
+                    session[lid + ("_order" if order else "")] = revision
             return Response(status=204)
         if driver is not None:
-            if session.get(lid) != revision:
+            if not approved(layer, revision):
                 return jsonify(message="Confirm common physical space for this overlay."), 409
-            if grid.series and session.get(lid + "_order") != revision:
+            if grid.series and not approved(layer, revision, True):
                 raise VolumeError("frame", "Confirm same-order frame correspondence or inspect independently.")
         frame = frame_number(request.args.get("frame"), grid.frames)
 

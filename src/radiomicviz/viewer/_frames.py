@@ -190,7 +190,8 @@ class FrameStore:
         header = series.header.copy()
         if discrete and (header.get_data_dtype().str[1:] not in LABEL_DTYPES
                          or header.get_slope_inter() not in {(None, None), (1.0, 0.0)}):
-            raise VolumeError("unsupported", "unsupported label type or scaling for an integer NIfTI frame")
+            raise VolumeError("unsupported", "unsupported label type or scaling for an integer NIfTI frame. "
+                              "Open probability or continuous data as a Quantitative map.")
         header.set_data_shape(series.geometry.size)
         start = len(header.binaryblock) + 4
         header.set_data_offset(start)

@@ -125,9 +125,14 @@ def check_viewer(exe, screenshot):
 
                 overlay = page.locator('[data-results-layer="overlay"]')
                 original = canvas.screenshot()
-                overlay.locator("[data-colormap]").select_option("green")
+                overlay.locator(".color-menu summary").click()
+                overlay.get_by_role("button", name="Solid color · Cyan", exact=True).click()
                 assert canvas.screenshot() != original
-                overlay.locator("[data-colormap]").select_option("")
+                click_world(page, world)
+                assert_selected(page, zone="1", name="central_habitat", label=2, modality=modality,
+                                status="Complete", reason="", value=measurement)
+                overlay.locator(".color-menu summary").click()
+                overlay.get_by_role("button", name="By label · Atlas", exact=True).click()
                 overlay.locator("[data-visible]").uncheck()
                 assert canvas.screenshot() != original
                 overlay.locator("[data-visible]").check()

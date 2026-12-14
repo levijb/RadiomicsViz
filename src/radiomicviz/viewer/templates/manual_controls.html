@@ -1,0 +1,21 @@
+<div class="manual-picks">
+  <label for="manual-background">Background</label>
+  <div class="manual-pick">
+    <select id="manual-background" disabled><option value="">None</option></select>
+    <button type="button" data-pick="image" aria-label="Browse for background">+</button>
+  </div>
+  <span id="manual-mask-label">Mask / Segmentation</span>
+  <div class="manual-pick">
+    <details id="manual-masks">
+      <summary aria-labelledby="manual-mask-label manual-mask-count" aria-disabled="true"><span id="manual-mask-count">None</span></summary>
+      <div id="manual-mask-options"></div>
+    </details>
+    <button type="button" data-pick="segmentation" data-overlay disabled aria-label="Browse for mask or segmentation">+</button>
+  </div>
+  <label for="manual-map">Quantitative map</label>
+  <div class="manual-pick">
+    <select id="manual-map" disabled><option value="">None</option></select>
+    <button type="button" data-pick="map" data-overlay disabled aria-label="Browse for quantitative map">+</button>
+  </div>
+</div>
+<p id="manual-message" role="status"></p>

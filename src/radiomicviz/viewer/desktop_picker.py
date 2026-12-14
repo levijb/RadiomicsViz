@@ -9,8 +9,8 @@ import subprocess
 import sys
 
 
-_TITLES = {"results": "Open results folder", "image": "Open background image",
-           "mask": "Add mask", "labels": "Add labels", "map": "Add map"}
+_TITLES = {"results": "Open Compute results", "image": "Open background image",
+           "segmentation": "Add mask / segmentation", "map": "Add quantitative map"}
 
 _WINDOWS_DIALOG = r"""
 $ErrorActionPreference = 'Stop'
@@ -32,7 +32,7 @@ try {
         $dialog = New-Object Windows.Forms.OpenFileDialog
         $dialog.Title = $env:RVZ_PICK_TITLE
         $dialog.Filter = 'MRI volumes (*.nii;*.nii.gz;*.nrrd)|*.nii;*.nii.gz;*.nrrd'
-        $dialog.Multiselect = $env:RVZ_PICK_ROLE -ne 'image'
+        $dialog.Multiselect = $env:RVZ_PICK_ROLE -eq 'segmentation'
         $dialog.CheckFileExists = $true
     }
     $paths = @()
@@ -100,7 +100,7 @@ def _tk_dialog(role):
             path = filedialog.askdirectory(**options, mustexist=True)
         else:
             options["filetypes"] = [("MRI volumes", ("*.nii", "*.nii.gz", "*.nrrd"))]
-            if role != "image":
+            if role == "segmentation":
                 return list(filedialog.askopenfilenames(**options))
             path = filedialog.askopenfilename(**options)
         return [path] if path else []

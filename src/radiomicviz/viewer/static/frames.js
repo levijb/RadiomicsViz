@@ -6,17 +6,45 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
   const slider = document.getElementById("frame-index");
   const position = document.getElementById("frame-position");
   const go = document.getElementById("world-go");
+  const status = document.getElementById("world-status");
   const coordinates = ["r", "a", "s"].map(axis => document.getElementById("world-" + axis));
   let driver;
   slider.addEventListener("input", onFrame);
-  go.addEventListener("click", () => {
-    if (!nv.volumes.length || coordinates.some(input => !input.value || !input.validity.valid)) return;
+  function navigate() {
+    if (go.disabled || !nv.volumes.length) return;
+    if (coordinates.some(input => input.validity.badInput
+        || (input.value !== "" && !Number.isFinite(input.valueAsNumber)))) {
+      status.textContent = "Enter valid numbers for R, A and S.";
+      return;
+    }
+    if (coordinates.some(input => input.value === "")) {
+      status.textContent = "Enter all three coordinates in mm. Use 0 for an axis you haven't changed.";
+      return;
+    }
     const location = nv.mm2frac(coordinates.map(input => input.valueAsNumber), 0, true);
-    if (Array.from(location).slice(0, 3).some(value => value < 0 || value > 1)) return;
+    if (!insideVolume(location)) {
+      status.textContent = "That RAS location is outside the displayed volume.";
+      return;
+    }
+    status.textContent = "";
     nv.scene.crosshairPos = location;
     nv.drawScene();
     nv.createOnLocationChange();
-  });
+  }
+  go.addEventListener("click", navigate);
+  for (const input of coordinates) {
+    input.addEventListener("input", () => { status.textContent = ""; });
+    input.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        navigate();
+      }
+    });
+  }
+  function ready(enabled) {
+    go.disabled = !enabled;
+    for (const input of coordinates) input.disabled = !enabled;
+  }
   return {
     choose(layer) {
       if (driver?.id !== layer?.id || driver?.revision !== layer?.revision) slider.value = "0";
@@ -30,16 +58,20 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       const time = driver?.time;
       const timing = time ? " · " + Number((time.origin + frame * time.step).toPrecision(8)) + " " + time.unit : "";
       position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + timing : "";
-      go.disabled = false;
+      ready(Boolean(driver));
     },
     pending() {
       position.textContent = "Loading frame " + (Number(slider.value) + 1);
-      go.disabled = true;
+      ready(false);
     },
     failed() {
       position.textContent = "Frame " + (Number(slider.value) + 1) + " unavailable";
     },
   };
+}
+
+function insideVolume(fraction) {
+  return Array.from(fraction).slice(0, 3).every(value => value >= 0 && value <= 1);
 }
 
 function createFrameRenderer(nv, names, readout) {
@@ -76,7 +108,9 @@ function createFrameRenderer(nv, names, readout) {
             volume.cal_min = 0.5;
             volume.cal_max = Math.max(1, volume.global_max);
           }
-          return {key, volume, name: layer.title || layer.name, id: layer.id};
+          const classification = layer.categorical || (layer.role && discrete)
+            ? prepareCategorical(volume, layer.sequence) : null;
+          return {key, volume, name: layer.title || layer.name, id: layer.id, classification};
         },
         commit(layers) {
           if (ticket !== generation) return false;
@@ -96,9 +130,9 @@ function createFrameRenderer(nv, names, readout) {
           names.clear();
           for (const layer of layers) names.set(layer.volume.id, layer.name);
           for (const layer of layers.slice(nv.volumes.length)) nv.addVolume(layer.volume);
-          if (world) {
+        if (world) {
             const fraction = nv.mm2frac(world, 0, true);
-            if (Array.from(fraction).slice(0, 3).every(value => value >= 0 && value <= 1)) {
+          if (insideVolume(fraction)) {
               nv.scene.crosshairPos = fraction;
             }
           }

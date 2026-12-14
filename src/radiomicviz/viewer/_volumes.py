@@ -160,7 +160,8 @@ def _check_label_values(array: np.ndarray) -> None:
         raise VolumeError(
             "unsupported_labels",
             f"Unsupported labels: the renderer requires integer values from "
-            f"{-_MAX_EXACT_LABEL:,} through {_MAX_EXACT_LABEL:,}.",
+            f"{-_MAX_EXACT_LABEL:,} through {_MAX_EXACT_LABEL:,}. "
+            "Open probability or continuous data as a Quantitative map.",
         )
 
 

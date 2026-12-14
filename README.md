@@ -209,15 +209,35 @@ produce a nonzero exit code.
 
 ## Viewer
 
-Run `radiomicviz view` on your desktop to start with an empty Multi viewer. Use
-**File → Open results folder…** for a bundle containing `results.json`, or
-**File → Open background image…** for a loose volume. Once a background is open,
-use the same menu to add masks, labels, or maps from any folder and confirm the
-physical-space relationship before displaying them. Open another background or
-results folder from the File menu to switch studies. Results bundles retain
-their recorded regions, habitat rows, and QC.
-The server has one active study. If another tab switches studies, reload the
-old tab when prompted.
+Run `radiomicviz view` on your desktop to start with an empty Multi viewer.
+Use the **+** buttons beside **Background**, **Mask / Segmentation**, and
+**Quantitative map**, or use the same actions from **File**. Pick multiple
+masks or integer segmentations and use the checkboxes to show them together.
+Each active layer has independent visibility, opacity, color, and voxel
+readouts. Single-region masks start with a solid color. Multi-label layers
+start with categorical colors, with a palette preview and an optional solid
+override. Open probability or continuous data through **Quantitative map**.
+**By label** supports up to 2,031 distinct foreground IDs in a 3D volume or a
+displayed 4D frame. In a 4D sequence, each original integer ID keeps the same
+color across frames, including when it disappears and returns. A volume or
+frame over the limit shows a diagnostic and uses a solid color. Voxel readouts
+retain the original IDs in both modes.
+
+The background list retains previously picked images for this viewer process.
+Returning to a background restores that tab's layer selections and appearance.
+Each image–overlay pair needs its own space confirmation. The comparison checks
+dimensions, units, origin and orientation, spacing, and physical voxel-center
+corners. It allows 0.005 mm in origin and corner comparisons, 0.001 mm in
+spacing, and 0.0001 in direction components. Unspecified units or overlapping
+grids with differences require review. Disjoint grids and unsupported units
+are blocked. Sequences also require confirmation of frame correspondence.
+
+The R, A, and S targets start at 0 mm. The crosshair starts at the image center
+and moves with **Go to RAS** or Enter. **File → Clear workspace** forgets the
+picked files and approvals. Use **File → Open Compute results…** for a bundle
+containing `results.json`; its recorded regions, measurements, and QC are
+separate from the manual files. If another tab changes the active study,
+reload when prompted.
 
 The dialogs run on the computer hosting the viewer. Windows uses system file
 dialogs and other desktops use Tk. On a headless host, supply `--results`,

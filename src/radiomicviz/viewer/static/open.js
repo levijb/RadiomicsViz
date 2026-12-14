@@ -18,31 +18,48 @@
   summary.addEventListener("click", event => {
     if (pending) event.preventDefault();
   });
-  menu.addEventListener("click", async event => {
+  document.addEventListener("click", event => {
     const action = event.target.closest("[data-pick]");
-    if (!action || pending) return;
+    if (!action || action.disabled) return;
+    if (menu.contains(action)) summary.focus();
+    open(action.dataset.pick);
+  });
+  document.addEventListener("viewer-background", event => open("background", {id: event.detail}));
+
+  async function open(role, body) {
+    if (pending) return;
     menu.open = false;
-    summary.focus();
     pending = true;
     summary.setAttribute("aria-disabled", "true");
-    status.textContent = "Choose in the file dialog on the viewer computer.";
+    status.textContent = ["clear", "background"].includes(role) ? "" : "Choose in the file dialog on the viewer computer.";
     try {
-      const response = await viewerFetch("/api/open/" + action.dataset.pick, {method: "POST"});
+      const options = {method: "POST"};
+      if (body) {
+        options.headers = {"Content-Type": "application/json"};
+        options.body = JSON.stringify(body);
+      }
+      const response = await viewerFetch("/api/open/" + role, options);
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Could not open the selection.");
       if (data.opened) {
+        if (role === "clear") {
+          const workspace = sessionStorage.getItem("rvz-manual-active");
+          if (workspace) sessionStorage.removeItem("rvz-manual-" + workspace);
+          sessionStorage.removeItem("rvz-manual-active");
+        }
         window.location.replace("/");
         return;
       }
       if (data.added) {
-        document.dispatchEvent(new CustomEvent("viewer-layers-added", {detail: data.added}));
+        document.dispatchEvent(new CustomEvent("viewer-layers-added", {detail: data}));
       }
       status.textContent = "";
     } catch (error) {
       status.textContent = error.message;
     } finally {
+      document.dispatchEvent(new Event("viewer-dialog-finished"));
       pending = false;
       summary.removeAttribute("aria-disabled");
     }
-  });
+  }
 })();

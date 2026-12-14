@@ -3,6 +3,7 @@
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -27,11 +28,11 @@ def bundle(root, name, mean):
 
 def pick(page, action):
     page.locator("#viewer-file summary").click()
-    page.get_by_role("button", name=action + "…", exact=True).click()
+    page.get_by_role("button", name=action if action == "Clear workspace" else action + "…", exact=True).click()
 
 
 def open_bundle(page, name, fixture):
-    pick(page, "Open results folder")
+    pick(page, "Open Compute results")
     expect(page.locator("#results-run")).to_contain_text(f"Synthetic {name} ·")
     setup(page, fixture)
     background = page.locator("#results-image")
@@ -59,10 +60,12 @@ def check(python):
         before = snapshot_tree(root)
         choices = work / "choices.json"
         calls = work / "dialog calls.txt"
+        release = work / "release-delayed-picker"
         choices.write_text(json.dumps({
             "results": [[a.source.parent], [b.source.parent]],
             "image": [[first_files / "image.nii.gz"], [second_image]],
-            "mask": [[second_files / "left.nii.gz"]],
+            "segmentation": [[second_files / "left.nii.gz"],
+                             {"release": release, "paths": [first_files / "left.nii.gz"]}],
         }, default=str), encoding="utf-8")
         browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         try:
@@ -115,28 +118,49 @@ def check(python):
                 expect(tab1.locator("#results-run")).to_contain_text("Synthetic B ·")
 
                 pick(tab1, "Open background image")
-                overlay1 = tab1.locator("#overlay")
+                overlay1 = tab1.locator("#manual-map")
                 expect(overlay1).to_be_enabled()
                 tab2.reload()
-                expect(tab2.locator("#overlay")).to_be_enabled()
+                expect(tab2.locator("#manual-map")).to_be_enabled()
                 pick(tab2, "Open background image")
-                overlay2 = tab2.locator("#overlay")
+                overlay2 = tab2.locator("#manual-map")
                 expect(tab2.locator("#image-name")).to_have_text(second_image.name)
                 expect(overlay2).to_be_enabled()
                 assert calls.read_text(encoding="utf-8").splitlines() == ["results", "results", "image", "image"]
-                with tab1.expect_response(lambda response: response.url.endswith("/api/open/mask")) as mask:
-                    pick(tab1, "Add mask")
+                with tab1.expect_response(lambda response: response.url.endswith("/api/open/segmentation")) as mask:
+                    pick(tab1, "Add mask / segmentation")
                 assert mask.value.status == 409
                 assert mask.value.json()["error"] == "stale_study"
                 expect(tab1.locator("#study-status")).to_contain_text("Reload")
                 assert calls.read_text(encoding="utf-8").splitlines() == ["results", "results", "image", "image"]
-                expect(overlay2.locator("option")).to_have_count(1)
-                pick(tab2, "Add mask")
-                expect(overlay2.locator("option:checked")).to_have_text("mask · left.nii.gz")
-                expect(tab2.locator("#confirm-space")).to_be_visible()
-                assert calls.read_text(encoding="utf-8").splitlines()[-1] == "mask"
+                expect(tab2.locator("#manual-mask-options input")).to_have_count(0)
+                pick(tab2, "Add mask / segmentation")
+                expect(tab2.locator("#manual-mask-options input:checked")).to_have_count(1)
+                expect(tab2.locator("[data-confirm-space]")).to_be_visible()
+                assert calls.read_text(encoding="utf-8").splitlines()[-1] == "segmentation"
+                tab2.locator("#manual-background").select_option(label="image.nii.gz")
+                expect(tab2.locator("#image-name")).to_have_text("image.nii.gz")
+                with tab1.expect_response(lambda response: response.url.endswith("/api/open/segmentation")) as old:
+                    pick(tab1, "Add mask / segmentation")
+                assert old.value.json()["error"] == "stale_study"
+                tab1.reload()
+                expect(tab1.locator("#manual-map")).to_be_enabled()
+                with tab1.expect_response(lambda response: response.url.endswith("/api/open/segmentation")) as late:
+                    with tab1.expect_request("**/api/open/segmentation"):
+                        pick(tab1, "Add mask / segmentation")
+                    deadline = time.monotonic() + 5
+                    while calls.read_text(encoding="utf-8").splitlines().count("segmentation") < 2:
+                        assert time.monotonic() < deadline, "The delayed picker did not start"
+                        time.sleep(0.025)
+                    pick(tab2, "Clear workspace")
+                    expect(tab2.locator("#manual-background option")).to_have_count(1)
+                    release.touch()
+                assert late.value.json()["error"] == "stale_study"
+                expect(tab2.locator("#manual-mask-options input")).to_have_count(0)
+                expect(tab2.locator("#readout")).to_be_empty()
                 assert not errors, errors
-                print("Stale loose tab could not open a picker or add an overlay. Active tab added its mask.")
+                print("Stale loose tab could not open a picker or add an overlay. Active tab added its mask. "
+                      "Switch-away-and-back kept the old tab stale, and Clear rejected a delayed picker.")
         finally:
             browser.close()
         assert snapshot_tree(root) == before

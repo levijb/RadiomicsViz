@@ -14,7 +14,7 @@ from zone_fixtures import indexed
 
 
 PICKER_DRIVER = """
-import json, sys
+import json, sys, time
 from pathlib import Path
 from unittest.mock import patch
 from radiomicviz.cli import main
@@ -23,10 +23,24 @@ calls = Path(sys.argv[2])
 def choose(role):
     with calls.open("a", encoding="utf-8") as log:
         print(role, file=log)
-    return [Path(path) for path in responses[role].pop(0)]
+    choice = responses[role].pop(0)
+    if isinstance(choice, dict):
+        deadline = time.monotonic() + 15
+        while not Path(choice["release"]).exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("test picker was not released")
+            time.sleep(0.025)
+        choice = choice["paths"]
+    return [Path(path) for path in choice]
 with patch("radiomicviz.viewer.desktop_picker.choose_paths", choose), patch("webbrowser.open"):
     main(args=["view"])
 """
+
+
+def layer_panel(page, name):
+    return page.locator("#manual-layers fieldset").filter(
+        has=page.locator("legend").get_by_text(name, exact=True),
+    )
 
 
 def check(python):
@@ -46,8 +60,7 @@ def check(python):
         calls = work / "dialog calls.txt"
         choices.write_text(json.dumps({
             "image": [[scans / "image.nii.gz"], [scans / "absent.nii.gz"], [scans / "image.nii.gz"]],
-            "mask": [[layers / "left.nii.gz"], []],
-            "labels": [[layers / "zones.nii.gz"]],
+            "segmentation": [[layers / "left.nii.gz"], [layers / "zones.nii.gz"], []],
             "map": [[layers / "cropped.nrrd"]],
             "results": [[scans], [fixture.source.parent], []],
         }, default=str), encoding="utf-8")
@@ -73,42 +86,39 @@ def check(python):
                 expect(page.locator(".results-canvas")).to_have_css("background-color", "rgb(0, 0, 0)")
                 assert not calls.exists()
                 menu.click()
-                expect(page.get_by_role("button", name="Add mask…")).to_be_disabled()
+                expect(page.get_by_role("button", name="Add mask / segmentation…", exact=True)).to_be_disabled()
                 menu.press("Escape")
                 assert not calls.exists()
 
                 pick("Open background image")
-                overlay = page.get_by_role("combobox", name="Overlay", exact=True)
-                expect(overlay).to_be_enabled()
+                expect(page.locator("#world-go")).to_be_enabled()
                 expect(multi).to_have_attribute("aria-pressed", "true")
                 observe_renderer(page)
-                for action, role, name, value in (
-                    ("Add mask", "mask", "left.nii.gz", 1),
-                    ("Add labels", "labels", "zones.nii.gz", 7),
-                    ("Add map", "map", "cropped.nrrd", 41.25),
+                for action, name, value in (
+                    ("Add mask / segmentation", "left.nii.gz", 1),
+                    ("Add mask / segmentation", "zones.nii.gz", 7),
+                    ("Add quantitative map", "cropped.nrrd", 41.25),
                 ):
                     pick(action)
-                    expect(overlay.locator("option:checked")).to_have_text(f"{role} · {name}")
-                    page.get_by_role("button", name="Confirm common physical space for this session").click()
-                    expect(page.locator("#relationship")).to_have_text("Showing " + name)
+                    panel = layer_panel(page, name)
+                    panel.get_by_role("button", name="Confirm aligned space").click()
+                    expect(panel.locator(".manual-relationship")).to_have_text("Showing " + name)
                     click_world(page, (18, -12, 38))
-                    expect(page.locator("#readout")).to_have_text(
-                        f"World (RAS mm)  18, -12, 38\nimage.nii.gz  87\n{name}  {value}", use_inner_text=True,
-                    )
-                expect(overlay.locator("option")).to_have_count(4)
-                overlay.select_option(label="mask · left.nii.gz")
-                expect(page.locator("#relationship")).to_have_text("Showing left.nii.gz")
-                pick("Add mask")
+                    expect(page.locator("#readout")).to_contain_text("World (RAS mm)  18, -12, 38")
+                    expect(page.locator("#readout")).to_contain_text("image.nii.gz  87")
+                    expect(page.locator("#readout")).to_contain_text(f"{name}  {value}")
+                expect(page.locator("#manual-layers fieldset")).to_have_count(3)
+                pick("Add mask / segmentation")
                 expect(status).to_be_empty()
                 pick("Open background image")
                 expect(status).to_contain_text("selection is no longer available")
-                pick("Open results folder")
+                pick("Open Compute results")
                 expect(status).to_contain_text("Results index")
-                expect(overlay.locator("option")).to_have_count(4)
-                expect(page.locator("#relationship")).to_have_text("Showing left.nii.gz")
+                expect(page.locator("#manual-layers fieldset")).to_have_count(3)
+                expect(layer_panel(page, "left.nii.gz").locator(".manual-relationship")).to_have_text("Showing left.nii.gz")
                 print("Empty Multi workspace and File menu. Loose overlay readouts 1, 7, 41.25, with cancellation and invalid selection recovery.")
 
-                pick("Open results folder")
+                pick("Open Compute results")
                 expect(page.locator("#results-region option")).to_have_count(2)
                 expect(multi).to_have_attribute("aria-pressed", "true")
                 setup(page, fixture)
@@ -116,17 +126,17 @@ def check(python):
                 central(page, fixture)
                 page.get_by_role("button", name="qc", exact=True).click()
                 expect(page.locator("#results-report")).to_contain_text("Synthetic indexed QC record")
-                pick("Open results folder")
+                pick("Open Compute results")
                 expect(status).to_be_empty()
                 central(page, fixture)
                 pick("Open background image")
-                expect(overlay).to_be_enabled()
-                expect(overlay.locator("option")).to_have_count(1)
+                expect(page.locator("#world-go")).to_be_enabled()
+                expect(page.locator("#manual-layers fieldset")).to_have_count(3)
                 expect(page.locator("#zone-result")).to_have_count(0)
                 expect(page.locator("#results-report")).to_have_count(0)
                 expect(page.locator("#readout")).not_to_contain_text("Fixed k2")
                 expect(menu).to_be_visible()
-                print("Results: recorded QC and label 2 / zone 1 / T1 Mean 12.5. Cancel kept the measurement. File menu switched back to a clean image.")
+                print("Results: recorded QC and label 2 / zone 1 / T1 Mean 12.5. Cancel kept the measurement. Manual layers restored without recorded results.")
         finally:
             browser.close()
         assert snapshot_tree(study) == before

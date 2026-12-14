@@ -17,18 +17,7 @@
       <output>{{ '%.2f' | format(opacity) }}</output>
     </span>
   </label>
-  <label>Colormap
-    <select data-colormap aria-label="{{ title }} colormap">
-      <option value="">Default</option>
-      <option value="gray">Gray</option>
-      <option value="red">Red</option>
-      <option value="green">Green</option>
-      <option value="warm">Warm</option>
-      <option value="viridis">Viridis</option>
-      <option value="plasma">Plasma</option>
-      <option value="inferno">Inferno</option>
-    </select>
-  </label>
+  <div data-color></div>
 </fieldset>
 {% endmacro %}
 <body class="viewer-workspace {{ source }}-viewer" data-blind="{{ 'true' if blind else 'false' }}"
@@ -38,11 +27,12 @@
   <details id="viewer-file">
     <summary>File</summary>
     <div class="file-actions">
-      <button type="button" data-pick="results">Open results folder…</button>
       <button type="button" data-pick="image">Open background image…</button>
-      <button type="button" data-pick="mask" data-overlay disabled>Add mask…</button>
-      <button type="button" data-pick="labels" data-overlay disabled>Add labels…</button>
-      <button type="button" data-pick="map" data-overlay disabled>Add map…</button>
+      <button type="button" data-pick="segmentation" data-overlay disabled>Add mask / segmentation…</button>
+      <button type="button" data-pick="map" data-overlay disabled>Add quantitative map…</button>
+      <hr>
+      <button type="button" data-pick="results">Open Compute results…</button>
+      <button type="button" data-pick="clear">Clear workspace</button>
     </div>
   </details>
   {% endif %}
@@ -50,7 +40,7 @@
   {% if source == "results" %}
   <span class="workspace-title" id="results-run"></span>
   <button id="results-rescan" type="button">Refresh files</button>
-  {% elif source == "loose" %}
+  {% elif source == "manual" %}
   <span class="workspace-title" id="image-name"></span>
   {% endif %}
   {% if desktop_study %}
@@ -63,10 +53,12 @@
     <section class="results-section" aria-labelledby="results-view-title">
       <h2 id="results-view-title">View mode</h2>
       <div class="results-mode">
-        <button id="results-multi" type="button" aria-pressed="true" {% if source == "empty" %}disabled{% endif %}>Multi</button>
-        <button id="results-3d" type="button" aria-pressed="false" {% if source == "empty" %}disabled{% endif %}>3D</button>
+        <button id="results-multi" type="button" aria-pressed="true">Multi</button>
+        <button id="results-3d" type="button" aria-pressed="false" {% if source == "manual" %}data-ready disabled{% endif %}>3D</button>
       </div>
-      {% if source != "empty" %}
+      {% if source == "manual" %}
+        {% include "manual_controls.html" %}
+      {% endif %}
       <label class="results-check"><input id="results-crosshairs" type="checkbox" checked> Crosshairs</label>
       <label for="results-zoom">Zoom</label>
       <div class="results-range">
@@ -75,13 +67,10 @@
         <button type="button" id="results-zoom-in" aria-label="Zoom in">+</button>
         <output id="results-zoom-value" for="results-zoom">1.00×</output>
       </div>
-      {% endif %}
     </section>
-    {% if source == "loose" %}
-    <section class="results-section" aria-labelledby="loose-layers-title">
-      <h2 id="loose-layers-title">Layers</h2>
-      {% include "direct_controls.html" %}
-    </section>
+    {% if source == "manual" %}
+      {% include "frame_controls.html" %}
+      <section id="manual-layers" aria-label="Layer appearance"></section>
     {% elif source == "results" %}
     <section class="results-section" aria-labelledby="results-layers-title">
       <h2 id="results-layers-title">Layers</h2>
@@ -130,14 +119,15 @@
 <script src="{{ url_for('static', filename='workspace.js') }}"></script>
 <script src="{{ url_for('static', filename='study.js') }}"></script>
 {% if desktop_study %}<script src="{{ url_for('static', filename='open.js') }}"></script>{% endif %}
-{% if source != "empty" %}
+{% if source in ("manual", "results") %}
   <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>
+  <script src="{{ url_for('static', filename='colors.js') }}"></script>
   <script src="{{ url_for('static', filename='frames.js') }}"></script>
   {% if source == "results" %}
     <script src="{{ url_for('static', filename='zone_selection.js') }}"></script>
     <script src="{{ url_for('static', filename='results.js') }}"></script>
   {% else %}
-    <script src="{{ url_for('static', filename='direct.js') }}"></script>
+    <script src="{{ url_for('static', filename='manual.js') }}"></script>
   {% endif %}
 {% endif %}
 </body>
