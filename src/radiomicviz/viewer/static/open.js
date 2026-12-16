@@ -32,7 +32,7 @@
     menu.open = false;
     pending = true;
     summary.setAttribute("aria-disabled", "true");
-    setViewerNotice(status, ["clear", "background"].includes(role) ? "" : "Choose in the file dialog on the viewer computer.");
+    setViewerNotice(status, ["clear", "background"].includes(role) ? "" : "Select a file/folder in file explorer");
     try {
       const options = {method: "POST"};
       if (body) {
@@ -57,9 +57,9 @@
       if (data.added) {
         document.dispatchEvent(new CustomEvent("viewer-layers-added", {detail: data}));
       }
-      setViewerNotice(status, data.message || "");
+      setViewerNotice(status, data.message || "", data.severity);
     } catch (error) {
-      setViewerNotice(status, error.message);
+      setViewerNotice(status, error.message, "error");
     } finally {
       document.dispatchEvent(new Event("viewer-dialog-finished"));
       pending = false;

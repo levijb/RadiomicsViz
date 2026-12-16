@@ -107,10 +107,10 @@ def frame(page, index):
 def read(page, value, *overlays, direct=False, image=None):
     locator = page.locator("#readout")
     if direct:
-        expected = [f"World (RAS mm)  {WORLD_TEXT}", f"{image or 't1.nii.gz'}  {value}", *overlays]
+        expected = [f"Position (RAS mm)  {WORLD_TEXT}", f"{image or 't1.nii.gz'}  {value}", *overlays]
         expect(locator).to_have_text("\n".join(expected), use_inner_text=True)
     else:
-        expected = [f"World (RAS mm)  {WORLD_TEXT}"]
+        expected = [f"Position (RAS mm)  {WORLD_TEXT}"]
         background = page.locator("#background-readout")
         if image == "Unmapped labels":
             expected.append(f"{image}  |  Label: {value}")
@@ -175,6 +175,8 @@ def indexed(page):
     frame(page, 1)
     read(page, 20, "Static ROI  |  Label: 1")
     expect(message).to_have_text("No overlay for this frame.")
+    assert message.evaluate("node => !node.dataset.severity && !node.getAnimations().length")
+    expect(page.locator("#zone-result")).to_be_empty()
     assert canvas.screenshot() == only_roi[1], "Null correspondence left overlay pixels."
     frame(page, 0)
     read(page, 10, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 2")
@@ -189,6 +191,23 @@ def indexed(page):
     assert middle.status == 422 and middle.json()["message"] == "No overlay for this frame."
     assert "Declared frame count differs" in next(x["availability"] for x in data["layers"]
                                                   if x["id"] == keys["Header count mismatch"])
+
+    # A genuine failure on the ROI must be prominent even with an intentional
+    # gap in the selected overlay's correspondence.
+    roi_pattern = f"**/layer/{keys['Static ROI']}?*source_frame=1*"
+    page.route(roi_pattern, lambda route: route.fulfill(status=422, json={
+        "error": "synthetic_failure", "message": "Synthetic ROI could not be read"
+    }), times=1)
+    frame(page, 1)
+    read(page, 20)
+    expect(message).to_have_text("Static ROI — Synthetic ROI could not be read")
+    expect(message).to_have_attribute("data-severity", "warning")
+    note = page.locator("#results-info")
+    expect(note).to_have_text("No overlay for this frame.")
+    assert note.evaluate("node => !node.dataset.severity && !node.getAnimations().length")
+    frame(page, 0)
+    read(page, 10, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 2")
+    expect(note).to_be_empty()
 
     chooser.select_option(label="Frame-specific mask")
     read(page, 10, "Static ROI  |  Label: 1")

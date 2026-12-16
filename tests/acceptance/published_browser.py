@@ -97,7 +97,7 @@ def sample(page, role, value):
         page.locator(f"#world-{axis}").fill(str(coordinate))
     page.locator("#world-go").click()
     readout = page.locator("#readout")
-    expect(readout).to_contain_text("World (RAS mm)  38, -14, 72")
+    expect(readout).to_contain_text("Position (RAS mm)  38, -14, 72")
     expect(readout).to_contain_text(re.compile(rf"^{role}.*  {value}$", re.MULTILINE))
 
 

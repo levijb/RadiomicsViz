@@ -223,8 +223,10 @@ color. Voxel readouts retain the original IDs in both modes.
 
 Open continuous or probability data through **Quantitative map**. Add a
 single file to display it immediately or add a folder to list its top-level
-NIfTI and NRRD maps. Choose a map to load its voxel data. Maps have 12
-gradient choices and use Viridis by default.
+NIfTI and NRRD maps. Browsing another folder leaves the current map in
+place. The **Displayed** line names its folder and feature. Choose a
+feature to load and display it. Maps have 12 gradient choices and use
+Viridis by default.
 
 Loose overlays display automatically in their supplied physical coordinates.
 Matching grids and aligned crops display without a warning. The comparison
@@ -241,6 +243,10 @@ Returning to a previously picked background restores that tab's layer
 selections and appearance. The footer's R, A, and S targets start at 0 mm.
 Use **Go to RAS** or Enter to move the crosshair from its initial image
 center. The live cursor and layer values appear next to the target controls.
+In Multi, **Shift+wheel** temporarily zooms the slice under the pointer.
+Ordinary wheel scrolling restores the shared zoom before moving the slice.
+Changing the shared zoom or opening a different subject or reference grid
+clears the temporary zoom. **Reset zoom** also returns shared zoom to 1×.
 **File → Clear workspace** forgets the picked files and frame confirmations.
 Use **File → Open Compute results…** to view a bundle containing
 `results.json` with recorded regions, measurements, and QC. If another tab

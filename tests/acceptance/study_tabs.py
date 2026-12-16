@@ -89,10 +89,33 @@ def check(python):
                 assert [tab2.locator(control).input_value() for control in region_and_layer] == a_ids
 
                 tab1.bring_to_front()
+                tab1.evaluate("""() => {
+                  const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+                  const token = -815;
+                  const state = window.pendingOpacity = {canceled: false};
+                  window.cancelAnimationFrame = id => {
+                    if (id === token) state.canceled = true;
+                    else cancel(id);
+                  };
+                  window.requestAnimationFrame = callback => {
+                    state.pending = callback;
+                    return token;
+                  };
+                  try {
+                    const range = document.querySelector("[data-results-layer=overlay] [data-opacity]");
+                    range.value = ".15";
+                    range.dispatchEvent(new Event("input", {bubbles: true}));
+                  } finally {
+                    window.requestAnimationFrame = request;
+                  }
+                }""")
+                assert tab1.evaluate("() => Boolean(window.pendingOpacity.pending)")
                 with tab1.expect_response(lambda response: "/zone?" in response.url) as zone:
                     click_label(tab1, 3)
                 zone_response = zone.value
                 expect(tab1.locator("#study-status")).to_contain_text("Reload")
+                assert tab1.evaluate("window.pendingOpacity.canceled"), "A stale study left a pending repaint"
+                expect(tab1.locator("#readout")).to_be_empty()
                 expect(tab1.locator("#results-report")).to_be_empty()
                 report_response = qc(tab1)
                 expect(tab1.locator("#results-report")).to_be_hidden()

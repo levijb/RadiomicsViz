@@ -42,7 +42,7 @@ def selected(page, digest, modality="T1"):
 
 def sample(page, name, expected):
     locator = page.locator("#readout")
-    expect(locator).to_contain_text("World (RAS mm)  -19.25, 15.5, 30.75")
+    expect(locator).to_contain_text("Position (RAS mm)  -19.25, 15.5, 30.75")
     if name in {"T1", "FLAIR"}:
         expect(page.locator("#results-image option:checked")).to_have_text(name)
         locator = page.locator("#background-readout")

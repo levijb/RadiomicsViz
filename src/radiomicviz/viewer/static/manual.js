@@ -4,6 +4,7 @@
   const get = id => document.getElementById(id);
   const message = get("manual-message");
   const background = get("manual-background"), map = get("manual-map"), masks = get("manual-masks");
+  const collection = get("manual-map-collection");
   const maskOptions = get("manual-mask-options"), maskFiles = get("manual-mask-files");
   const panels = get("manual-layers");
   const inputs = ["r", "a", "s"].map(axis => get("world-" + axis));
@@ -13,13 +14,16 @@
     isColorbar: false, backColor: [0, 0, 0, 1], loadingText: "",
     crosshairWidth: 0.5, crosshairWidthUnit: "percent", crosshairColor: [1, 0, 0, 1],
   });
+  let setPaneReference;
   const renderer = createFrameRenderer(nv, null, null, {
     loadStarted: layer => { if (layer.kind === "image") setViewerLoading(true); },
     displayLayers: readout.setLayers,
+    referenceChanged: volume => setPaneReference(volume),
   });
   const nav = createFrameNavigation(nv, () => update(), true);
+  const redrawStyles = scheduleLayerRedraw(nv);
   let workspace, storage, prefs, selection, solo = null;
-  let state, visible = new Map(), initialWorld;
+  let state, visible = new Map(), initialWorld, displayedMap;
   let fileRequest = 0, shownFileRequest = 0;
   let backgroundReady = false, displayedNavigation;
 
@@ -55,6 +59,7 @@
       state = inventory;
       // A newer mask or frame change can supersede the render that requested the inventory.
       if (selection && (!previous || previous.background !== state.background
+          || JSON.stringify(previous.map_collections) !== JSON.stringify(state.map_collections)
           || previous.files.length !== state.files.length || state.files.some((file, i) =>
             file.id !== previous.files[i].id || file.title !== previous.files[i].title))) listing();
     }
@@ -78,15 +83,42 @@
     return selection.styles[id] ??= {color: "", opacity: 0.65, visible: true};
   }
 
+  function mapTitle(file, group) {
+    return group === "loose" ? file.title : file.feature;
+  }
+
+  function describeDisplayedMap() {
+    const layer = displayedMap;
+    get("manual-map-displayed").hidden = !layer;
+    if (!layer) return;
+    const group = state.map_collections.find(group => group.id === selection.mapCollection);
+    const name = group ? group.title + " · " + layer.name : layer.name;
+    const description = get("manual-map-description");
+    description.textContent = (styleFor(layer.id).visible ? "Displayed · " : "Hidden · ") + name;
+    description.title = description.textContent;
+  }
+
+  function listMaps() {
+    const groups = state.map_collections;
+    const focused = groups.find(group => group.id === prefs.mapBrowser)
+      || groups.find(group => group.id === selection.mapCollection) || groups[0];
+    collection.replaceChildren(...(groups.length ? groups.map(group => new Option(group.title, group.id))
+      : [new Option("No folders or files", "")]));
+    collection.value = focused?.id || "";
+    const entries = new Map(state.files.filter(file => file.kind === "map").map(file => [file.id, file]));
+    map.options.length = 0;
+    map.append(new Option("Select a map", ""), ...(focused?.maps || []).filter(id => entries.has(id))
+      .map(id => new Option(mapTitle(entries.get(id), focused.id), id)));
+    map.value = focused?.id === selection.mapCollection ? selection.map : "";
+    describeDisplayedMap();
+  }
+
   function listing() {
     const files = state.files;
     background.replaceChildren(new Option("None", ""), ...files.filter(file => file.kind === "image")
       .map(file => new Option(file.title, file.id)));
     background.value = state.background || "";
-    map.options.length = 0;
-    map.append(new Option("None", ""), ...files.filter(file => file.kind === "map")
-      .map(file => new Option(file.title, file.id)));
-    map.value = selection.map;
+    listMaps();
     maskCount();
     maskFiles.replaceChildren();
     for (const file of files.filter(file => file.kind === "labels")) {
@@ -118,7 +150,7 @@
     try {
       await request(chooseURL(layer) + "&same_order=1", {method: "POST"});
     } catch (error) {
-      setViewerNotice(message, error.message);
+      setViewerNotice(message, error.message, "error");
     }
     await update();
   }
@@ -212,14 +244,22 @@
       item.volume.opacity = style.visible ? style.opacity : 0;
       amount.value = style.opacity.toFixed(2);
     }
-    function updateOpacity() {
+    function updateOpacity(refreshReadout = false) {
       applyOpacity();
-      save();
-      nv.updateGLVolume();
-      nv.createOnLocationChange();
+      redrawStyles.schedule(refreshReadout);
     }
-    check.addEventListener("change", () => { style.visible = check.checked; updateOpacity(); });
-    range.addEventListener("input", () => { style.opacity = range.valueAsNumber; updateOpacity(); });
+    check.addEventListener("change", () => {
+      style.visible = check.checked;
+      updateOpacity(true);
+      describeDisplayedMap();
+      save();
+    });
+    range.addEventListener("pointerdown", redrawStyles.beginDrag);
+    range.addEventListener("input", () => {
+      style.opacity = range.valueAsNumber;
+      updateOpacity();
+    });
+    range.addEventListener("change", save);
     apply(selected);
     applyOpacity();
     controls.append(visibility, opacity, color, legend);
@@ -236,7 +276,7 @@
     nav.display(displayedNavigation.frame);
   }
 
-  async function update({added = null, mapChoice = selection.map} = {}) {
+  async function update({added = null, mapChoice = selection.map, group = selection.mapCollection} = {}) {
     const render = renderer.next();
     if (added?.kind === "labels") {
       selection.masks = [...new Set([...selection.masks, ...added.added])];
@@ -244,7 +284,8 @@
       save();
     }
     const mapId = added?.kind === "map" ? added.added[0] : mapChoice;
-    const selectingMap = mapId !== selection.map;
+    const groupId = mapId ? (added?.kind === "map" ? added.collection : group) : "";
+    const selectingMap = mapId !== selection.map || groupId !== selection.mapCollection;
     const nextSolo = selectingMap && solo === selection.map ? null : solo;
     try {
       const files = await fileList([mapId, ...selection.masks]);
@@ -256,7 +297,8 @@
       }
       if (base.error) throw new Error(base.error);
       const selected = [mapId, ...selection.masks]
-        .map(id => files.files.find(file => file.id === id)).filter(Boolean);
+        .map(id => files.files.find(file => file.id === id)).filter(Boolean)
+        .map(file => file.kind === "map" ? {...file, title: mapTitle(file, groupId)} : file);
       const independent = selected.find(layer => layer.id === nextSolo);
       const driver = independent || base;
       const frame = nav.choose(driver);
@@ -265,6 +307,7 @@
       if (!render.current()) return;
       const next = new Map();
       const nodes = [];
+      let mapOverlay;
       for (const layer of selected) {
         let item, issue;
         const paired = !independent && !layer.error && (!layer.sequence || layer.same_order);
@@ -278,26 +321,34 @@
             issue = error.message;
           }
           if (!render.current()) return;
-          if (item && paired) drawn.push(item);
+          if (item && paired) {
+            if (layer.kind === "map") mapOverlay = item;
+            else drawn.push(item);
+          }
           if (item) next.set(item.volume.id, styleFor(layer.id));
         }
         if (selectingMap && layer.id === mapId && (issue || layer.error)) {
-          setViewerNotice(message, layer.title + " — " + (issue || layer.error) + ". Choose another map.");
+          setViewerNotice(message, layer.title + " — " + (issue || layer.error) + ". Choose another map.", "error");
           restoreNavigation();
           return;
         }
         nodes.push(renderPanel(base, layer, item, !independent, issue));
       }
+      // Keep control order independent of the compositing stack.
+      if (mapOverlay) drawn.push(mapOverlay);
+      redrawStyles.cancel();
       const world = initialWorld;
       initialWorld = null;
       if (selectingMap) {
         selection.map = mapId;
-        map.value = mapId;
+        selection.mapCollection = groupId;
         solo = nextSolo;
         setViewerNotice(message, "");
         save();
       }
       visible = next;
+      displayedMap = drawn.find(layer => layer.kind === "map");
+      listMaps();
       panels.replaceChildren(...nodes);
       if (render.commit(drawn)) {
         backgroundReady = true;
@@ -315,7 +366,7 @@
       }
     } catch (error) {
       if (!render.current()) return;
-      setViewerNotice(message, error.message);
+      setViewerNotice(message, error.message, "error");
       restoreNavigation();
     } finally {
       if (render.current()) setViewerLoading(false);
@@ -331,8 +382,9 @@
     sessionStorage.setItem("rvz-manual-active", workspace);
     prefs = JSON.parse(sessionStorage.getItem(storage) || "{}");
     prefs.backgrounds ??= {};
-    const blank = {masks: [], map: "", styles: {}};
+    const blank = {masks: [], map: "", mapCollection: "", styles: {}};
     selection = initial.background ? (prefs.backgrounds[initial.background] ??= blank) : blank;
+    selection.mapCollection ??= initial.map_collections.find(group => group.maps.includes(selection.map))?.id || "";
     initialWorld = prefs.world;
     if (prefs.coordinates) inputs.forEach((input, index) => { input.value = prefs.coordinates[index]; });
     for (const input of inputs) input.addEventListener("input", () => {
@@ -340,11 +392,17 @@
       save();
     });
     await nv.attachToCanvas(get("gl"));
-    bindWorkspaceControls(nv);
+    setPaneReference = bindWorkspaceControls(nv, {
+      initialZoom: prefs.zoom ?? 1,
+      onZoom: scale => { prefs.zoom = scale; save(); },
+    });
     nv.onLocationChange = location => {
       if (!nv.volumes.length) return;
-      prefs.world = Array.from(location.mm).slice(0, 3);
-      if (prefs.world.every(Number.isFinite)) save();
+      const world = Array.from(location.mm).slice(0, 3);
+      if (world.every((value, i) => Number.isFinite(value)) && world.some((value, i) => value !== prefs.world?.[i])) {
+        prefs.world = world;
+        save();
+      }
       readout.show(location);
     };
     background.addEventListener("change", () => {
@@ -352,11 +410,17 @@
       background.value = state.background;
       if (choice) document.dispatchEvent(new CustomEvent("viewer-background", {detail: choice}));
     });
-    map.addEventListener("change", () => {
-      const mapChoice = map.value;
-      map.value = selection.map;
-      update({mapChoice});
+    collection.addEventListener("change", () => {
+      prefs.mapBrowser = collection.value;
+      listMaps();
+      save();
     });
+    map.addEventListener("change", () => {
+      const mapChoice = map.value, group = collection.value;
+      map.value = group === selection.mapCollection ? selection.map : "";
+      update({mapChoice, group});
+    });
+    get("manual-map-clear").addEventListener("click", () => update({mapChoice: ""}));
     const none = get("manual-mask-none");
     bindViewerPopup(masks, maskOptions, () => maskFiles.querySelector("input:checked") || none);
     none.addEventListener("click", () => {
@@ -373,17 +437,30 @@
     const addMap = get("manual-map-add");
     bindViewerPopup(addMap, get("manual-map-actions"), undefined, addMap.parentElement);
     get("manual-map-shortcut").addEventListener("click", () => addMap.click());
-    document.addEventListener("viewer-layers-added", event => update({added: event.detail}));
+    document.addEventListener("viewer-layers-added", event => {
+      const added = event.detail;
+      if (added.collection) {
+        prefs.mapBrowser = added.collection;
+        if (state.map_collections.some(group => group.id === prefs.mapBrowser)) listMaps();
+        save();
+      }
+      if (added.kind === "map-folder") {
+        // Indexing a folder never selects or decodes an overlay.
+        fileList().then(() => collection.focus()).catch(error => setViewerNotice(message, error.message, "error"));
+      } else update({added});
+    });
     document.addEventListener("viewer-study-stale", () => {
       shownFileRequest = ++fileRequest;
       renderer.next();
+      displayedMap = undefined;
+      describeDisplayedMap();
       readout.clear();
       setViewerLoading(false);
     });
     listing();
     await update();
   } catch (error) {
-    setViewerNotice(message, error.message);
+    setViewerNotice(message, error.message, "error");
     setViewerLoading(false);
   }
 })();

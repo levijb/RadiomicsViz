@@ -28,6 +28,8 @@ def check():
             assert Path(command[0]).is_absolute() and Path(command[0]).is_file()
             assert Path(command[0]).name.lower() == "powershell.exe"
             assert "-STA" in command and run.call_args.kwargs["env"]["RVZ_PICK_ROLE"] == role
+            assert "PickFolders = 0x20" in command[-1] and "ForceFileSystem = 0x40" in command[-1]
+            assert "FolderBrowserDialog" not in command[-1] and "OpenFileDialog" in command[-1]
             assert run.call_args.kwargs["env"]["SYSTEMROOT"] == root
     with patch("radiomicviz.viewer.desktop_picker.subprocess.run", side_effect=OSError):
         try:

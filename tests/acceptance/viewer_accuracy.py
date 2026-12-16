@@ -34,7 +34,7 @@ def go(page, world, *, direct=False):
             page.locator(f"#world-{axis}").fill(str(value))
         page.locator("#world-go").click()
         expect(page.locator("#world-status")).to_be_empty()
-    expect(page.locator("#readout")).to_contain_text("World (RAS mm)  " + ", ".join(f"{v:g}" for v in world))
+    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  " + ", ".join(f"{v:g}" for v in world))
 
 
 def cropped_files(root):

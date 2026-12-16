@@ -155,7 +155,7 @@ def check_frame(browser, work, python):
         endpoint = urljoin(url, route + f"?revision={t1['revision']}&frame=1")
         def read(value):
             expect(page.locator("#background-readout")).to_have_text(f"{path.name}  |  Voxel intensity: {value}")
-            expect(page.locator("#readout")).to_have_text(f"World (RAS mm)  {WORLD_TEXT}\nStatic ROI  |  Label: 1")
+            expect(page.locator("#readout")).to_have_text(f"Position (RAS mm)  {WORLD_TEXT}\nStatic ROI  |  Label: 1")
 
         go_to_landmark(page)
         frame(page, 1)

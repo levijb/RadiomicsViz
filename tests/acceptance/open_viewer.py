@@ -120,7 +120,7 @@ def check(python):
                 assert not calls.exists()
 
                 pick("Open background image")
-                expect(status).to_contain_text("Choose in the file dialog")
+                expect(status).to_contain_text("Select a file/folder in file explorer")
                 expect(canvas_status).to_have_text(idle)
                 release.touch()
                 expect(status).to_be_empty()
@@ -159,7 +159,7 @@ def check(python):
                     expect(panel.locator(".color-trigger")).to_be_visible()
                     expect(panel.locator(".layer-warning")).to_have_count(0)
                     click_world(page, (18, -12, 38))
-                    expect(page.locator("#readout")).to_contain_text("World (RAS mm)  18, -12, 38")
+                    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  18, -12, 38")
                     expect(page.locator("#background-readout")).to_have_text("image.nii.gz  |  Voxel intensity: 87")
                     quantity = "Voxel value" if action == "Add file" else "Label"
                     expect(page.locator("#readout")).to_contain_text(f"{name}  |  {quantity}: {value}")

@@ -12,7 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser import page_at, viewer_process
 from fixtures import snapshot_tree
-from manual_workspace import SHAPE, displayed, footer, pick, ready, snapshot, volume
+from manual_workspace import SHAPE, displayed, footer, pick, ready, sample, snapshot, volume
 from open_viewer import PICKER_DRIVER
 
 
@@ -39,41 +39,54 @@ VolumeStore.layer = read_layer
 
 
 def files(root):
-    base_name = "An unusually long synthetic background filename for checking the footer readout.nii"
+    base_name = "An unusually long synthetic background filename for checking the toolbar readout.nii"
     base = volume(root, base_name, np.indices(SHAPE).sum(axis=0).astype(np.int16))
     alternate = volume(root, "Alternate.nii", np.ones(SHAPE, np.int16))
-    folder = root / "Feature maps"
-    values = np.full(SHAPE, -7.5, np.float32)
-    first = volume(folder, "Map 000.nii", values)
-    for index in range(1, 91):
-        volume(folder, f"Map {index:03d}.nii", values)
-    last = volume(folder, "Map 091 lower.nii", np.full(SHAPE, 41.25, np.float32))
-    last = last.rename(folder / "Map 091.NII")
-    broken = volume(folder, "Map broken.nii", values)
+    mask = volume(root, "ROI.nii", np.ones(SHAPE, np.uint8))
+    folder_a = root / "thalamus" / "voxelwise" / "b32" / "T1"
+    folder_b = root / "lesions" / "voxelwise" / "b32" / "T1"
+    x = np.indices(SHAPE)[0].astype(np.float32)
+    for folder, values in [(folder_a, (x - 12) * 2 + 6.25), (folder_b, x ** 2 / 2 + 34.25)]:
+        volume(folder, "Map 000.nii", values)
+        for index in range(1, 91):
+            volume(folder, f"Map {index:03d}.nii", np.full(SHAPE, -7.5, np.float32))
+        volume(folder, "Map 091.NII", np.full(SHAPE, 41.25, np.float32))
+    failures = root / "Invalid candidates"
+    broken = volume(failures, "Map broken.nii", np.zeros(SHAPE, np.float32))
     with broken.open("r+b") as handle:
         handle.truncate(352)
-    far = volume(folder, "Map disjoint.nii", values, (90, 0, 0))
-    (folder / "features.json").write_text("{}", encoding="utf-8")
-    volume(folder, "Nested/Nested map.nii", values)
-    duplicate = volume(root, "Second folder/Map 000.nii", np.full(SHAPE, 13.5, np.float32))
+    volume(failures, "Map disjoint.nii", np.ones(SHAPE, np.float32), (90, 0, 0))
+    (folder_a / "features.json").write_text("{}", encoding="utf-8")
+    volume(folder_a, "Nested/Nested map.nii", np.ones(SHAPE, np.float32))
+    loose = volume(root, "Loose mean.nii", np.full(SHAPE, 13.5, np.float32))
+    unsupported = root / "Unsupported folder"
+    unsupported.mkdir()
+    (unsupported / "ignored.csv").write_text("value", encoding="utf-8")
     empty = root / "Empty folder"
     empty.mkdir()
-    (empty / "ignored.csv").write_text("value", encoding="utf-8")
     try:
-        (folder / "Map external link.nii").symlink_to(duplicate)
+        (folder_a / "Map external link.nii").symlink_to(loose)
     except OSError as error:
-        print(f"External-link fixture skipped because Windows blocked file links: {error.winerror if os.name == 'nt' else error.errno}")
-    choices = {"image": [[base], [alternate]],
-               "map-folder": [[folder], [folder], [], [empty], [duplicate.parent]],
-               "map": [[duplicate]]}
-    return choices, base, first, last, broken, far
+        print(f"External-link fixture skipped because the host blocked file links: {error.winerror if os.name == 'nt' else error.errno}")
+    choices = {"image": [[base], [alternate]], "segmentation": [[mask]],
+               "map-folder": [[folder_a], [folder_b], [folder_a], [folder_b], [],
+                              [empty], [unsupported], [failures]],
+               "map": [[loose]]}
+    return choices, base, mask, loose
+
+
+def examine_inventory(page):
+    token = page.locator("body").get_attribute("data-study")
+    response = page.request.get(urljoin(page.url, "/api/files"), headers={"X-RadiomicsViz-Study": token})
+    assert response.ok
+    return response.json()
 
 
 def check(python):
     with tempfile.TemporaryDirectory(prefix="rvz-map-folder-") as temp, sync_playwright() as pw:
         work = Path(temp)
         root = work / "synthetic"
-        choices, base, first, last, broken, far = files(root)
+        choices, base, mask, loose = files(root)
         before = snapshot_tree(root)
         responses, trace = work / "choices.json", work / "trace.txt"
         responses.write_text(json.dumps(choices, default=str), encoding="utf-8")
@@ -84,85 +97,137 @@ def check(python):
             with viewer_process(command, work, env=env) as address, page_at(browser, address) as page:
                 pick(page, "Open background image…")
                 ready(page, base.name)
+                pick(page, "Add mask / segmentation…")
+                displayed(page, mask.name)
                 maps = page.locator("#manual-map")
+                folder = page.locator("#manual-map-collection")
                 status = page.locator("#file-status")
+                label = page.locator("#manual-map-description")
                 readout = page.locator("#readout")
+                feature = "Map 000.nii"
+                center = (0, 0, 0)
+                page.locator("#world-go").click()
+
                 page.get_by_role("button", name="Browse for quantitative map").click()
                 page.get_by_role("button", name="Add folder…", exact=True).click()
-                expect(status).to_contain_text("Added 94 of 94 map files")
+                expect(status).to_contain_text("Added 92 of 92 map files")
                 expect(status).to_contain_text("Skipped")
-                expect(maps.locator("option")).to_have_count(95)
-                expect(maps).to_have_value("")
-                names = maps.locator("option").all_text_contents()
-                assert names[1:93] == [f"Map {i:03d}.nii" for i in range(91)] + [last.name], names
-                assert not any(name.startswith(("Nested", "Map external link")) for name in names)
+                expect(folder.locator("option:checked")).to_have_text("T1")
+                expected = ["Select a map", *[f"Map {n:03d}.nii" for n in range(91)], "Map 091.NII"]
+                expect(maps.locator("option")).to_have_text(expected)
                 assert "header Map " not in trace.read_text(encoding="utf-8")
                 assert "voxels Map " not in trace.read_text(encoding="utf-8")
-                token = page.locator("body").get_attribute("data-study")
-                catalogue = page.request.get(urljoin(page.url, "/api/files"), headers={"X-RadiomicsViz-Study": token})
-                assert catalogue.ok and "Feature maps" not in catalogue.text()
-                assert all("size" not in entry for entry in catalogue.json()["files"] if entry["kind"] == "map")
+                maps.select_option(label=feature)
+                displayed(page, feature).get_by_role("slider").fill("1")
+                expect(status).not_to_contain_text("Select a map to display it")
+                expect(status).to_contain_text("Skipped")
+                expect(status).to_have_attribute("data-severity", "warning")
+                expect(readout).to_contain_text("Map 000.nii  |  Voxel value: 6.25")
+                expect(readout).to_contain_text("ROI.nii  |  Label: 1")
+                a_pixel = sample(page, [center])[0]
 
-                maps.click()
-                if page.evaluate("CSS.supports('appearance: base-select')"):
-                    page.wait_for_function("() => document.querySelector('#manual-map').matches(':open')")
-                    snapshot(page, "manual-map-folder-list")
-                    page.keyboard.press("Escape")
-                maps.select_option(label=first.name)
-                displayed(page, first.name)
-                expect(readout).to_contain_text(f"{first.name}  |  Voxel value: -7.5")
-                for axis, value in zip("ras", ("-2.5", "1.5", "0")):
-                    page.locator(f"#world-{axis}").fill(value)
-                page.locator("#world-a").press("Enter")
-                expect(readout).to_contain_text("World (RAS mm)  -2.5, 1.5, 0")
-                expect(readout).to_contain_text(f"{first.name}  |  Voxel value: -7.5")
-                footer(page)
-                expect(page.locator("#background-readout")).to_contain_text(base.name)
-                maps.select_option(label=last.name)
-                displayed(page, last.name)
-                expect(readout).to_contain_text(f"{last.name}  |  Voxel value: 41.25")
-
-                for failure, diagnostic in ((broken, "voxel data are truncated"), (far, "disjoint physical extents")):
-                    maps.select_option(label=failure.name)
-                    expect(page.locator("#manual-message")).to_contain_text(diagnostic)
-                    expect(maps.locator("option:checked")).to_have_text(last.name)
-                    expect(readout).to_contain_text(f"{last.name}  |  Voxel value: 41.25")
                 pick(page, "Add folder…")
-                expect(status).to_contain_text("Added 0 of 94")
-                expect(maps.locator("option")).to_have_count(95)
-                expect(maps.locator("option:checked")).to_have_text(last.name)
+                expect(folder.locator("option:checked")).to_have_text("T1 · lesions")
+                expect(folder.locator("option")).to_have_text(["T1 · thalamus", "T1 · lesions"])
+                expect(maps.locator("option")).to_have_text(expected)
+                expect(maps).to_have_value("")
+                expect(label).to_have_text("Displayed · T1 · thalamus · Map 000.nii")
+                expect(readout).to_contain_text("Voxel value: 6.25")
+                inventory = examine_inventory(page)
+                all_maps = [entry for entry in inventory["files"] if entry["kind"] == "map"]
+                assert len({entry["id"] for entry in all_maps}) == 184
+                assert all("size" not in entry for entry in all_maps)
+                assert "voxels Map 050.nii" not in trace.read_text(encoding="utf-8")
+                if page.evaluate("CSS.supports('appearance: base-select')"):
+                    folder.click()
+                    page.wait_for_function("() => document.querySelector('#manual-map-collection').matches(':open')")
+                    snapshot(page, "map-two-folder-chooser")
+                    page.keyboard.press("Escape")
+                    maps.click()
+                    page.wait_for_function("() => document.querySelector('#manual-map').matches(':open')")
+                    snapshot(page, "map-feature-chooser")
+                    page.keyboard.press("Escape")
+                maps.select_option(label=feature)
+                expect(label).to_have_text("Displayed · T1 · lesions · Map 000.nii")
+                expect(readout).to_contain_text("Voxel value: 106.25")
+                expect(readout).to_contain_text("ROI.nii  |  Label: 1")
+                assert sample(page, [center])[0] != a_pixel
+                snapshot(page, "map-folder-b-displayed")
+
+                pick(page, "Add folder…")
+                expect(status).to_have_text("Folder already loaded · 92 maps available. Skipped 1 unsupported or unavailable files."
+                                            if not (choices["map-folder"][0][0] / "Map external link.nii").is_symlink()
+                                            else "Folder already loaded · 92 maps available. Skipped 2 unsupported or unavailable files.")
+                expect(folder.locator("option:checked")).to_have_text("T1 · thalamus")
+                expect(maps).to_have_value("")
+                maps.select_option(label=feature)
+                expect(readout).to_contain_text("Voxel value: 6.25")
+                assert sample(page, [center])[0] == a_pixel
+                pick(page, "Add folder…")
+                expect(status).to_have_text("Folder already loaded · 92 maps available")
+                expect(status).not_to_have_attribute("data-severity", "error")
+                assert status.evaluate("element => !element.getAnimations().length")
+                expect(folder.locator("option:checked")).to_have_text("T1 · lesions")
+                expect(maps.locator("option")).to_have_count(93)
+
                 with page.expect_response("**/api/open/map-folder") as canceled:
                     pick(page, "Add folder…")
                 assert canceled.value.json()["cancelled"]
                 expect(status).to_be_empty()
-                expect(readout).to_contain_text(f"{last.name}  |  Voxel value: 41.25")
+                expect(label).to_have_text("Displayed · T1 · thalamus · Map 000.nii")
+                for diagnostic in ("The folder is empty", "No supported top-level maps"):
+                    pick(page, "Add folder…")
+                    expect(status).to_contain_text(diagnostic)
+                    expect(readout).to_contain_text("Voxel value: 6.25")
+
                 pick(page, "Add folder…")
-                expect(status).to_contain_text("No supported top-level maps found")
-                expect(readout).to_contain_text(f"{last.name}  |  Voxel value: 41.25")
-                pick(page, "Add folder…")
-                expect(maps.locator("option")).to_have_count(96)
-                expect(maps.locator("option:checked")).to_have_text(last.name)
-                expect(maps.locator("option").last).to_have_text("Map 000.nii (2)")
+                expect(folder.locator("option:checked")).to_have_text("Invalid candidates")
+                for failure, diagnostic in (("Map broken.nii", "voxel data are truncated"),
+                                             ("Map disjoint.nii", "disjoint physical extents")):
+                    maps.select_option(label=failure)
+                    expect(page.locator("#manual-message")).to_contain_text(diagnostic)
+                    expect(maps).to_have_value("")
+                    expect(label).to_have_text("Displayed · T1 · thalamus · Map 000.nii")
                 pick(page, "Add file…")
-                displayed(page, "Map 000.nii (2)")
-                expect(readout).to_contain_text("Map 000.nii (2)  |  Voxel value: 13.5")
-                expect(maps.locator("option")).to_have_count(96)
+                displayed(page, loose.name)
+                expect(label).to_have_text(f"Displayed · Individual maps · {loose.name}")
+                expect(readout).to_contain_text("Voxel value: 13.5")
+                for axis, value in zip("ras", ("-2.5", "1.5", "0")):
+                    page.locator(f"#world-{axis}").fill(value)
+                page.locator("#world-a").press("Enter")
+                expect(readout).to_contain_text("Position (RAS mm)  -2.5, 1.5, 0")
+                footer(page)
+                expect(page.locator("#background-readout")).to_contain_text(base.name)
                 pick(page, "Open background image…")
                 ready(page, "Alternate.nii")
-                expect(maps.locator("option")).to_have_count(96)
                 expect(maps).to_have_value("")
                 page.locator("#manual-background").select_option(label=base.name)
                 ready(page, base.name)
-                expect(maps.locator("option:checked")).to_have_text("Map 000.nii (2)")
-                expect(readout).to_contain_text("Map 000.nii (2)  |  Voxel value: 13.5")
+                expect(label).to_have_text(f"Displayed · Individual maps · {loose.name}")
+                expect(readout).to_contain_text("Voxel value: 13.5")
+                expect(readout).to_contain_text("ROI.nii  |  Label: 1")
                 tested = trace.read_text(encoding="utf-8").splitlines()
                 assert {line for line in tested if line.startswith("voxels Map ")} == {
-                    f"voxels {first.name}", f"voxels {last.name}", f"voxels {broken.name}",
+                    "voxels Map 000.nii", "voxels Map broken.nii",
                 }, tested
                 assert "header Map 050.nii" not in tested
-                print("Folder import indexed 92 valid maps plus individual failures without voxel reads. "
-                      "First and last selected maps, signed RAS landmark, duplicate aliases, cancellation, "
-                      "failure rollback, and background history verified.", flush=True)
+
+            responses.write_text(json.dumps({"image": [[base]], "map-folder": choices["map-folder"][:2]},
+                                            default=str), encoding="utf-8")
+            blind = PICKER_DRIVER.replace('main(args=["view"])', 'main(args=["view", "--blind"])')
+            with viewer_process([python, "-I", "-c", blind, responses, work / "blind-calls"], work) as address:
+                with page_at(browser, address) as page:
+                    pick(page, "Open background image…")
+                    ready(page, "image 1")
+                    for number in (1, 2):
+                        pick(page, "Add folder…")
+                        expect(page.locator("#manual-map-collection option:checked")).to_have_text(f"Folder {number}")
+                    page.locator("#manual-map").select_option(label="map 93")
+                    expect(page.locator("#manual-map-description")).to_have_text("Displayed · Folder 2 · map 93")
+                    response = json.dumps(examine_inventory(page))
+                    assert all(term not in response for term in ("thalamus", "lesions", "Map 000.nii", str(root)))
+            print("184 distinct map files, folder A → B → A → B, exact 6.25 / 106.25 pixels and values, "
+                  "retained ROI, lazy reads, neutral blind labels, errors, cancellation and background history verified.")
         finally:
             browser.close()
         assert snapshot_tree(root) == before

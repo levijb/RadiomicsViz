@@ -35,16 +35,22 @@ def profiles(page, *, legacy=False):
       copy.height = picture.height;
       const ctx = copy.getContext("2d");
       ctx.drawImage(picture, 0, 0);
-      const scaleX = copy.width / nv.canvas.width, scaleY = copy.height / nv.canvas.height;
+      // Playwright encloses the fractional element bounds in whole CSS pixels.
+      // Those extra screenshot rows and columns are padding, not canvas scaling.
+      const rect = nv.canvas.getBoundingClientRect();
+      const scaleX = rect.width * devicePixelRatio / nv.canvas.width;
+      const scaleY = rect.height * devicePixelRatio / nv.canvas.height;
+      const leftPad = (rect.left + scrollX - Math.floor(rect.left + scrollX)) * devicePixelRatio;
+      const topPad = (rect.top + scrollY - Math.floor(rect.top + scrollY)) * devicePixelRatio;
       const pixel = (x, y) => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3);
-      const red = ([r, g, b]) => legacy ? r > g + 12 && r > b + 12 : r === 255 && g === 0 && b === 0;
+      const red = ([r, g, b]) => legacy ? r > g + 12 && r > b + 12 : r === 191 && g === 0 && b === 0;
       const thickness = Math.max(1, Math.round(nv.canvas.width / nv.canvas.clientWidth));
       return [nv.sliceTypeAxial, nv.sliceTypeCoronal, nv.sliceTypeSagittal].map(plane => {
         const {pos, tileIndex} = nv.frac2canvasPosWithTile(nv.scene.crosshairPos, plane);
         const tile = nv.screenSlices[tileIndex];
         const [l, t, w, h] = tile.leftTopWidthHeight;
-        const left = Math.min(l,l+w) * scaleX, top = t * scaleY;
-        const [x, y] = [Math.floor(pos[0] * scaleX), Math.floor(pos[1] * scaleY)];
+        const left = leftPad + Math.min(l, l + w) * scaleX, top = topPad + t * scaleY;
+        const [x, y] = [Math.floor(leftPad + pos[0] * scaleX), Math.floor(topPad + pos[1] * scaleY)];
         const radius = Math.max(5, thickness * 3);
         function trace(vertical) {
           const at = vertical ? y : x;
@@ -74,7 +80,7 @@ def assert_crosshairs(page, visible):
             assert len({offset for _, offset in samples}) == 1
             if visible:
                 assert abs(samples[0][1] + (width - 1) / 2) <= 1, samples[0]
-        assert (tile["center"] == [255, 0, 0]) == visible, tile["center"]
+        assert (tile["center"] == [191, 0, 0]) == visible, tile["center"]
 
 
 def image_fixture(data):
@@ -168,11 +174,13 @@ def check(python):
                 status = page.locator("#file-status")
                 title = page.locator("header h1").bounding_box()
                 pick(page, "Open background image…")
-                expect(status).to_contain_text("Choose in the file dialog")
+                expect(status).to_have_text("Select a file/folder in file explorer")
+                assert status.evaluate("element => !element.getAnimations().length && !element.dataset.severity")
                 expect(canvas_status).to_be_hidden()
                 release.touch()
                 expect(status).to_contain_text("volume header exceeds the package safety limit")
-                assert abs(status.bounding_box()["x"] - (title["x"] + title["width"])) <= 16
+                assert status.bounding_box()["x"] >= title["x"] + title["width"]
+                expect(status).to_have_attribute("data-severity", "error")
                 expect(status).to_have_css("color", "rgb(255, 85, 94)")
                 snapshot(page, "display-oversized-notification")
                 page.wait_for_function("() => !document.querySelector('#file-status').getAnimations().length")
@@ -185,11 +193,8 @@ def check(python):
                 with page.expect_response("**/api/open/image") as failure:
                     pick(page, "Open background image…")
                 assert failure.value.status == 422
-                expect(status).to_have_css("color", "rgb(255, 85, 94)")
-                assert status.evaluate("""element => {
-                  const [start, end] = element.getAnimations()[0].effect.getKeyframes();
-                  return start.color === end.color && start.backgroundColor === end.backgroundColor;
-                }""")
+                expect(status).to_have_css("color", "rgb(255, 115, 122)")
+                assert status.evaluate("element => !element.getAnimations().length")
                 expect(page.locator("#image-name")).to_have_text(base.name)
                 expect(view).to_have_text("T1.nii.gz  |  Voxel intensity: 87")
 
@@ -204,7 +209,9 @@ def check(python):
                 expect(page.locator("#image-name")).to_have_text(flair.name)
                 expect(view).to_have_text(f"{flair.name}  |  Voxel intensity: 99")
                 notice = status.bounding_box()
-                assert notice["x"] + notice["width"] <= page.locator("#image-name").bounding_box()["x"]
+                background = view.bounding_box()
+                assert background["x"] + background["width"] <= notice["x"]
+                assert notice["x"] + notice["width"] <= page.viewport_size["width"]
                 page.locator("#manual-background").select_option(label=base.name)
                 ready(page, base.name)
                 set_world(page, (0, 0, 0))
@@ -249,7 +256,7 @@ def check(python):
         finally:
             browser.close()
         assert snapshot_tree(data) == before
-        print("Pure red one-CSS-pixel crosshairs covered all three axes at two positions, zoom levels, "
+        print("#BF0000 one-CSS-pixel crosshairs covered all three axes at two positions, zoom levels, "
               "sidebar widths and two browser scales. Verified transient and reduced-motion notices, "
               "oversized-header rejection, background rollback and exact 87, 99, 1, 10 and 41.25 readouts.")
 

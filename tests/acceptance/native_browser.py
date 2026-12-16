@@ -26,7 +26,7 @@ def physical_affine(image):
 def assert_readout(page, world, name, value, *, quantity="Label"):
     report = page.locator("#readout")
     expected_world = ", ".join(f"{axis:g}" for axis in world)
-    expect(report).to_contain_text(f"World (RAS mm)  {expected_world}")
+    expect(report).to_contain_text(f"Position (RAS mm)  {expected_world}")
     if quantity == "Voxel intensity":
         report = page.locator("#background-readout")
     expect(report).to_contain_text(name + "  |  " + quantity + ": ")

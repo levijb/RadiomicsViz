@@ -124,15 +124,23 @@ def footer(page, *, narrow=False):
     readout = status.locator(".footer-readouts").evaluate("element => element.getBoundingClientRect().toJSON()")
     disclaimer = status.locator(".viewer-disclaimer").bounding_box()
     width = page.viewport_size["width"]
-    assert abs(ras["x"] + ras["width"] / 2 - width / 2) <= 1, ras
-    assert readout["x"] + readout["width"] < (disclaimer if narrow else ras)["x"]
     if narrow:
-        assert ras["y"] >= max(readout["y"] + readout["height"], disclaimer["y"] + disclaimer["height"])
+        assert ras["y"] >= readout["y"] + readout["height"]
         assert ras["x"] >= 0 and ras["x"] + ras["width"] <= width
     else:
-        assert ras["x"] + ras["width"] < disclaimer["x"]
+        assert readout["x"] + readout["width"] <= ras["x"]
+    if narrow and width <= 480:
+        assert readout["x"] + readout["width"] <= disclaimer["x"]
+        assert disclaimer["y"] + disclaimer["height"] <= ras["y"]
+    else:
+        assert ras["x"] + ras["width"] <= disclaimer["x"]
+    assert page.locator("header #background-readout").count() == 1
+    assert page.locator("footer #background-readout").count() == 0
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-    assert page.locator("#gl").bounding_box()["height"] > page.viewport_size["height"] * 0.78
+    canvas_height = page.locator("#gl").bounding_box()["height"]
+    assert canvas_height > page.viewport_size["height"] * 0.78, (
+        canvas_height, page.locator(".topbar").bounding_box(), status.bounding_box()
+    )
 
 
 def mask_menu(page, *, populated=False):

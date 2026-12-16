@@ -46,7 +46,7 @@
     const displayed = new Map();
     nv.onLocationChange = (location) => {
       const mm = Array.from(location.mm).slice(0, 3).map(n => Number(n.toFixed(3)));
-      const rows = ["World (RAS mm)  " + mm.join(", ")];
+      const rows = ["Position (RAS mm)  " + mm.join(", ")];
       for (const sample of location.values) {
         const layer = displayed.get(sample.id);
         if (layer && voxelInLayer(layer.volume, sample.vox)) rows.push(layer.name + "  " + sample.value);

@@ -100,11 +100,13 @@ def register_launcher(app, initial_study, selected_app, manual):
                 if not paths:
                     return jsonify(cancelled=True)
                 if role == "map-folder":
-                    indexed, message = manual.index_maps(paths[0])
-                    return jsonify(added=[layer.id for layer in indexed], kind=role, message=message)
+                    indexed, collection, message, skipped = manual.index_maps(paths[0])
+                    return jsonify(added=[layer.id for layer in indexed], collection=collection,
+                                   kind=role, message=message, severity="warning" if skipped else "info")
                 if role in overlays:
                     added = manual.add(overlays[role], paths, background=background)
-                    return jsonify(added=[layer.id for layer in added], kind=overlays[role])
+                    return jsonify(added=[layer.id for layer in added], kind=overlays[role],
+                                   collection="loose" if role == "map" else None)
                 if role == "results":
                     return activate(results=paths[0])
                 return activate(background=manual.add("image", paths[:1])[0])

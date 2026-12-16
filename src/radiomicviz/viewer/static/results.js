@@ -7,13 +7,14 @@
   const regions = get("results-region"), images = get("results-image"), overlays = get("results-overlay");
   const rois = get("results-roi"), independent = get("independent-overlay");
   const refresh = get("results-rescan"), message = get("results-message");
-  const report = get("results-report");
+  const report = get("results-report"), info = get("results-info");
   let reportSelection = 0;
   const layerStyles = get("results-layer-styles");
   const reports = new Set(["recorded_qc", "summary", "provenance"]);
   const blind = document.body.dataset.blind === "true";
   let results, region;
-  const readout = createWorkspaceReadout();
+  const readout = createWorkspaceReadout(item =>
+    Array.from(styles.values()).find(style => style.item?.volume === item.volume)?.visible.checked !== false);
   const styles = new Map(Array.from(layerStyles.querySelectorAll("[data-results-layer]"), fieldset => [
     fieldset.dataset.resultsLayer, {
       fieldset, visible: fieldset.querySelector("[data-visible]"),
@@ -21,7 +22,7 @@
       output: fieldset.querySelector("output"),
     },
   ]));
-  let displayed = new Map(), lastView;
+  let displayed = new Map(), lastView, setPaneReference;
   const nv = new niivue.Niivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
@@ -30,20 +31,26 @@
   const renderer = createFrameRenderer(nv, null, null, {
     loadStarted: () => setViewerLoading(true),
     displayLayers: readout.setLayers,
+    referenceChanged: volume => setPaneReference(volume),
   });
   const nav = createFrameNavigation(nv, () => renderVolumes(), true);
+  const redrawStyles = scheduleLayerRedraw(nv);
+
+  function applyOpacity(style, item) {
+    style.output.value = Number(style.opacity.value).toFixed(2);
+    const opacity = style.visible.checked ? Number(style.opacity.value) : 0;
+    if (item.volume.opacity !== opacity) item.volume.opacity = opacity;
+  }
 
   function applyLayerStyle(key, item) {
     const style = styles.get(key);
     style.fieldset.hidden = !item;
-    style.output.value = Number(style.opacity.value).toFixed(2);
     if (!item) {
       style.item = null;
       style.color.replaceChildren();
       return;
     }
     // Keep hidden volumes on the same physical grid and frame as visible volumes.
-    const opacity = style.visible.checked ? Number(style.opacity.value) : 0;
     const config = colorChoices(nv, item, key === "roi" ? 1 : 0);
     const selected = config.choices.some(choice => choice.id === style.selected) ? style.selected : config.fallback;
     const apply = value => {
@@ -59,7 +66,7 @@
       });
     }
     apply(selected);
-    if (item.volume.opacity !== opacity) item.volume.opacity = opacity;
+    applyOpacity(style, item);
   }
 
   async function request(url, options) {
@@ -157,10 +164,11 @@
   }
 
   function displayVolumes(render, drawn, active, world = null) {
+    redrawStyles.cancel();
     displayed = active;
     get("results-legend").textContent = "";
     for (const key of styles.keys()) applyLayerStyle(key, displayed.get(key));
-    render.commit(drawn, world);
+    render.commit(drawn, world, JSON.stringify(region?.key.slice(0, 2)));
   }
 
   function currentPosition() {
@@ -171,10 +179,15 @@
     return null;
   }
 
+  function showRenderNotices(issues = [], notes = []) {
+    setViewerNotice(message, (issues.length ? issues : notes).join(" "), issues.length ? "warning" : "info");
+    setViewerNotice(info, issues.length ? notes.join(" ") : "");
+  }
+
   async function renderVolumes({rollbackImage = false, fresh = false, position = null, notice = ""} = {}) {
     const render = renderer.next({fresh});
     picker.setLayer(null);
-    setViewerNotice(message, notice);
+    showRenderNotices(notice ? [notice] : []);
     const layers = region?.layers || [];
     const selectedImage = layers.find(layer => layer.id === images.value);
     const image = selectedImage?.availability === "present" ? selectedImage : null;
@@ -189,7 +202,7 @@
     nav.pending();
     const drawn = [];
     const active = new Map();
-    const issues = notice ? [notice] : [];
+    const issues = notice ? [notice] : [], notes = [];
     let label;
 
     try {
@@ -217,7 +230,7 @@
         }
         const mapping = layer.frame_map?.source === image.id ? layer.frame_map.overlay_frame_by_source_frame : null;
         if (mapping && mapping[frame] === null) {
-          issues.push("No overlay for this frame.");
+          if (!notes.length) notes.push("No overlay for this frame.");
           continue;
         }
         if (!mapping && (layer.sequence || layer.frame_map)) {
@@ -261,7 +274,7 @@
       if (render.current()) setViewerLoading(false);
     }
 
-    setViewerNotice(message, issues.join(" "));
+    showRenderNotices(issues, notes);
     displayVolumes(render, drawn, active, resume ? position.world : null);
     if ((driver || selectedImage) && !drawn.length) nav.failed();
     else nav.display(frame);
@@ -304,7 +317,7 @@
     for (const control of controls) control.disabled = true;
     picker.setLayer(null);
     clearReport();
-    setViewerNotice(message, "");
+    showRenderNotices();
     get("reconnect-status").textContent = "";
     const position = currentPosition();
     try {
@@ -332,7 +345,7 @@
       chooseRegion(!region || change !== "refresh");
       await renderVolumes({position: change === "refresh" ? position : null});
     } catch (error) {
-      setViewerNotice(message, error.message);
+      setViewerNotice(message, error.message, "error");
       setViewerLoading(false);
     } finally {
       for (const control of controls) control.disabled = false;
@@ -352,11 +365,14 @@
   rois.addEventListener("change", () => renderVolumes());
   independent.addEventListener("change", () => renderVolumes());
   refresh.addEventListener("click", () => update("refresh"));
+  layerStyles.addEventListener("pointerdown", event => {
+    if (event.target.matches("[data-opacity]")) redrawStyles.beginDrag(event);
+  });
   layerStyles.addEventListener("input", event => {
     const key = event.target.closest("[data-results-layer]")?.dataset.resultsLayer;
     if (key && displayed.has(key)) {
-      applyLayerStyle(key, displayed.get(key));
-      nv.updateGLVolume();
+      applyOpacity(styles.get(key), displayed.get(key));
+      redrawStyles.schedule(event.target.matches("[data-visible]"));
     }
   });
   get("reconnect-submit").addEventListener("click", async (event) => {
@@ -389,11 +405,11 @@
   });
   try {
     await nv.attachToCanvas(canvas);
-    bindWorkspaceControls(nv);
+    setPaneReference = bindWorkspaceControls(nv);
     nv.onLocationChange = readout.show;
     await update("initial");
   } catch (error) {
-    setViewerNotice(message, error.message);
+    setViewerNotice(message, error.message, "error");
   } finally {
     setViewerLoading(false);
   }

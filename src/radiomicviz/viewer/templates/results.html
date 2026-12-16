@@ -41,12 +41,18 @@
   </details>
   {% endif %}
   <h1>RadiomicsViz viewer</h1>
+  <div id="background-readout" class="readout" aria-live="polite">
+    <span class="workspace-title" id="image-name"></span><span id="background-voxel-value"></span>
+  </div>
   <div class="toolbar-notifications">
     {% if desktop_study %}
       <span class="workspace-status" id="file-status" role="status"></span>
       <span class="workspace-status" id="study-status" role="status"></span>
     {% endif %}
     <span class="workspace-status" id="{{ 'manual-message' if source == 'manual' else 'results-message' }}" role="status"></span>
+    {% if source == 'results' %}
+    <span class="workspace-status" id="results-info" role="status"></span>
+    {% endif %}
     <span class="workspace-status" id="loading-status" role="status"></span>
   </div>
   <div class="toolbar-context">
@@ -54,7 +60,6 @@
       <span class="workspace-title" id="results-run"></span>
       <button id="results-rescan" type="button">Refresh files</button>
     {% endif %}
-    <span class="workspace-title" id="image-name"></span>
   </div>
 </header>
 <main class="results-layout">
@@ -69,7 +74,10 @@
         {% include "manual_controls.html" %}
       {% endif %}
       <label class="results-check"><input id="results-crosshairs" type="checkbox" checked> Crosshairs</label>
-      <label for="results-zoom">Zoom</label>
+      <div class="zoom-heading">
+        <label for="results-zoom">Zoom</label>
+        <button id="results-zoom-reset" type="button">Reset zoom</button>
+      </div>
       <div class="results-range">
         <button type="button" id="results-zoom-out" aria-label="Zoom out">−</button>
         <input id="results-zoom" type="range" min="0.3" max="5" step="0.05" value="1">
@@ -128,9 +136,6 @@
 <footer class="results-status">
   <div class="footer-readouts" aria-live="polite">
     <div id="readout" class="readout"></div>
-    <div id="background-readout" class="readout">
-      <span id="background-voxel-name"></span><span id="background-voxel-value"></span>
-    </div>
   </div>
   {% include "ras_controls.html" %}
   <span class="viewer-disclaimer">{{ disclaimer }}</span>
@@ -142,6 +147,7 @@
   <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>
   <script src="{{ url_for('static', filename='colors.js') }}"></script>
   <script src="{{ url_for('static', filename='frames.js') }}"></script>
+  <script src="{{ url_for('static', filename='panes.js') }}"></script>
   {% if source == "results" %}
     <script src="{{ url_for('static', filename='zone_selection.js') }}"></script>
     <script src="{{ url_for('static', filename='results.js') }}"></script>

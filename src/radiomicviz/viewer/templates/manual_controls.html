@@ -14,13 +14,21 @@
     <label for="manual-map">Quantitative map</label>
     <button id="manual-map-shortcut" type="button" data-overlay disabled>Add folder or file</button>
   </div>
+  <label class="manual-map-collection" for="manual-map-collection">
+    Folder
+    <select id="manual-map-collection" class="map-select" data-overlay disabled></select>
+  </label>
   <div class="manual-pick">
-    <select id="manual-map" disabled>
+    <select id="manual-map" class="map-select" disabled>
       <button><selectedcontent></selectedcontent></button>
-      <option value="">None</option>
+      <option value="">Select a map</option>
     </select>
     <button id="manual-map-add" class="pick-add" type="button" popovertarget="manual-map-actions"
             data-overlay disabled aria-label="Browse for quantitative map">+</button>
+  </div>
+  <div id="manual-map-displayed" class="manual-map-displayed" hidden>
+    <span id="manual-map-description" role="status"></span>
+    <button id="manual-map-clear" type="button" data-overlay disabled>Remove map</button>
   </div>
 </div>
 <div id="manual-mask-options" class="viewer-popup" popover role="group" aria-labelledby="manual-mask-label">

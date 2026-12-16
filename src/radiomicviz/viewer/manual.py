@@ -16,6 +16,8 @@ class ManualFiles:
         self.cache_mb = cache_mb
         self.blind = blind
         self.layers = {}
+        self._map_folders = {}
+        self._loose_maps = ()
         self.volumes = VolumeStore(cache_mb)
         self.frames = FrameStore(cache_mb)
         self._frame_orders = {}
@@ -63,15 +65,49 @@ class ManualFiles:
 
     def add(self, kind, paths, *, background=None):
         resolved = (path.resolve(strict=True) for path in paths)
-        return self._add(kind, resolved, validate=lambda layer: self.validate(layer, background))
+        selected = self._add(kind, resolved, validate=lambda layer: self.validate(layer, background))
+        if kind == "map":
+            self._loose_maps = tuple(dict.fromkeys((*self._loose_maps, *(layer.id for layer in selected))))
+        return selected
+
+    def map_collections(self):
+        folders = self._map_folders
+        names = {}
+        for folder, (identifier, maps) in folders.items():
+            title = folder.name or "Folder"
+            peers = [path for path in folders if path.name.casefold() == folder.name.casefold()]
+            if self.blind:
+                title = "Folder " + identifier.removeprefix("folder-")
+            elif len(peers) > 1:
+                # Use the nearest ancestor that distinguishes this folder, without sending a path.
+                for depth, parent in enumerate(folder.parents):
+                    if parent.name and all(depth >= len(other.parents) or
+                            other.parents[depth].name.casefold() != parent.name.casefold()
+                            for other in peers if other != folder):
+                        title += " · " + parent.name
+                        break
+                else:
+                    title += " (" + identifier.removeprefix("folder-") + ")"
+            # Different repeated folder names can still produce identical display titles.
+            if title.casefold() in names:
+                title += " (" + identifier.removeprefix("folder-") + ")"
+            names[title.casefold()] = {"id": identifier, "title": title, "maps": maps}
+        loose = [{"id": "loose", "title": "Individual maps", "maps": self._loose_maps}] if self._loose_maps else []
+        return [*names.values(), *loose]
 
     def index_maps(self, folder):
-        folder = folder.resolve(strict=True)
-        if not folder.is_dir():
-            raise VolumeError("folder", "Choose a folder containing NIfTI or NRRD maps.")
+        try:
+            folder = folder.resolve(strict=True)
+            if not folder.is_dir():
+                raise VolumeError("folder", "Choose a folder containing NIfTI or NRRD maps.")
+            entries = sorted(folder.iterdir(), key=lambda path: (path.name.casefold(), path.name))
+        except (OSError, RuntimeError):
+            raise VolumeError("folder", "The folder cannot be accessed. Choose an available folder.") from None
+        if not entries:
+            raise VolumeError("folder", "The folder is empty. Choose a folder containing maps.")
         paths = []
         skipped = 0
-        for entry in sorted(folder.iterdir(), key=lambda path: (path.name.casefold(), path.name)):
+        for entry in entries:
             try:
                 if entry.is_dir():
                     continue
@@ -89,10 +125,18 @@ class ManualFiles:
         selected = self._add("map", paths)
         added = len(self.layers) - before
         total = len(selected)
-        message = f"Added {added} of {total} map files. Select a map to display it."
+        previous = self._map_folders.get(folder)
+        identifier = previous[0] if previous else f"folder-{len(self._map_folders) + 1}"
+        self._map_folders = {**self._map_folders, folder: (identifier, tuple(layer.id for layer in selected))}
+        if previous and not added:
+            message = f"Folder already loaded · {total} maps available"
+        else:
+            message = f"Added {added} of {total} map files."
+            if added < total:
+                message += f" {total - added} already indexed."
         if skipped:
-            message += f" Skipped {skipped} unsupported or unavailable files."
-        return selected, message
+            message = message.rstrip(".") + f". Skipped {skipped} unsupported or unavailable files."
+        return selected, identifier, message, bool(skipped)
 
     def _add(self, kind, paths, validate=None):
         by_path = {layer.path: layer for layer in self.layers.values() if layer.kind == kind}

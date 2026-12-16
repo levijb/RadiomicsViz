@@ -220,6 +220,8 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
             entries.append(info)
             if manual:
                 info["title"] = titles[layer.id]
+                if layer.kind == "map":
+                    info["feature"] = layer.title
                 info["categorical"] = layer.kind == "labels"
                 if layer != base and (base is None or layer.kind == "image" or layer.id not in requested):
                     continue
@@ -241,7 +243,8 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
             except VolumeError as error:
                 info.update(error=error.message)
         if manual:
-            return jsonify(files=entries, background=base.id if base else None, workspace=manual.id)
+            return jsonify(files=entries, background=base.id if base else None, workspace=manual.id,
+                           map_collections=manual.map_collections())
         return jsonify(entries)
 
     @app.route("/api/files/<lid>", methods=["GET", "POST"])

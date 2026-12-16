@@ -112,7 +112,7 @@ def manual(page, base, alternate, long_mask, map_name):
     world = (-2, 1, 0)
     click_world(page, world)
     readout = page.locator("#readout")
-    expect(readout).to_contain_text("World (RAS mm)  -2, 1, 0")
+    expect(readout).to_contain_text("Position (RAS mm)  -2, 1, 0")
     expect(readout).to_contain_text(f"{long_mask}  |  Label: 7")
     expect(readout).to_contain_text(f"{map_name}  |  Voxel value: 35")
     before = readout.text_content()
@@ -161,7 +161,8 @@ def manual(page, base, alternate, long_mask, map_name):
     page.keyboard.press("Escape")
     expect(last.locator(".color-options")).to_be_hidden()
 
-    page.set_viewport_size({"width": 1200, "height": 1450})
+    # The folder chooser and displayed map summary add rows to the loaded panel.
+    page.set_viewport_size({"width": 1200, "height": 1650})
     fits = assert_width(page, NARROW)
     assert fits["scrollWidth"] == fits["clientWidth"] and fits["scrollHeight"] == fits["clientHeight"], fits
     assert fits["width"] - fits["clientWidth"] == 1, fits

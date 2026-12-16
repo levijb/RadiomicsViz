@@ -99,7 +99,7 @@ def manual(browser, work, python):
             expect(dropped).to_have_count(0)
             expect(page.locator("#file-status")).to_contain_text("Added 2 of 2 map files")
         released(page)
-        expect(select.locator("option")).to_have_text(["None", first.name, second.name])
+        expect(select.locator("option")).to_have_text(["Select a map", first.name, second.name])
         expect(select).to_have_value("")
         expect(page.locator("#manual-mask-files input:checked")).to_have_count(1)
         expect(readout).to_contain_text(f"{keep.name}  |  Label: 7")

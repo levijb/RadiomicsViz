@@ -129,7 +129,7 @@ def click_voxel(page, x):
 
 def read_direct(page, x, image_value, overlay=None, *, origin_x=10, image_name="image.nii.gz", pixel_patch=False):
     click_voxel(page, x)
-    text = f"World (RAS mm)  {origin_x + x * 2}, -12, 38\n{image_name}  {image_value}"
+    text = f"Position (RAS mm)  {origin_x + x * 2}, -12, 38\n{image_name}  {image_value}"
     if overlay:
         text += "\n" + overlay
     expect(page.locator("#readout")).to_have_text(text, use_inner_text=True)

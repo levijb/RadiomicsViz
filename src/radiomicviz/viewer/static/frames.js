@@ -1,5 +1,15 @@
 "use strict";
 
+function keepFiniteMapMinimumVisible(volume) {
+  // The scalar shader reserves the first palette texel for transparency.
+  // Move the display minimum below finite data, leaving NaN and the space
+  // outside the map transparent without changing measured voxels.
+  const minimum = volume.global_min;
+  if (!Number.isFinite(minimum)) return;
+  const lower = Math.fround(minimum - Math.max(1, Math.abs(minimum)) * 1e-6);
+  if (Number.isFinite(lower) && lower < minimum) volume.cal_min = Math.min(volume.cal_min, lower);
+}
+
 function createFrameNavigation(nv, onFrame, worldFor3D = false) {
   const sliderControls = document.getElementById("frame-controls");
   const ras = document.getElementById("ras-controls");
@@ -102,11 +112,11 @@ function gridWarning(layer, classification) {
   return grids + units + "Check alignment visually.";
 }
 
-function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers} = {}) {
+function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers, referenceChanged} = {}) {
   const colors = {image: "gray", mask: "red", labels: "warm", map: "viridis"};
   let generation = 0;
   let active = new Map();
-  let backgroundId;
+  let backgroundId, reference;
   return {
     next({fresh = false} = {}) {
       const ticket = ++generation;
@@ -138,16 +148,27 @@ function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers
           if (discrete) {
             volume.cal_min = 0.5;
             volume.cal_max = Math.max(1, volume.global_max);
+          } else if (role === "map") {
+            keepFiniteMapMinimumVisible(volume);
           }
           const classification = layer.categorical || (layer.role && discrete)
             ? prepareCategorical(volume, layer.sequence) : null;
           return {key, volume, name: layer.title || layer.name, filename: layer.filename,
             kind: role, id: layer.id, classification};
         },
-        commit(layers, savedWorld = null) {
+        commit(layers, savedWorld = null, scope = "") {
           if (ticket !== generation) return false;
+          const volume = layers[0]?.volume;
+          const sameScope = reference?.scope === scope;
+          if (volume && referenceChanged) {
+            const grid = [...volume.dimsRAS.slice(1, 4), ...volume.matRAS];
+            if (!sameScope || grid.some((value, index) => value !== reference.grid[index])) {
+              referenceChanged(volume);
+            }
+            reference = {grid, scope};
+          }
           const world = savedWorld ?? (nv.volumes.length && layers[0]?.id === backgroundId
-            ? nv.frac2mm(nv.scene.crosshairPos, 0, true) : null);
+            && (!referenceChanged || sameScope) ? nv.frac2mm(nv.scene.crosshairPos, 0, true) : null);
           if (layers[0]?.volume !== nv.volumes[0]) {
             for (const volume of nv.volumes.slice().reverse()) nv.removeVolume(volume);
           } else {
