@@ -239,3 +239,15 @@ def write_boundary_labels(path, first_label):
     labels[4, 4, 4:6] = (first_label, first_label + 1)
     return write_volume(path, labels, spacing=(2, 2, 2), origin=(-10, 20, 30),
                         direction=(-1, 0, 0, 0, -1, 0, 0, 0, 1))
+
+
+def file_sha256(path):
+    with path.open("rb") as stream:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))

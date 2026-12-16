@@ -164,9 +164,16 @@ def mask_menu(page, *, populated=False):
         page.keyboard.press("Escape")
         expect(trigger).to_be_focused()
         trigger.click()
+        expect(popup).to_be_visible()
         page.locator("#gl").click(position={"x": 10, "y": 10})
         expect(popup).to_be_hidden()
         trigger.click()
+        # The popover's async toggle handler focuses the first selected mask.
+        # Wait for it before navigating to None, or Enter can toggle a mask.
+        active = popup.get_by_role("checkbox", checked=True).first
+        expect(active).to_be_focused()
+        active.press("Home")
+        expect(none).to_be_focused()
     else:
         snapshot(page, "empty-mask-menu")
     none.press("Enter")

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import shlex
-import subprocess
 from pathlib import Path
 
 import click
@@ -14,15 +11,19 @@ CONTEXT_SETTINGS = {"help_option_names": ["-h", "--help"]}
 
 
 class ViewerCommands(click.Group):
-    """Recognize November invocations before Click parses their stage options."""
+    """Reject historical scientific commands before parsing their options."""
 
     def parse_args(self, ctx, args):
-        if args[:1] in (["manifest"], ["whole"], ["voxelwise"], ["habitats"], ["habitat-features"]) or (
-            args[:2] in (["project", "init"], ["lesions", "materialize"])
-        ):
-            replacement = ["radiomics-compute", *args]
-            command = subprocess.list2cmdline(replacement) if os.name == "nt" else shlex.join(replacement)
-            click.echo(f"Computation moved. Run {command}", err=True)
+        if args and args[0] in {
+            "project", "segment", "lesions", "manifest", "whole", "voxelwise",
+            "habitats", "habitat-features", "export",
+        }:
+            click.echo(
+                "Radiomics computation moved to BrainMRIanalysis "
+                "(legacy/radiomics_compute, reference only). "
+                "Use 'radiomicviz view' to open existing results.",
+                err=True,
+            )
             ctx.exit(2)
         return super().parse_args(ctx, args)
 

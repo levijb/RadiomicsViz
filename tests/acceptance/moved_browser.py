@@ -1,5 +1,6 @@
 """Open the hash-verified Linux fixture in the independently installed Windows viewer."""
 
+import csv
 import math
 import re
 import shutil
@@ -10,14 +11,35 @@ from urllib.parse import urljoin
 from playwright.sync_api import expect, sync_playwright
 
 from browser import click_world, observe_renderer, page_at, server
+from fixtures import file_sha256, read_json
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from acceptance.moved_bundle import (FEATURE_TABLE, FLAIR, REASON, T1, WHOLE_TABLE, WORLD,
-                                     inventory, read_json, whole_measurement, zone_row)
-
+T1 = Path("sub-synthetic/anat/sub-synthetic_T1w_preprocessed.nii")
+FLAIR = Path("sub-synthetic/anat/sub-synthetic_FLAIR_preprocessed.nii.gz")
+REASON = "Synthetic historical QC held this zone."
+WORLD = (-19.25, 15.5, 30.75)
 MEAN = "original_firstorder_Mean"
+WHOLE_TABLE = Path("tables/whole/b32/whole_region.csv")
+FEATURE_TABLE = Path("tables/habitat_features/b32/habitat_features.csv")
 FLAIR_MAP = "FLAIR · " + MEAN
 LABEL = "fixed_k2 (source grid)"
+
+
+def inventory(root):
+    return {p.relative_to(root).as_posix(): file_sha256(p) for p in root.rglob("*") if p.is_file()}
+
+
+def whole_measurement(path, modality):
+    with path.open(encoding="utf-8", newline="") as stream:
+        row, = [row for row in csv.DictReader(stream) if row["modality"] == modality]
+    assert row["error"] == ""
+    return float(row[MEAN])
+
+
+def zone_row(path, modality="T1"):
+    with path.open(encoding="utf-8", newline="") as stream:
+        row, = [row for row in csv.DictReader(stream)
+                if (row["method"], row["zone_id"], row["modality"]) == ("fixed_k2", "1", modality)]
+    return row
 
 
 def api(page, relative="/api/results"):
@@ -239,6 +261,7 @@ def check(exe, fixture):
     work = Path.cwd()
     before = inventory(fixture)
     record = read_json(fixture / "fixture.json")
+    assert {k: v for k, v in before.items() if k != "fixture.json"} == record["files"]
     transport = work / "transport"
     transport.mkdir()
     shutil.copytree(fixture / "bundles", transport / "bundles")

@@ -1,10 +1,10 @@
-"""Integration checks against the pinned November producer and its native dependencies."""
+"""Check historic November file layouts without installing a scientific producer."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import _viewer_support as support
+from acceptance import fixtures as support
 from radiomicviz.viewer import catalog as layout
 from radiomicviz.viewer.catalog import Catalog
 
@@ -43,66 +43,58 @@ def _known_paths(catalog: Catalog) -> set[Path]:
 
 
 def test_layout_drift_every_stage_artifact_is_discovered(tmp_path):
-    manifest, output_root, results = support.build_tree(tmp_path)
-    assert all(result.valid for result in results.values())
+    manifest, output_root = support.build_tree(tmp_path)
+    counts = []
+    for subject, session, roi in support.KEYS:
+        counts.append(dict(subject_id=subject, session_id=session, region_id=roi,
+                           check_id="region_voxel_count", measured_value=64))
+        base = support.region_path(manifest, (subject, session, roi))
+        for modality in ("T1", "FLAIR"):
+            support.write_csv(base / "radiomics/whole/b32" / modality / "whole_features.csv",
+                              [{"original_firstorder_Mean": 12.5}])
+            for method in ("fixed_k2", "adaptive_k1to3", "geometric_1mm"):
+                unit = base / "habitat_features" / method / "b32" / modality
+                support.write_json(unit / "completion.json", {"status": "complete"})
+                support.write_csv(unit / "features.csv", [{"zone_id": "0", "original_firstorder_Mean": 14}])
+    support.write_csv(manifest.with_name("input_checks.csv"), counts)
     catalog = Catalog(manifest)
-    known = _known_paths(catalog)
-    on_disk = {
-        path for path in output_root.rglob("*")
-        if path.is_file() and ".bak-" not in str(path) and ".tmp" not in path.parts
-    }
-    assert on_disk - known == set(), "files written by a stage that the viewer cannot reach"
-    regions = catalog.snapshot.regions.values()
-    for region in regions:
+    on_disk = {p for p in output_root.rglob("*") if p.is_file()}
+    assert not on_disk - _known_paths(catalog)
+    assert {r.key for r in catalog.snapshot.regions.values()} == set(support.KEYS)
+    for region in catalog.snapshot.regions.values():
+        assert region.voxels == 64
         for stage in layout.STAGES:
             assert region.stage_status(stage)[0] == layout.COMPLETE, (region.key, stage)
         for unit in region.units["voxelwise"]:
-            for name in unit.completion["map_names"]:
-                assert (unit.output_dir / f"{name}.nrrd").is_file()
-    assert len(catalog.snapshot.order) == 3
-    assert {region.voxels for region in regions} == {64, 20}
+            assert unit.completion["map_names"] == ["original_firstorder_Mean"]
+            assert (unit.output_dir / "original_firstorder_Mean.nrrd").is_file()
 
 
 def test_layout_drift_materialized_masks_and_provenance(tmp_path):
-    manifest, output_root = support.build_combined_tree(tmp_path)
+    manifest, root = support.build_combined_tree(tmp_path)
+    session = root / "materialized_regions/sub-001/ses-01/lesion"
+    for roi, count in (("lesion_001", 64), ("lesion_002", 20)):
+        support.write_volume(session / roi / "mask.nii.gz", support.block_mask((4, 4, 4), count))
+        support.write_json(session / roi / "metadata.json", {"n_voxels": count})
     catalog = Catalog(manifest)
-    on_disk = {
-        path for path in output_root.rglob("*")
-        if path.is_file() and not path.name.endswith(".lock") and ".bak-" not in str(path)
-    }
-    assert on_disk - _known_paths(catalog) == set()
-    from radiomics_compute.lesions.materialize import materialized_session_root
-
-    regions = catalog.snapshot.regions.values()
-    assert sorted(region.region for region in regions) == ["lesion_001", "lesion_001", "lesion_002", "lesion_002"]
-    for region in regions:
-        expected = materialized_session_root(output_root, region.subject, region.session, region.region_type)
-        assert layout.materialized_session_dir(output_root, region.subject, region.session, region.region_type).resolve() == expected
+    assert layout.materialized_session_dir(root, "sub-001", "ses-01", "lesion") == session
+    assert not {p for p in root.rglob("*") if p.is_file()} - _known_paths(catalog)
+    for region in catalog.snapshot.regions.values():
         assert region.stage_status("whole")[0] == layout.COMPLETE
 
 
-def test_catalog_paths_equal_the_stages_own_helpers(tmp_path):
-    manifest, output_root, _ = support.build_tree(tmp_path)
-    from radiomics_compute.habitat_features import load_habitat_feature_plan
-    from radiomics_compute.habitats import load_habitat_plan
-    from radiomics_compute.habitats import pipeline as habitat_pipeline
-    from radiomics_compute.habitats.reference import METHODS
-    from radiomics_compute.voxelwise import pipeline as voxel_pipeline
-    from radiomics_compute.whole import load_whole_plan
-
-    assert layout.HABITAT_METHODS == METHODS
-    for unit in load_whole_plan(manifest).units:
-        key = (unit.subject_id, unit.session_id, unit.region_id)
-        assert layout.whole_unit_dir(output_root, key, unit.modality, "b32") == unit.output_dir(output_root, "b32")
-        assert layout.voxelwise_unit_dir(output_root, key, unit.modality, "b32") == voxel_pipeline._output_dir(unit, output_root, "b32")
-    for unit in load_habitat_plan(manifest).units:
-        key = (unit.subject_id, unit.session_id, unit.region_id)
-        cropped = habitat_pipeline._mask_paths(unit, output_root, "b32")
-        source = habitat_pipeline._source_grid_mask_paths(unit, output_root, "b32")
-        for method in METHODS:
-            assert layout.habitat_mask_path(output_root, key, method, "b32", source_grid=False) == cropped[method]
-            assert layout.habitat_mask_path(output_root, key, method, "b32", source_grid=True) == source[method]
-        assert layout.habitat_completion_path(output_root, key, "b32") == habitat_pipeline._completion_path(unit, output_root, "b32")
-    for unit in load_habitat_feature_plan(manifest).units:
-        key = (unit.subject_id, unit.session_id, unit.region_id)
-        assert layout.habitat_feature_unit_dir(output_root, key, unit.method, unit.modality, "b32") == unit.output_dir(output_root, "b32")
+def test_catalog_paths_match_historical_layout(tmp_path):
+    key = ("subject", "visit", "roi")
+    base = tmp_path / "subjects/subject/sessions/visit/regions/roi"
+    assert layout.HABITAT_METHODS == ("fixed_k2", "adaptive_k1to3", "geometric_1mm")
+    assert layout.habitat_completion_path(tmp_path, key, "b32") == base / "habitats/reference/b32/completion.json"
+    for modality in ("T1", "FLAIR"):
+        assert layout.whole_unit_dir(tmp_path, key, modality, "b32") == base / "radiomics/whole/b32" / modality
+        assert layout.voxelwise_unit_dir(tmp_path, key, modality, "b32") == base / "radiomics/voxelwise/b32" / modality
+        for method, folder in (("fixed_k2", "fixed_k2/b32"), ("adaptive_k1to3", "adaptive_k1to3/b32"),
+                               ("geometric_1mm", "geometric_1mm")):
+            expected = base / "habitat_features" / method / "b32" / modality
+            assert layout.habitat_feature_unit_dir(tmp_path, key, method, modality, "b32") == expected
+            for full, filename in ((True, "mask_source_grid.nii.gz"), (False, "mask.nii.gz")):
+                mask = layout.habitat_mask_path(tmp_path, key, method, "b32", source_grid=full)
+                assert mask == base / "habitats" / folder / filename

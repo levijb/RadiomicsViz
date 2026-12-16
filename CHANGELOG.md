@@ -2,6 +2,17 @@
 
 All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 
+## 0.4.0.dev6 (unreleased) — viewer-only repository
+
+- Moved the scientific producer, environments and extraction tests to the
+  BrainMRIanalysis legacy archive. Only the viewer ships here.
+- Kept the CLI migration notices. Old computation commands identify the
+  archive and exit 2 without starting a job.
+- Preserved direct volumes, published datasets, November manifests, results
+  bundles, feature tables and recorded QC. The wheel now includes the
+  [v1 results schema](contract/results-v1.schema.json). See [output formats](docs/output-formats.md).
+- Decoupled installed viewer checks from scientific package builds.
+
 ## 0.4.0 development
 
 - Split installation into the `radiomicsviz` viewer and `radiomics-compute`

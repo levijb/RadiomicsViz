@@ -1,5 +1,6 @@
 """Check the separately installed viewer against preserved native producer files."""
 
+import csv
 import gzip
 import re
 import sys
@@ -12,8 +13,22 @@ import SimpleITK as sitk
 from playwright.sync_api import expect, sync_playwright
 
 from browser import click_world, observe_renderer, page_at, server
-from native import sha, snapshot
-from native_compare import HABITAT, MEAN, MODALITIES, read_csv, read_json, region_path
+from fixtures import file_sha256 as sha, read_json, snapshot_tree
+
+HABITAT = Path("tables/habitat_features/b32/habitat_features.csv")
+MEAN = "original_firstorder_Mean"
+MODALITIES = ("T1", "FLAIR")
+
+
+def read_csv(path):
+    with path.open(encoding="utf-8", newline="") as file:
+        reader = csv.DictReader(file)
+        return reader.fieldnames, list(reader)
+
+
+def region_path(key):
+    subject, session, roi = key
+    return Path("subjects", subject, "sessions", session, "regions", roi)
 
 
 def physical_affine(image):
@@ -70,7 +85,7 @@ def check_browser(exe, bundle, native, inputs, work):
     assert published["run"]["protocol"] == {name: qc["protocol_" + name] for name in ("id", "version", "sha256")}
     assert read_json(bundle / assets["habitat-qc"]["path"])["qc"] == qc["qc"]
 
-    before = snapshot(bundle)
+    before = snapshot_tree(bundle)
     with sync_playwright() as runtime:
         browser = runtime.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         print("Native viewer Chromium", browser.version)
@@ -140,7 +155,7 @@ def check_browser(exe, bundle, native, inputs, work):
             expect(page.locator("#results-report")).to_contain_text(qc["scientific_config_sha256"])
             expect(page.locator("#results-run")).to_contain_text(qc["protocol_id"] + " " + qc["protocol_version"])
         browser.close()
-    assert snapshot(bundle) == before, "Viewing changed the published bundle"
+    assert snapshot_tree(bundle) == before, "Viewing changed the published bundle"
 
 
 if __name__ == "__main__":

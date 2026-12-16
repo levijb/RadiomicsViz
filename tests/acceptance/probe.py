@@ -14,7 +14,7 @@ for name in ("radiomicviz", "radiomicviz.cli", "radiomicviz.viewer.app", "flask"
     location = Path(importlib.import_module(name).__file__).resolve()
     assert location.is_relative_to(Path(sys.prefix)), (name, location)
 for distribution, module in (("radiomics-compute", "radiomics_compute"), ("mri-dicom-pipeline", "mri_dicom_pipeline"),
-                             ("pyradiomics", "radiomics"),
+                             ("pyradiomics", "radiomics"), ("samseg", "samseg"), ("tensorflow", "tensorflow"),
                              ("scikit-learn", "sklearn"), ("scipy", "scipy"), ("PyWavelets", "pywt"),
                              ("pykwalify", "pykwalify"), ("trimesh", "trimesh"), ("playwright", "playwright")):
     try:
@@ -24,7 +24,7 @@ for distribution, module in (("radiomics-compute", "radiomics_compute"), ("mri-d
     else:
         raise AssertionError("Unexpected distribution: " + distribution)
     assert importlib.util.find_spec(module) is None, module
-for module in ("config", "protocols", "policy", "manifest", "lesions", "whole", "voxelwise",
+for module in ("config", "export", "segmentation", "protocols", "policy", "manifest", "lesions", "whole", "voxelwise",
                "habitats", "habitat_features", "presets", "templates", "_integrity", "_platform",
                "_pyradiomics_logging", "_roi", "_summary"):
     assert importlib.util.find_spec("radiomicviz." + module) is None, module
