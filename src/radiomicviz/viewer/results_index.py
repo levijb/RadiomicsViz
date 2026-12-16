@@ -7,6 +7,7 @@ import json
 import re
 import threading
 from dataclasses import dataclass
+from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
@@ -215,6 +216,16 @@ class Region:
                 all(item.key.get(name) == value for name, value in key.items()))
 
 
+@lru_cache(maxsize=1)
+def _index_signature():
+    """Read the discriminator from the same schema shipped to result producers."""
+    schema = Path(__file__).with_name("results-v1.schema.json")
+    if not schema.is_file():  # Source tree or editable install
+        schema = Path(__file__).resolve().parents[3] / "contract" / schema.name
+    properties = json.loads(schema.read_text(encoding="utf-8"))["properties"]
+    return properties["format"]["const"], properties["version"]["const"]
+
+
 class ResultsIndex:
     def __init__(self, path: Path, *, source_roots=None):
         self.root = (path if path.is_dir() else path.parent).resolve()
@@ -230,8 +241,9 @@ class ResultsIndex:
                 raise
             raise ResultsIndexError("Results index: cannot read results.json as JSON.") from None
         data = _object(data, "index")
-        _require(data.get("format") == "radiomics-results" and type(data.get("version")) is int and
-                 data["version"] == 1, "unsupported format or version.")
+        format_id, version = _index_signature()
+        _require(data.get("format") == format_id and type(data.get("version")) is int and
+                 data["version"] == version, "unsupported format or version.")
         run = _object(data.get("run"), "run")
         self.run = {key: _text(run.get(key), "run " + key) for key in ("id", "producer", "producer_version")}
         protocol = _object(run.get("protocol"), "protocol")

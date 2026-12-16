@@ -1,10 +1,6 @@
 * text=auto
 *.py text eol=lf
 *.sh text eol=lf
-compute/src/radiomics_compute/presets/*.yaml -text
-compute/src/radiomics_compute/presets/*.metadata.json text eol=lf
-compute/src/radiomics_compute/protocols/*.yaml text eol=lf
-compute/src/radiomics_compute/templates/*.yaml text eol=lf
 src/radiomicviz/viewer/static/vendor/** -text -diff
 *.nii binary
 *.nii.gz binary
