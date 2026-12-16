@@ -20,7 +20,7 @@ class ViewerCommands(click.Group):
         }:
             click.echo(
                 "Radiomics computation moved to BrainMRIanalysis "
-                "(legacy/radiomics_compute, reference only). "
+                "(AddtionalClusterScripts/legacy/radiomics_compute, reference only). "
                 "Use 'radiomicviz view' to open existing results.",
                 err=True,
             )
