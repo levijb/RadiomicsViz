@@ -58,7 +58,7 @@ bundle with `--results`. Neither operation rewrites the original study.
 
 Old `radiomicviz` stage commands print a migration message to stderr and
 exit 2. The historical producer is archived in BrainMRIanalysis under
-`legacy/radiomics_compute/`. No replacement executable is installed by
+`AddtionalClusterScripts/legacy/radiomics_compute/`. No replacement executable is installed by
 this viewer. The public `create_app` and `serve` adapters still accept a
 manifest. See the [viewer reference](REFERENCE.md).
 

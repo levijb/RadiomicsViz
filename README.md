@@ -27,7 +27,8 @@ radiomicviz view --dataset published
 [Output formats](docs/output-formats.md) · [Canonical v1 results schema](contract/results-v1.schema.json)
 
 The viewer reads measurements saved by a producer. Computation moved to
-BrainMRIanalysis under `legacy/radiomics_compute/` as a design reference.
+BrainMRIanalysis under `AddtionalClusterScripts/legacy/radiomics_compute/`
+as a design reference.
 This repository ships no scientific commands or extraction dependencies.
 Historical computation invocations print the migration location and exit
 with status 2 without writing outputs.
