@@ -126,8 +126,9 @@ class FrameSeries:
         if np.any(spacing <= 0) or not np.isfinite(spacing).all():
             raise VolumeError("geometry", "invalid spatial transform")
         direction = basis / spacing
-        geometry = Geometry(tuple(shape[:3]), tuple(spacing), tuple(affine[:3, 3] * [-1, -1, 1]),
-                            tuple(direction.ravel()), str(dtype),
+        # Plain floats, as read_geometry gives: the layer revision hashes repr(geometry).
+        geometry = Geometry(tuple(shape[:3]), tuple(spacing.tolist()), tuple((affine[:3, 3] * [-1, -1, 1]).tolist()),
+                            tuple(direction.ravel().tolist()), str(dtype),
                             not np.allclose(np.abs(direction), np.round(np.abs(direction)), atol=1e-6),
                             not np.allclose(direction.T @ direction, np.eye(3), atol=1e-4))
         return cls(header, geometry, shape[3], whole_offset, math.prod(shape[:3]) * dtype.itemsize)
