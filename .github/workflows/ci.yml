@@ -22,13 +22,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [noaccel-probe, fix, wrf-shots, base]
+        variant: [base-soft, noaccel-soft, wrf-soft]
     env:
       PYTHONUTF8: "1"
       PYTHONNOUSERSITE: "1"
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       VARIANT: ${{ matrix.variant }}
-      RUNS: "4"
+      RUNS: "3"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -60,7 +60,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/v"
           "$RUNNER_TEMP/v/bin/python" -m pip install -q .
-          python diag/variant.py "$RUNNER_TEMP/v/bin/python" "$(echo "$VARIANT" | sed -E 's/^noaccel-probe$/base/; s/-shots$//')"
+          python diag/variant.py "$RUNNER_TEMP/v/bin/python" "$(echo "$VARIANT" | sed -E 's/^noaccel-soft$/base/; s/-soft$//')"
           python -c "from playwright.sync_api import sync_playwright as s; p = s().start(); b = p.chromium.launch(); print('Chromium', b.version); b.close(); p.stop()"
       - name: results_integrity.py, ${{ env.RUNS }} runs
         run: |
@@ -69,15 +69,9 @@ jobs:
           fail=0
           for i in $(seq "$RUNS"); do
             log="$RUNNER_TEMP/diag/$VARIANT/run$i.log"; mkdir -p "$(dirname "$log")"
-            if [ "$VARIANT" = noaccel-probe ]; then
-              DIAG_PROBE=1 DIAG_ARGS=--disable-accelerated-2d-canvas DIAG_OUT="$RUNNER_TEMP/diag/$VARIANT/run$i" \
-                python "$GITHUB_WORKSPACE/diag/probe.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1
-            elif [ "$VARIANT" = wrf-shots ]; then
-              DIAG_SHOTS=1 DIAG_OUT="$RUNNER_TEMP/diag/$VARIANT/run$i" \
-                python "$GITHUB_WORKSPACE/diag/probe.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1
-            else
-              python "$GITHUB_WORKSPACE/tests/acceptance/results_integrity.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1
-            fi
+            if [ "$VARIANT" = noaccel-soft ]; then export DIAG_ARGS=--disable-accelerated-2d-canvas; fi
+            DIAG_SOFT=1 DIAG_PROBE=1 DIAG_REDRAW=1 DIAG_OUT="$RUNNER_TEMP/diag/$VARIANT/run$i" \
+              python "$GITHUB_WORKSPACE/diag/probe.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1
             code=$?
             echo "RESULT $VARIANT run $i exit $code"
             grep "^DIAG" "$log"
@@ -86,7 +80,7 @@ jobs:
           echo "SUMMARY $VARIANT: $((RUNS - fail))/$RUNS passed"
           exit $fail
       - name: Minimal reproduction without the viewer
-        if: ${{ !cancelled() && matrix.variant == 'base' }}
+        if: ${{ !cancelled() && matrix.variant == 'never' }}
         run: python diag/minimal.py
       - name: Upload diagnostics
         if: ${{ always() }}

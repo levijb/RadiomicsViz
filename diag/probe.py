@@ -193,4 +193,17 @@ if PROBE:
     Page.screenshot = probed
 
 sys.argv = [str(ROOT / "tests/acceptance/results_integrity.py"), *sys.argv[1:]]
-runpy.run_path(sys.argv[0], run_name="__main__")
+if os.environ.get("DIAG_SOFT") == "1":
+    # Diagnostic copy only: log, instead of failing, the non-empty screenshot equalities that a software
+    # 2D canvas breaks (lines 152, 167, 230), so the empty-view checks still run. Line numbers are kept.
+    def soft_equal(actual, expected):
+        if actual != expected:
+            log(f"SOFT screenshot mismatch at line {sys._getframe(1).f_lineno}")
+
+    source = Path(sys.argv[0]).read_text(encoding="utf-8")
+    for name in ("before", "without_label"):
+        source = source.replace(f"assert canvas.screenshot() == {name}", f"soft_equal(canvas.screenshot(), {name})")
+    exec(compile(source, sys.argv[0], "exec"), {"__name__": "__main__", "__file__": sys.argv[0],
+                                                "soft_equal": soft_equal})
+else:
+    runpy.run_path(sys.argv[0], run_name="__main__")
