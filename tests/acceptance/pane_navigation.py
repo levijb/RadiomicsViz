@@ -11,7 +11,7 @@ import numpy as np
 import SimpleITK as sitk
 from playwright.sync_api import expect, sync_playwright
 
-from browser import click_world, observe_renderer, page_at, server, viewer_process
+from browser import click_world, installed, observe_renderer, page_at, server, viewer_process
 from fixtures import write_volume
 from frames_4d import WORLD, fixtures, frame, go_to_landmark
 from manual_workspace import SHAPE, displayed, footer, pick, ready, sample, snapshot, volume
@@ -566,4 +566,4 @@ def main(exe, python):
 
 
 if __name__ == "__main__":
-    main(*(Path(arg).resolve(strict=True) for arg in sys.argv[1:]))
+    main(*map(installed, sys.argv[1:]))

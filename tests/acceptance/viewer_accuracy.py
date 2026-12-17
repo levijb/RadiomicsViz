@@ -11,7 +11,7 @@ import nibabel as nib
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from browser import click_world, observe_renderer, page_at, server, viewer_process
+from browser import click_world, installed, observe_renderer, page_at, server, viewer_process
 from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, sample, volume
 from open_viewer import PICKER_DRIVER
 from results_workspace import phantom
@@ -241,4 +241,4 @@ def main(exe, python):
 
 
 if __name__ == "__main__":
-    main(*(Path(arg).resolve(strict=True) for arg in sys.argv[1:]))
+    main(*map(installed, sys.argv[1:]))

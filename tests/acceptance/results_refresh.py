@@ -13,7 +13,7 @@ import nibabel as nib
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from browser import click_world, page_at, server, viewer_process
+from browser import click_world, installed, page_at, server, viewer_process
 from frames_4d import POINT, WORLD_TEXT, fixtures, frame, go_to_landmark
 from results_integrity import hold_response, refresh, released, wait_held
 from results_workspace import phantom
@@ -206,4 +206,4 @@ def main(exe, python):
 
 
 if __name__ == "__main__":
-    main(*(Path(arg).resolve(strict=True) for arg in sys.argv[1:]))
+    main(*map(installed, sys.argv[1:]))
