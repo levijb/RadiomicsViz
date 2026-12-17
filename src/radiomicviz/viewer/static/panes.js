@@ -139,6 +139,9 @@ function bindWorkspacePanes(viewer, enabled) {
     if (overlay.width !== canvas.width) overlay.width = canvas.width;
     if (overlay.height !== canvas.height) overlay.height = canvas.height;
     context.clearRect(0, 0, overlay.width, overlay.height);
+    // Workaround for a Chromium bug: on Linux (SwiftShader) the accelerated 2D canvas can return to an earlier
+    // frame after clear-only frames, so an empty view hides the overlay instead of trusting clearRect.
+    overlay.hidden = !viewer.volumes.length;
     if (!viewer.volumes.length || !canvas.clientWidth || !canvas.clientHeight) return;
     const dpr = canvas.width / canvas.clientWidth;
     const lineW = Math.max(1, Math.round(dpr));
