@@ -360,3 +360,18 @@ def test_error_responses_hide_paths_and_tracebacks(tree, monkeypatch):
     assert client.get("/api/project").status_code == 200
     assert sys.modules.get("flask") is not None
     assert json.loads(body)["error"] == "internal_error"
+
+
+def test_sequence_revision_hashes_plain_floats(tmp_path):
+    # The file revision hashes repr(geometry); NumPy 2 scalars would print as np.float64(...).
+    import nibabel as nib
+    from radiomicviz.viewer.inputs import _inspect_source
+
+    affine = np.diag([-1.2, 0.9, 2.5, 1.0])
+    affine[:3, 3] = [30.25, -17.5, 4.0]
+    path = tmp_path / "series.nii.gz"
+    nib.save(nib.Nifti1Image(np.zeros((4, 5, 6, 3), dtype=np.float32), affine), path)
+    grid, _ = _inspect_source(path)
+    geometry = grid.geometry
+    assert grid.frames == 3 and geometry.size == (4, 5, 6) and geometry.origin == (-30.25, 17.5, 4.0)
+    assert all(type(value) is float for value in (*geometry.spacing, *geometry.origin, *geometry.direction))
