@@ -73,6 +73,26 @@ jobs:
       - name: Install Chromium
         if: runner.os != 'Linux'
         run: python -m playwright install chromium
+      # The viewer's UI font is system-ui, which is DejaVu Sans on the Linux runner. DejaVu is wide
+      # enough that a long status notice wraps to a second line, the header grows and the canvas
+      # shrinks, so frames-4d's same-layout screenshot comparison fails. Liberation Sans has Arial
+      # metrics, close to Segoe UI on Windows.
+      - name: Pin the Linux UI font to Liberation Sans
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends fonts-liberation
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'EOF'
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig>
+            <alias binding="strong"><family>system-ui</family><prefer><family>Liberation Sans</family></prefer></alias>
+            <alias binding="strong"><family>sans-serif</family><prefer><family>Liberation Sans</family></prefer></alias>
+            <alias binding="strong"><family>sans</family><prefer><family>Liberation Sans</family></prefer></alias>
+          </fontconfig>
+          EOF
+          fc-match system-ui | grep "Liberation Sans"
+          fc-match sans-serif | grep "Liberation Sans"
 
       - name: zone-click
         timeout-minutes: 15
