@@ -203,7 +203,7 @@
   padding: 4px 7px;
 }
 .viewer-workspace button { cursor: pointer; }
-.viewer-workspace button:hover { border-color: var(--accent); }
+.viewer-workspace button:not(:disabled):hover { border-color: var(--accent); }
 .viewer-workspace button:disabled { cursor: default; opacity: .55; }
 .viewer-workspace button[aria-pressed=true] {
   background: #172a53;
