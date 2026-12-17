@@ -91,4 +91,5 @@ row identity, and `frames-4d` checks temporal mapping and decoding limits.
 `coexist --viewer-only` checks installed file ownership, the CLI and the
 public Python adapters with the producer absent. It does not build a
 second distribution. Run `python -m pytest -q -ra tests` separately in an
-environment with the viewer and pytest installed.
+environment with the viewer and pytest installed. GitHub Actions CI runs
+these same commands on Linux and Windows for every pull request to `main`.

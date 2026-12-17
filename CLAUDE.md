@@ -23,7 +23,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - To iterate on one browser script, install a built wheel in a venv and run `python tests/acceptance/<script>.py <radiomicviz exe> [<viewer python>]`, with arguments as `tools/check_split.py` passes them. Set `RVZ_MANUAL_SCREENSHOTS=<dir>` to keep screenshots.
 - After `page.set_viewport_size`, wait for NiiVue to relayout before reading pane geometry (see `resize()` in `pane_navigation.py`); reading too early returns the old layout. Rerun a browser failure once before debugging, and report that you did.
 - Adding or removing a file under `src/radiomicviz/` means updating `OWNED` in `tools/check_split.py`: the wheel check compares exact contents.
-- No CI on GitHub. PR evidence = exact commands run and their results, plus screenshots for UI changes.
+- CI (`.github/workflows/ci.yml`) runs the unit tests and the four checks on ubuntu-latest and windows-latest for every PR to and push to `main`, and uploads browser screenshots as an artifact. PR evidence = green runs, plus screenshots for UI changes.
 
 ## Results contract with BrainMRIanalysis
 - `contract/results-v1.schema.json` (JSON Schema 2020-12) is the single source of truth for `results.json`, and this repo owns it. The wheel ships a byte-identical copy. BrainMRIanalysis keeps only a frozen historical copy.
