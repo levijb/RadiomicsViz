@@ -1,18 +1,19 @@
 # Installation details
 
 The `radiomicsviz` distribution provides the `radiomicviz` command and
-the `radiomicviz.viewer` Python API. Use a dedicated Python 3.10 environment.
+the `radiomicviz.viewer` Python API. Use a dedicated environment with Python
+3.11 to 3.15.
 The desktop picker uses Windows file dialogs or Tk on other desktops.
 The local browser loads its renderer from the installed package.
 
 ## Install the viewer
 
-Create a Python 3.10 environment. On Linux, activate it and choose one install
-command. Use the actual path for a private wheel. Run the checkout command from
-the viewer repository root.
+Create the environment (the commands below use Python 3.12). On Linux,
+activate it and choose one install command. Use the actual path for a private
+wheel. Run the checkout command from the viewer repository root.
 
 ```bash
-python3.10 -m venv ~/radiomics-viewer
+python3.12 -m venv ~/radiomics-viewer
 source ~/radiomics-viewer/bin/activate
 
 # Private wheel
@@ -28,7 +29,7 @@ On Windows PowerShell, you can use the environment's interpreter directly.
 Choose one install command as above.
 
 ```powershell
-py -3.10 -m venv "$env:LOCALAPPDATA\radiomics-viewer"
+py -3.12 -m venv "$env:LOCALAPPDATA\radiomics-viewer"
 $viewerPython = Join-Path $env:LOCALAPPDATA 'radiomics-viewer\Scripts\python.exe'
 
 # Private wheel
@@ -71,10 +72,11 @@ SAMSEG, scikit-learn, TensorFlow or radiomics-compute.
 
 ## Run the tests
 
-From the repository root use a separate Python 3.10 controller environment
-for the acceptance tools. Each command builds a wheel and installs it in a
-fresh environment outside the checkout. Set the system temporary directory
-outside the repository. Browser tests use synthetic fixtures.
+From the repository root use a separate controller environment, also on a
+supported Python, for the acceptance tools. Each command builds a wheel and
+installs it in a fresh environment outside the checkout. Set the system
+temporary directory outside the repository. Browser tests use synthetic
+fixtures.
 
 ```bash
 python -m pip install -r tests/acceptance/requirements.txt

@@ -2,11 +2,11 @@
 
 RadiomicsViz is a read-only viewer for MRI images, segmentations, quantitative
 maps and recorded radiomics results. It runs locally in a browser on Windows
-or Linux with Python 3.10. Research software only.
+or Linux with Python 3.11 to 3.15. Research software only.
 
 ## Quick start
 
-In a fresh Python 3.10 environment at the repository root, run
+In a fresh Python environment at the repository root, run
 
 ```bash
 python -m pip install .
