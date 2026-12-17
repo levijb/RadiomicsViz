@@ -143,6 +143,21 @@ def footer(page, *, narrow=False):
     )
 
 
+def hover_borders(page):
+    """Hovering lights an enabled button's border; a disabled button's border stays put."""
+    browse = page.get_by_role("button", name="Browse for background")
+    resting = browse.evaluate("button => getComputedStyle(button).borderTopColor")
+    browse.hover()
+    expect(browse).not_to_have_css("border-top-color", resting)
+    for button in (page.get_by_role("button", name="Browse for mask or segmentation"), page.locator("#manual-masks")):
+        expect(button).to_be_disabled()
+        button.hover()
+        expect(browse).to_have_css("border-top-color", resting)
+        border = button.evaluate("button => getComputedStyle(button).borderTopColor")
+        assert border == resting, (border, resting)
+    snapshot(page, "empty-disabled-mask-hover")
+
+
 def mask_menu(page, *, populated=False):
     trigger = page.locator("#manual-masks")
     popup = page.locator("#manual-mask-options")
@@ -253,6 +268,7 @@ def check(python):
                 expect(page.get_by_role("button", name="Browse for mask or segmentation")).to_be_disabled()
                 expect(page.locator("#world-go")).to_be_disabled()
                 footer(page)
+                hover_borders(page)
                 page.get_by_role("button", name="Browse for background").click()
                 ready(page, "T1.nii")
                 mask_menu(page)
