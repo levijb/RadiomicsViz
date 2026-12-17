@@ -16,6 +16,10 @@ from playwright.sync_api import expect, sync_playwright
 from fixtures import (PARTIAL_REASON, REPORT, direct_files, geometry_edit_files, partial_november,
                       patch_origin, snapshot_tree, write_boundary_labels)
 
+# Every browser script imports this module. The checks test correctness, not speed: hosted CI
+# runners draw WebGL in software, where a correct render can take most of Playwright's 5 s default.
+expect.set_options(timeout=15_000)
+
 
 def installed(arg):
     """Absolute path to an existing file in the viewer environment, keeping symlinks.
