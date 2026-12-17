@@ -14,7 +14,7 @@ import nibabel as nib
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from browser import page_at, server
+from browser import observe_renderer, page_at, resize, server
 from fixtures import snapshot_tree, write_csv, write_json
 from zone_click import assert_clear, assert_selected, assert_voxel, click_label, field, setup
 from zone_fixtures import BLOCKED, KEY, fingerprint, indexed as indexed_zones
@@ -27,6 +27,8 @@ WORLD = (11 + 8 * 1.4 * COS - 3 * 2.2 * SIN, -22 + 8 * 1.4 * SIN + 3 * 2.2 * COS
 AFFINE = [[1.4 * COS, -2.2 * SIN, 0, 11], [1.4 * SIN, 2.2 * COS, 0, -22],
           [0, 0, 3.1, 30], [0, 0, 0, 1]]
 WORLD_TEXT = ", ".join(str(round(axis, 3)) for axis in WORLD)
+LONG_FAILURE = ("Synthetic ROI could not be read: its synthetic header declares a grid that does not match "
+                "the background image, so this layer is not displayed")
 
 
 def write_volume(path, data, affine=AFFINE, *, timing=False, image_type=nib.Nifti1Image):
@@ -281,6 +283,80 @@ def indexed(page):
     print("Delivered the delayed frame-0 overlay after frame 2 rendered; final pixels and values stayed at 30 / 1 / 7.")
 
 
+def notices(page):
+    """Notices never move or resize the image area, and warnings stay readable over it."""
+    chooser, canvas = page.locator("#results-overlay"), page.locator("#gl")
+    message, info, loading = (page.locator("#" + name) for name in ("results-message", "results-info", "loading-status"))
+    tray, fold = page.locator("#viewer-notices"), page.locator("#viewer-notices-fold")
+    warning = "Static ROI — " + LONG_FAILURE
+    expect(page.locator("#frame-position")).to_have_text("1 / 3 · 1.25 sec")
+    observe_renderer(page)
+    go_to_landmark(page)
+    layers = page.request.get(urljoin(page.url, "/api/results")).json()["regions"][0]["layers"]
+    roi = next(layer["id"] for layer in layers if layer["name"] == "Static ROI")
+    page.route(f"**/layer/{roi}?*source_frame=1*", lambda route: route.fulfill(status=422, json={
+        "error": "synthetic_failure", "message": LONG_FAILURE
+    }))
+
+    def unclipped(locator):
+        return locator.evaluate("""node => {
+          const box = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(box.left + 8, box.bottom - 4)) &&
+            node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+        }""")
+
+    boxes = {}
+    for width in (540, 760, 1400):
+        resize(page, width, 860)
+        chooser.select_option(label="None")
+        frame(page, 0)
+        read(page, 10, "Static ROI  |  Label: 1")
+        for notice in (message, info, loading):
+            expect(notice).to_be_empty()
+        expect(fold).to_be_hidden()
+        boxes[width, "none"] = canvas.bounding_box()
+
+        frame(page, 1)
+        read(page, 20)
+        expect(message).to_have_text(warning)
+        expect(message).to_have_attribute("data-severity", "warning")
+        expect(info).to_be_empty()
+        assert unclipped(message), f"The long warning was cut off at {width} px."
+        boxes[width, "warning"] = canvas.bounding_box()
+        if width == 540:
+            # The fold button tucks the overhanging lines away until a different warning arrives.
+            expect(fold).to_have_attribute("aria-expanded", "true")
+            fold.click()
+            expect(fold).to_have_attribute("aria-expanded", "false")
+            assert tray.evaluate("tray => tray.offsetHeight <= tray.parentElement.clientHeight")
+            assert canvas.bounding_box() == boxes[width, "none"]
+            frame(page, 0)
+            read(page, 10, "Static ROI  |  Label: 1")
+            frame(page, 1)
+            read(page, 20)
+            expect(fold).to_have_attribute("aria-expanded", "false")
+            fold.click()
+            expect(fold).to_have_attribute("aria-expanded", "true")
+            assert unclipped(message)
+
+        chooser.select_option(label="Mapped labels")
+        read(page, 20)
+        expect(message).to_have_text(warning)
+        expect(info).to_have_text("No overlay for this frame.")
+        # A load in progress adds the third notice the results header can show.
+        page.evaluate("() => setViewerLoading(true)")
+        expect(loading).to_have_text("Loading…")
+        assert unclipped(message)
+        assert info.evaluate("node => node.offsetHeight < 30"), "An information notice took more than one line."
+        boxes[width, "several"] = canvas.bounding_box()
+        page.evaluate("() => setViewerLoading(false)")
+        expect(loading).to_be_empty()
+        assert boxes[width, "none"] == boxes[width, "warning"] == boxes[width, "several"], {
+            state: box for (size, state), box in boxes.items() if size == width}
+        print(f"{width} x 860: #gl {boxes[width, 'none']} with no notice, the long warning, "
+              "and warning + information + loading.")
+
+
 def frame_zone_fixture(root):
     fixture = indexed_zones(root)
     document = json.loads(fixture.source.read_text(encoding="utf-8"))
@@ -480,6 +556,8 @@ def main(exe):
             direct(page)
         with server(exe, ["--results", index], work) as url, page_at(browser, url) as page:
             indexed(page)
+        with server(exe, ["--results", index], work) as url, page_at(browser, url) as page:
+            notices(page)
         failed = subprocess.run([exe, "view", "--results", invalid, "--no-browser"], cwd=work,
                                 capture_output=True, text=True, timeout=20)
         assert failed.returncode != 0 and "frame mapping length or indices" in failed.stderr, failed

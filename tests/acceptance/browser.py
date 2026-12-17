@@ -111,6 +111,18 @@ def observe_renderer(page):
     }""")
 
 
+def resize(page, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    # Niivue resizes its canvas and redraws the panes in a later animation frame.
+    # Until then pane geometry still describes the old layout.
+    page.wait_for_function("""([width, height]) => {
+        const canvas = window.nativeAcceptanceViewer.canvas;
+        return innerWidth === width && innerHeight === height &&
+          canvas.width === Math.trunc(canvas.offsetWidth * devicePixelRatio) &&
+          canvas.height === Math.trunc(canvas.offsetHeight * devicePixelRatio);
+    }""", arg=[width, height])
+
+
 def click_world(page, world, plane="Axial"):
     """Project the known native landmark onto the canvas and click its screen position."""
     page.locator("#gl").scroll_into_view_if_needed()

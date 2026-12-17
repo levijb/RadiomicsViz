@@ -41,19 +41,24 @@
   </details>
   {% endif %}
   <h1>RadiomicsViz viewer</h1>
-  <div id="background-readout" class="readout" aria-live="polite">
-    <span class="workspace-title" id="image-name"></span><span id="background-voxel-value"></span>
-  </div>
-  <div class="toolbar-notifications">
-    {% if desktop_study %}
-      <span class="workspace-status" id="file-status" role="status"></span>
-      <span class="workspace-status" id="study-status" role="status"></span>
-    {% endif %}
-    <span class="workspace-status" id="{{ 'manual-message' if source == 'manual' else 'results-message' }}" role="status"></span>
-    {% if source == 'results' %}
-    <span class="workspace-status" id="results-info" role="status"></span>
-    {% endif %}
-    <span class="workspace-status" id="loading-status" role="status"></span>
+  <div class="toolbar-status">
+    <div id="background-readout" class="readout" aria-live="polite">
+      <span class="workspace-title" id="image-name"></span><span id="background-voxel-value"></span>
+    </div>
+    <div class="toolbar-notifications">
+      <div class="notice-tray" id="viewer-notices">
+        {% if desktop_study %}
+          <span class="workspace-status" id="file-status" role="status"></span>
+          <span class="workspace-status" id="study-status" role="status"></span>
+        {% endif %}
+        <span class="workspace-status" id="{{ 'manual-message' if source == 'manual' else 'results-message' }}" role="status"></span>
+        {% if source == 'results' %}
+        <span class="workspace-status" id="results-info" role="status"></span>
+        {% endif %}
+        <span class="workspace-status" id="loading-status" role="status"></span>
+      </div>
+      <button type="button" id="viewer-notices-fold" class="notice-fold" aria-controls="viewer-notices" hidden></button>
+    </div>
   </div>
   <div class="toolbar-context">
     {% if source == "results" %}

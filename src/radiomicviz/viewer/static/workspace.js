@@ -170,6 +170,43 @@ document.addEventListener("scroll", event => {
   if (event.target.contains?.(shownViewerPopup?.anchor || null)) repositionViewerPopup();
 }, true);
 
+const viewerNotices = (() => {
+  const slot = document.querySelector(".toolbar-notifications");
+  const tray = document.getElementById("viewer-notices");
+  const fold = document.getElementById("viewer-notices-fold");
+  // Warnings and errors shown when the user folded the notices. A different one unfolds them.
+  let folded = null;
+
+  const warnings = () => Array.from(tray.querySelectorAll(".workspace-status[data-severity]"),
+    notice => notice.textContent).filter(Boolean);
+
+  function update() {
+    if (folded && warnings().some(text => !folded.includes(text))) folded = null;
+    slot.classList.remove("is-overflowing", "is-folded");
+    fold.hidden = true;
+    // The header has one notice line. Anything taller hangs over the image and can be folded away.
+    const overflowing = tray.offsetHeight > slot.clientHeight * 1.5;
+    fold.hidden = !overflowing;
+    slot.classList.toggle("is-overflowing", overflowing);
+    slot.classList.toggle("is-folded", overflowing && Boolean(folded));
+    const label = folded ? "Show all notices" : "Fold notices to one line";
+    fold.textContent = folded ? "▾" : "▴";
+    fold.title = label;
+    fold.setAttribute("aria-label", label);
+    fold.setAttribute("aria-expanded", String(!folded));
+  }
+
+  fold.addEventListener("click", () => {
+    folded = folded ? null : warnings();
+    update();
+  });
+  // Notice text arrives through setViewerNotice. The space for it changes with the window and the readout.
+  const resized = new ResizeObserver(update);
+  resized.observe(slot.closest(".topbar"));
+  resized.observe(document.getElementById("background-readout"));
+  return {update};
+})();
+
 function setViewerNotice(element, text, severity = "info") {
   element.textContent = text;
   element.title = text;
@@ -177,6 +214,7 @@ function setViewerNotice(element, text, severity = "info") {
   const emphasise = text && (severity === "warning" || severity === "error");
   if (emphasise) element.dataset.severity = severity;
   else delete element.dataset.severity;
+  viewerNotices.update();
   if (!emphasise || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const soft = {color: "#ff555e", backgroundColor: "rgba(255, 62, 75, .12)"};
   const bright = {color: "#ff555e", backgroundColor: "rgba(255, 62, 75, .24)"};

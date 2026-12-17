@@ -15,6 +15,10 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Supported Python 3.11 to 3.15 with NumPy 2 on Linux and Windows, in place of
   Python 3.10 with NumPy 1.26. Raised the Click floor to 8.1.3, the oldest
   that Flask 3.1 accepts.
+- Kept the image area fixed when status notices appear. The workspace header
+  reserves one notice line. Long warnings and errors show in full below it
+  until folded. Information notices stay on one line, with the full text in
+  the tooltip.
 
 ## 0.4.0 development
 

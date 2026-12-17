@@ -11,7 +11,7 @@ import numpy as np
 import SimpleITK as sitk
 from playwright.sync_api import expect, sync_playwright
 
-from browser import click_world, installed, observe_renderer, page_at, server, viewer_process
+from browser import click_world, installed, observe_renderer, page_at, resize, server, viewer_process
 from fixtures import write_volume
 from frames_4d import WORLD, fixtures, frame, go_to_landmark
 from manual_workspace import SHAPE, displayed, footer, pick, ready, sample, snapshot, volume
@@ -23,18 +23,6 @@ from zone_fixtures import RAS_DIRECTION, fingerprint
 
 def settle(page):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
-
-
-def resize(page, width, height):
-    page.set_viewport_size({"width": width, "height": height})
-    # Niivue resizes its canvas and redraws the panes in a later animation frame.
-    # Until then tile_state() still describes the old layout.
-    page.wait_for_function("""([width, height]) => {
-        const canvas = window.nativeAcceptanceViewer.canvas;
-        return innerWidth === width && innerHeight === height &&
-          canvas.width === Math.trunc(canvas.offsetWidth * devicePixelRatio) &&
-          canvas.height === Math.trunc(canvas.offsetHeight * devicePixelRatio);
-    }""", arg=[width, height])
 
 
 def goto(page, world):
