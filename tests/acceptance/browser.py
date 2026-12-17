@@ -17,6 +17,17 @@ from fixtures import (PARTIAL_REASON, REPORT, direct_files, geometry_edit_files,
                       patch_origin, snapshot_tree, write_boundary_labels)
 
 
+def installed(arg):
+    """Absolute path to an existing file in the viewer environment, keeping symlinks.
+
+    A POSIX venv's python is a symlink to the base interpreter, so resolving it would leave the venv.
+    """
+    path = Path(os.path.abspath(arg))
+    if not path.exists():
+        raise FileNotFoundError(path)
+    return path
+
+
 @contextmanager
 def server(exe, args, work, *, env=None):
     command = [str(exe), "view", *map(str, args), "--no-browser"]

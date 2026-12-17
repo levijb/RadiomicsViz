@@ -12,7 +12,7 @@ import nibabel as nib
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from browser import page_at, viewer_process
+from browser import installed, page_at, viewer_process
 from fixtures import snapshot_tree
 from manual_workspace import SHAPE, displayed, footer, pick, ready, snapshot, volume
 from open_viewer import PICKER_DRIVER
@@ -262,4 +262,4 @@ def check(python):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve(strict=True))
+    check(installed(sys.argv[1]))

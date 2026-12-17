@@ -8,7 +8,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import click_world, observe_renderer, page_at, viewer_process
+from browser import click_world, installed, observe_renderer, page_at, viewer_process
 from fixtures import direct_files, snapshot_tree
 from zone_click import central, click_label, setup
 from zone_fixtures import indexed
@@ -207,4 +207,4 @@ def check(python):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve())
+    check(installed(sys.argv[1]))
