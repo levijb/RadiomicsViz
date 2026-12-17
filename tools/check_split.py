@@ -1,4 +1,4 @@
-"""Build and exercise the private viewer wheel. Run with the Python 3.10 test controller."""
+"""Build and exercise the private viewer wheel. Run with a Python 3.11 to 3.15 test controller."""
 
 import argparse
 import csv
@@ -13,6 +13,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Oldest and newest supported Python; keep in step with requires-python in pyproject.toml.
+PYTHONS = ((3, 11), (3, 15))
 TESTS = ROOT / "tests"
 OWNED = {
     "__init__.py", "__main__.py", "cli.py", "viewer/__init__.py", "viewer/server.py",
@@ -92,8 +94,8 @@ def check_migrations(exe, work, env):
 
 
 def check_installed_wheel(check):
-    if sys.version_info[:2] != (3, 10):
-        raise SystemExit("Run the controller with Python 3.10.")
+    if not PYTHONS[0] <= sys.version_info[:2] <= PYTHONS[1]:
+        raise SystemExit("Run the controller with Python {}.{} to {}.{}.".format(*PYTHONS[0], *PYTHONS[1]))
     sys.path.insert(0, str(TESTS))  # Fixture helpers for the controller only.
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
