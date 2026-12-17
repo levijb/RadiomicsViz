@@ -25,7 +25,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - The browser suite sets Playwright's default `expect()` timeout to 15 s in `tests/acceptance/browser.py`, because CI runners draw WebGL in software. Don't lower it.
 - On Linux CI, Chromium's accelerated 2D canvas can show an earlier frame again after clear-only frames. Hide a canvas that must look empty instead of relying on `clearRect` (see `drawAnnotations()` in `panes.js`).
 - Adding or removing a file under `src/radiomicviz/` means updating `OWNED` in `tools/check_split.py`: the wheel check compares exact contents.
-- CI (`.github/workflows/ci.yml`) runs the unit tests on every supported Python and the four checks on the oldest and newest, on ubuntu-latest and windows-latest, for every PR to and push to `main`, and uploads browser screenshots as an artifact. PR evidence = green runs, plus screenshots for UI changes.
+- CI (`.github/workflows/ci.yml`) runs the unit tests on every supported Python and the four checks on the oldest and newest, on ubuntu-latest and windows-latest, for every PR to and push to `main`, and uploads browser screenshots as an artifact. Its final `All checks` job fails unless every other job passed, and it is the only check `main` requires: list any new job in its `needs`. PR evidence = green runs, plus screenshots for UI changes.
 
 ## Results contract with BrainMRIanalysis
 - `contract/results-v1.schema.json` (JSON Schema 2020-12) is the single source of truth for `results.json`, and this repo owns it. The wheel ships a byte-identical copy. BrainMRIanalysis keeps only a frozen historical copy.

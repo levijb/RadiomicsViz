@@ -119,3 +119,20 @@ jobs:
           path: ${{ runner.temp }}/screenshots
           retention-days: 7
           if-no-files-found: warn
+
+  # The one check that branch protection requires, so the matrix can change without
+  # editing repository settings. always() keeps it from being skipped, because GitHub
+  # counts a skipped required check as passed.
+  all-checks:
+    name: All checks
+    if: ${{ always() }}
+    needs: [unit, acceptance]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
