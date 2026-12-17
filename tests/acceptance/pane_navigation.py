@@ -25,6 +25,18 @@ def settle(page):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
+def resize(page, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    # Niivue resizes its canvas and redraws the panes in a later animation frame.
+    # Until then tile_state() still describes the old layout.
+    page.wait_for_function("""([width, height]) => {
+        const canvas = window.nativeAcceptanceViewer.canvas;
+        return innerWidth === width && innerHeight === height &&
+          canvas.width === Math.trunc(canvas.offsetWidth * devicePixelRatio) &&
+          canvas.height === Math.trunc(canvas.offsetHeight * devicePixelRatio);
+    }""", arg=[width, height])
+
+
 def goto(page, world):
     for axis, value in zip("ras", world):
         page.locator("#world-" + axis).fill(str(value))
@@ -385,7 +397,7 @@ def indexed(browser, work, exe):
                             status="Complete", reason="", value=means["T1"])
             if plane == 2:
                 snapshot(page, "sagittal-only-zoom")
-                page.set_viewport_size({"width": 1450, "height": 850})
+                resize(page, 1450, 850)
                 page.mouse.click(*screen(tile_state(page), target, plane))
                 assert_selected(page, zone="1", name="central_habitat", label=2, modality="T1",
                                 status="Complete", reason="", value=means["T1"])
