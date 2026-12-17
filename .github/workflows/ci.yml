@@ -1,9 +1,9 @@
 name: CI
 
+# DIAGNOSTIC branch only: stale #slice-crosshairs overlay on an empty view (Linux). Do not merge.
+
 on:
   pull_request:
-    branches: [main]
-  push:
     branches: [main]
   workflow_dispatch:
 
@@ -11,74 +11,38 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  PIP_DISABLE_PIP_VERSION_CHECK: "1"
-  PYTHONUNBUFFERED: "1"
+  group: diag-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  unit:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  diag:
+    name: diag-linux (${{ matrix.variant }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.10"]
+        variant: [base-probe, base, hide, width, wrf]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONNOUSERSITE: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      VARIANT: ${{ matrix.variant }}
+      RUNS: "4"
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.10"
           cache: pip
           cache-dependency-path: |
             pyproject.toml
             tests/acceptance/requirements.txt
-      - name: Install the viewer and pytest
-        run: python -m pip install ".[test]"
-      - name: Run the unit tests
-        run: python -m pytest -q -ra tests
-
-  acceptance:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ["3.10"]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            tests/acceptance/requirements.txt
-      - name: Keep browser screenshots under the runner temp folder
-        shell: bash
-        run: echo "RVZ_MANUAL_SCREENSHOTS=$RUNNER_TEMP/screenshots" >> "$GITHUB_ENV"
-      - name: Install the acceptance tools
-        run: python -m pip install -r tests/acceptance/requirements.txt
-      - name: Install Chromium and its system packages
-        if: runner.os == 'Linux'
-        run: python -m playwright install --with-deps chromium
-      - name: Install Chromium
-        if: runner.os != 'Linux'
-        run: python -m playwright install chromium
-      # The viewer's UI font is system-ui, which is DejaVu Sans on the Linux runner. DejaVu is wide
-      # enough that a long status notice wraps to a second line, the header grows and the canvas
-      # shrinks, so frames-4d's same-layout screenshot comparison fails. Liberation Sans has Arial
-      # metrics, close to Segoe UI on Windows.
-      - name: Pin the Linux UI font to Liberation Sans
-        if: runner.os == 'Linux'
+      - run: python -m pip install -r tests/acceptance/requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Pin the Linux UI font to Liberation Sans (as in CI)
         run: |
           sudo apt-get install -y --no-install-recommends fonts-liberation
           mkdir -p ~/.config/fontconfig
@@ -91,30 +55,40 @@ jobs:
             <alias binding="strong"><family>sans</family><prefer><family>Liberation Sans</family></prefer></alias>
           </fontconfig>
           EOF
-          fc-match system-ui | grep "Liberation Sans"
-          fc-match sans-serif | grep "Liberation Sans"
-
-      - name: zone-click
-        timeout-minutes: 15
-        run: python tools/check_split.py zone-click
-      - name: frames-4d
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: python tools/check_split.py frames-4d
-      - name: coexist --viewer-only
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: python tools/check_split.py coexist --viewer-only
-      - name: viewer-wheel
-        if: ${{ !cancelled() }}
-        timeout-minutes: 40
-        run: python tools/check_split.py viewer-wheel
-
-      - name: Upload screenshots
+          fc-match system-ui
+      - name: Install the viewer in a venv and apply the variant
+        run: |
+          python -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/python" -m pip install -q .
+          python diag/variant.py "$RUNNER_TEMP/v/bin/python" "${VARIANT%-probe}"
+          python -c "from playwright.sync_api import sync_playwright as s; p = s().start(); b = p.chromium.launch(); print('Chromium', b.version); b.close(); p.stop()"
+      - name: results_integrity.py, ${{ env.RUNS }} runs
+        run: |
+          set +e
+          work=$(mktemp -d); cd "$work"
+          fail=0
+          for i in $(seq "$RUNS"); do
+            log="$RUNNER_TEMP/diag/$VARIANT/run$i.log"; mkdir -p "$(dirname "$log")"
+            if [ "$VARIANT" = base-probe ]; then
+              DIAG_PROBE=1 DIAG_REDRAW=1 DIAG_OUT="$RUNNER_TEMP/diag/$VARIANT/run$i" \
+                python "$GITHUB_WORKSPACE/diag/probe.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1
+            else
+              python "$GITHUB_WORKSPACE/tests/acceptance/results_integrity.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1
+            fi
+            code=$?
+            echo "RESULT $VARIANT run $i exit $code"
+            grep "^DIAG" "$log"
+            if [ $code -ne 0 ]; then fail=$((fail + 1)); grep -E "^  File .*results_integrity.py|Error" "$log" | tail -6; fi
+          done
+          echo "SUMMARY $VARIANT: $((RUNS - fail))/$RUNS passed"
+          exit $fail
+      - name: Minimal reproduction without the viewer
+        if: ${{ !cancelled() && matrix.variant == 'base' }}
+        run: python diag/minimal.py
+      - name: Upload diagnostics
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: screenshots-${{ matrix.os }}-py${{ matrix.python }}
-          path: ${{ runner.temp }}/screenshots
-          retention-days: 7
-          if-no-files-found: warn
+          name: diag-${{ matrix.variant }}
+          path: ${{ runner.temp }}/diag
+          retention-days: 3
