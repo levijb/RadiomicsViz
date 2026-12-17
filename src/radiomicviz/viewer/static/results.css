@@ -11,6 +11,7 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
   font-size: 13px;
+  --notice-line: calc(12px * 1.4);
 }
 .viewer-workspace [hidden] { display: none !important; }
 .viewer-workspace .topbar, .results-status {
@@ -24,20 +25,19 @@
   font-size: 15px;
   white-space: nowrap;
 }
+/* The header always keeps one notice line, so notices never change its height or the image area.
+   Up to 900 px wide it has two fixed rows: title and run, then readout and notices. */
+.toolbar-status, .toolbar-context { display: contents; }
 .toolbar-notifications {
-  flex: 1 1 12rem;
-  min-width: 0;
-}
-.toolbar-notifications:not(:has(.workspace-status:not(:empty, [hidden]))) { display: none; }
-.toolbar-notifications:has(#study-status:not(:empty)) > :not(#study-status) { display: none; }
-.toolbar-context {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 4px;
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 53%;
-  margin-left: auto;
+  height: var(--notice-line);
 }
+/* The run title only takes the space that notices leave. */
+#results-run { flex: 1 1 0; max-width: max-content; margin-left: auto; }
 #results-rescan { flex: none; white-space: nowrap; }
 .workspace-title {
   color: var(--muted);
@@ -83,19 +83,53 @@
   border-color: transparent;
 }
 .viewer-workspace .file-actions button:not(:disabled):hover { background: #172a53; }
+/* Text that needs more than the notice line hangs below the header, over the image, until folded. */
+.notice-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0 -4px;
+  border-radius: 0 0 5px 5px;
+  background: #0c0e1c;
+}
+.toolbar-notifications.is-overflowing:not(.is-folded) > .notice-tray {
+  padding-bottom: 4px;
+  box-shadow: 0 1px 0 var(--line), 0 8px 16px #000a;
+}
+.toolbar-notifications.is-folded > .notice-tray { max-height: 100%; overflow: hidden; }
+.notice-tray:has(#study-status:not(:empty)) > :not(#study-status) { display: none; }
+.viewer-workspace .notice-fold {
+  flex: none;
+  height: var(--notice-line);
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 1;
+}
+/* Information stays on one line; its full text is in the title. Warnings and errors come first and wrap. */
 .workspace-status {
-  display: block;
-  width: fit-content;
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 100%;
-  padding: 2px 4px;
-  margin-left: -4px;
+  padding: 0 4px;
   border-radius: 3px;
   color: var(--fg);
-  overflow-wrap: anywhere;
   font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .workspace-status:empty { display: none; }
-.workspace-status:is([data-severity="error"], [data-severity="warning"]) { color: #ff737a; }
+.workspace-status:is([data-severity="error"], [data-severity="warning"]) {
+  order: -1;
+  color: #ff737a;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.toolbar-notifications.is-folded .workspace-status { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .workspace-status:is([data-severity="error"], [data-severity="warning"]) { background: rgba(255, 62, 75, .15); }
 }
@@ -280,7 +314,7 @@
 #background-readout {
   display: flex;
   align-items: baseline;
-  flex: 0 1 auto;
+  flex: none;
   width: max-content;
   max-width: min(40%, 34em);
   min-width: 0;
@@ -416,12 +450,20 @@
   color: var(--muted);
 }
 .label-chip .color-preview { height: 9px; margin-right: 4px; vertical-align: 0; }
-@media (max-width: 650px) {
+@media (max-width: 900px) {
   .viewer-workspace .topbar { flex-wrap: wrap; gap: 4px 8px; }
-  .toolbar-notifications { order: 1; flex: 1 0 100%; }
-  .toolbar-context { max-width: calc(100% - 180px); }
-  #background-readout { max-width: 100%; }
-  .toolbar-context { order: 2; }
+  .toolbar-status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    order: 1;
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  #background-readout { max-width: min(60%, 34em); }
+  .toolbar-notifications { flex: 1 1 0; }
+}
+@media (max-width: 650px) {
   #results-rescan { font-size: 11px; }
   .results-layout { --sidebar-max: min(560px, 76vw); }
   #results-sidebar { position: absolute; z-index: 1; inset: 0 auto 0 0; }

@@ -21,7 +21,8 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
   Each builds a wheel, installs it in a fresh venv under the system temp dir (must be outside the checkout) and copies the wheel to `dist/`. Never run with `python -O`.
 - `viewer-wheel` is slow (18 legacy-command redirect cases, 16 acceptance scripts, then pytest; about 6.5 min here): run it in the background. The other three checks take 1–1.5 min each.
 - To iterate on one browser script, install a built wheel in a venv and run `python tests/acceptance/<script>.py <radiomicviz exe> [<viewer python>]`, with arguments as `tools/check_split.py` passes them. Set `RVZ_MANUAL_SCREENSHOTS=<dir>` to keep screenshots.
-- After `page.set_viewport_size`, wait for NiiVue to relayout before reading pane geometry (see `resize()` in `pane_navigation.py`); reading too early returns the old layout. Rerun a browser failure once before debugging, and report that you did.
+- After `page.set_viewport_size`, wait for NiiVue to relayout before reading pane geometry (see `resize()` in `browser.py`); reading too early returns the old layout. Rerun a browser failure once before debugging, and report that you did.
+- Status notices must never change the workspace header's height, or every pane moves. `notices()` in `frames_4d.py` checks the canvas box at 540, 760 and 1400 px.
 - The browser suite sets Playwright's default `expect()` timeout to 15 s in `tests/acceptance/browser.py`, because CI runners draw WebGL in software. Don't lower it.
 - On Linux CI, Chromium's accelerated 2D canvas can show an earlier frame again after clear-only frames. Hide a canvas that must look empty instead of relying on `clearRect` (see `drawAnnotations()` in `panes.js`).
 - Adding or removing a file under `src/radiomicviz/` means updating `OWNED` in `tools/check_split.py`: the wheel check compares exact contents.
