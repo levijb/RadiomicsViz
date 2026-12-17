@@ -12,6 +12,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   bundles, feature tables and recorded QC. The wheel now includes the
   [v1 results schema](contract/results-v1.schema.json). See [output formats](docs/output-formats.md).
 - Decoupled installed viewer checks from scientific package builds.
+- Supported Python 3.11 to 3.15 with NumPy 2 on Linux and Windows, in place of
+  Python 3.10 with NumPy 1.26. Raised the Click floor to 8.1.3, the oldest
+  that Flask 3.1 accepts.
 
 ## 0.4.0 development
 

@@ -7,7 +7,7 @@ import site
 import sys
 from pathlib import Path
 
-assert sys.version_info[:2] == (3, 10) and not site.ENABLE_USER_SITE
+assert (3, 11) <= sys.version_info[:2] <= (3, 15) and not site.ENABLE_USER_SITE  # PYTHONS in check_split.py
 assert sys.prefix != sys.base_prefix
 for name in ("radiomicviz", "radiomicviz.cli", "radiomicviz.viewer.app", "flask", "werkzeug",
              "click", "numpy", "nibabel", "SimpleITK"):
