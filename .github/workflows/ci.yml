@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base-probe, base, hide, width, wrf]
+        variant: [noaccel-probe, fix, wrf-shots, base]
     env:
       PYTHONUTF8: "1"
       PYTHONNOUSERSITE: "1"
@@ -60,7 +60,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/v"
           "$RUNNER_TEMP/v/bin/python" -m pip install -q .
-          python diag/variant.py "$RUNNER_TEMP/v/bin/python" "${VARIANT%-probe}"
+          python diag/variant.py "$RUNNER_TEMP/v/bin/python" "$(echo "$VARIANT" | sed -E 's/^noaccel-probe$/base/; s/-shots$//')"
           python -c "from playwright.sync_api import sync_playwright as s; p = s().start(); b = p.chromium.launch(); print('Chromium', b.version); b.close(); p.stop()"
       - name: results_integrity.py, ${{ env.RUNS }} runs
         run: |
@@ -69,8 +69,11 @@ jobs:
           fail=0
           for i in $(seq "$RUNS"); do
             log="$RUNNER_TEMP/diag/$VARIANT/run$i.log"; mkdir -p "$(dirname "$log")"
-            if [ "$VARIANT" = base-probe ]; then
-              DIAG_PROBE=1 DIAG_REDRAW=1 DIAG_OUT="$RUNNER_TEMP/diag/$VARIANT/run$i" \
+            if [ "$VARIANT" = noaccel-probe ]; then
+              DIAG_PROBE=1 DIAG_ARGS=--disable-accelerated-2d-canvas DIAG_OUT="$RUNNER_TEMP/diag/$VARIANT/run$i" \
+                python "$GITHUB_WORKSPACE/diag/probe.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1
+            elif [ "$VARIANT" = wrf-shots ]; then
+              DIAG_SHOTS=1 DIAG_OUT="$RUNNER_TEMP/diag/$VARIANT/run$i" \
                 python "$GITHUB_WORKSPACE/diag/probe.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1
             else
               python "$GITHUB_WORKSPACE/tests/acceptance/results_integrity.py" "$RUNNER_TEMP/v/bin/radiomicviz" > "$log" 2>&1

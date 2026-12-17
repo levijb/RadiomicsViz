@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests/acceptance"), str(ROOT / "tests")]
 
-from playwright.sync_api import BrowserContext, Page  # noqa: E402
+from playwright.sync_api import BrowserContext, BrowserType, Locator, Page  # noqa: E402
 
 import zone_click  # noqa: E402
 from results_workspace import lit_pixel_fraction  # noqa: E402
@@ -104,6 +104,32 @@ OVERLAY_ALPHA = r"""async () => {
 def log(*args):
     print("DIAG", *args, flush=True)
 
+
+EXTRA_ARGS = os.environ.get("DIAG_ARGS", "").split()
+if EXTRA_ARGS:
+    launch = BrowserType.launch
+
+    def launched(self, *args, **kwargs):
+        kwargs["args"] = [*kwargs.get("args", []), *EXTRA_ARGS]
+        log("launch args", kwargs["args"])
+        return launch(self, *args, **kwargs)
+
+    BrowserType.launch = launched
+
+if os.environ.get("DIAG_SHOTS") == "1":
+    # Keep every canvas screenshot that check() takes, to compare the ones an equality assertion rejects.
+    locator_screenshot = Locator.screenshot
+    shots = [0]
+
+    def kept(self, *args, **kwargs):
+        data = locator_screenshot(self, *args, **kwargs)
+        caller = sys._getframe(1)
+        if caller.f_code.co_name == "check":
+            shots[0] += 1
+            (OUT / f"shot{shots[0]:02d}-line{caller.f_lineno}.png").write_bytes(data)
+        return data
+
+    Locator.screenshot = kept
 
 if PROBE:
     new_page = BrowserContext.new_page

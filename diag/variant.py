@@ -26,6 +26,8 @@ changes = {
     # Reset the bitmap by assigning width when the view is empty, instead of clearRect.
     "width": [(CLEAR, "    if (viewer.volumes.length) context.clearRect(0, 0, overlay.width, overlay.height);\n"
                       "    else overlay.width = canvas.width;\n")],
+    # The candidate fix: hide the overlay element with the hidden attribute while no volume is displayed.
+    "fix": [(EMPTY, "    overlay.hidden = !viewer.volumes.length;\n" + EMPTY)],
     # A software (non-accelerated) 2D canvas.
     "wrf": [(GET, 'const context = overlay.getContext("2d", {willReadFrequently: true});')],
 }[variant]

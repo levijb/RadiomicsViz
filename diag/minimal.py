@@ -17,12 +17,14 @@ from results_workspace import lit_pixel_fraction  # noqa: E402
 
 PAGE = """<!doctype html><style>body{margin:0;background:#222}#wrap{position:relative;width:920px;height:788px;
 background:#000}canvas{position:absolute;inset:0;width:100%;height:100%}</style>
-<div id=wrap><canvas id=gl width=920 height=788></canvas><canvas id=ov width=920 height=788></canvas></div>
+<div id=wrap><canvas id=gl width=920 height=788></canvas><canvas id=ov ATTRS></canvas><p id=status style="position:absolute;inset:0;display:none;place-items:center;color:#e4eaf7;font-size:52px;margin:0">Loading…</p></div>
 <script>
 const gl = document.getElementById('gl').getContext('webgl2');
 const ov = document.getElementById('ov');
 const ctx = ov.getContext('2d', WRF ? {willReadFrequently: true} : undefined);
 window.frame = annotate => {
+  if (ov.width !== 920) ov.width = 920;
+  if (ov.height !== 788) ov.height = 788;
   gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
   ctx.clearRect(0, 0, ov.width, ov.height);
   if (!annotate) return;
@@ -61,6 +63,8 @@ def sequence(page, steps):
             page.evaluate("n => wait(n)", int(arg))
         elif kind == "shot":
             record.append(round(lit_pixel_fraction(page, wrap.screenshot()), 5))
+        elif kind == "loading":
+            page.evaluate("on => { document.getElementById('status').style.display = on ? 'grid' : 'none'; }", arg == "on")
         elif kind == "alpha":
             record.append(("alpha", page.evaluate("alpha()")))
     return record
@@ -74,16 +78,21 @@ SEQUENCES = {
         "draw", "wait:2", "shot", "clear", "clear", "shot", "clear", "wait:1", "shot", "alpha"],
     "many draws, then clear-only frames, no waits": [
         *["draw", "shot"] * 4, *["clear", "shot"] * 5, "alpha", "clear", "alpha"],
+    "loading notice over the canvas during clear-only frames": [
+        *["draw", "wait:1"] * 20, "shot", "loading:on", "clear", "clear", "clear", "wait:1", "shot",
+        "clear", "wait:2", "loading:off", "clear", "clear", "wait:2", "shot", "clear", "shot", "alpha",
+        "clear", "alpha", "clear", "wait:1", "shot", "alpha"],
 }
 
 with sync_playwright() as runtime:
-    for wrf in (False, True):
+    for wrf, resized in ((False, False), (False, True), (True, True)):
         browser = runtime.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         for name, steps in SEQUENCES.items():
-            for attempt in range(3):
+            for attempt in range(2):
                 page = browser.new_page(viewport={"width": 1200, "height": 900})
-                page.set_content(PAGE.replace("WRF", "true" if wrf else "false"))
-                print("MINIMAL", json.dumps({"willReadFrequently": wrf, "sequence": name, "attempt": attempt,
-                                             "lit": sequence(page, steps)}), flush=True)
+                page.set_content(PAGE.replace("WRF", "true" if wrf else "false")
+                                 .replace("ATTRS", "" if resized else "width=920 height=788"))
+                print("MINIMAL", json.dumps({"willReadFrequently": wrf, "resized": resized, "sequence": name,
+                                             "attempt": attempt, "lit": sequence(page, steps)}), flush=True)
                 page.close()
         browser.close()
