@@ -1,56 +1,25 @@
 name: CI
 
+# DIAGNOSTIC branch only: instrumented pane_navigation readout runs. Not for merge.
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PYTHONUNBUFFERED: "1"
 
 jobs:
-  unit:
+  diag:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: |
-            pyproject.toml
-            tests/acceptance/requirements.txt
-      - name: Install the viewer and pytest
-        run: python -m pip install ".[test]"
-      - name: Run the unit tests
-        run: python -m pytest -q -ra tests
-
-  acceptance:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-        # Oldest and newest supported Python only; unit runs every version.
         python: ["3.11", "3.15"]
     steps:
       - uses: actions/checkout@v7
@@ -63,9 +32,6 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             tests/acceptance/requirements.txt
-      - name: Keep browser screenshots under the runner temp folder
-        shell: bash
-        run: echo "RVZ_MANUAL_SCREENSHOTS=$RUNNER_TEMP/screenshots" >> "$GITHUB_ENV"
       - name: Install the acceptance tools
         run: python -m pip install -r tests/acceptance/requirements.txt
       - name: Install Chromium and its system packages
@@ -74,10 +40,6 @@ jobs:
       - name: Install Chromium
         if: runner.os != 'Linux'
         run: python -m playwright install chromium
-      # The viewer's UI font is system-ui, which is DejaVu Sans on the Linux runner. DejaVu is wide
-      # enough that a long status notice wraps to a second line, the header grows and the canvas
-      # shrinks, so frames-4d's same-layout screenshot comparison fails. Liberation Sans has Arial
-      # metrics, close to Segoe UI on Windows.
       - name: Pin the Linux UI font to Liberation Sans
         if: runner.os == 'Linux'
         run: |
@@ -92,30 +54,28 @@ jobs:
             <alias binding="strong"><family>sans</family><prefer><family>Liberation Sans</family></prefer></alias>
           </fontconfig>
           EOF
-          fc-match system-ui | grep "Liberation Sans"
-          fc-match sans-serif | grep "Liberation Sans"
-
-      - name: zone-click
-        timeout-minutes: 15
-        run: python tools/check_split.py zone-click
-      - name: frames-4d
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: python tools/check_split.py frames-4d
-      - name: coexist --viewer-only
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: python tools/check_split.py coexist --viewer-only
-      - name: viewer-wheel
-        if: ${{ !cancelled() }}
-        timeout-minutes: 40
-        run: python tools/check_split.py viewer-wheel
-
-      - name: Upload screenshots
+      - name: Build and install the viewer
+        shell: bash
+        run: |
+          python -m build --wheel --outdir "$RUNNER_TEMP/dist" .
+          python -m venv "$RUNNER_TEMP/viewer"
+          if [ "$RUNNER_OS" = Windows ]; then bin="$RUNNER_TEMP/viewer/Scripts"; ext=.exe; else bin="$RUNNER_TEMP/viewer/bin"; ext=; fi
+          python -m pip --python "$bin/python$ext" install "$RUNNER_TEMP"/dist/*.whl
+          "$bin/python$ext" -m pip list --format=freeze
+          echo "VIEWER_EXE=$bin/radiomicviz$ext" >> "$GITHUB_ENV"
+          echo "VIEWER_PY=$bin/python$ext" >> "$GITHUB_ENV"
+      - name: Instrumented readout runs
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/diag"
+          python diag/diag_panes.py "$VIEWER_EXE" "$VIEWER_PY" "$RUNNER_TEMP/diag" 6 > "$RUNNER_TEMP/diag/full.log" 2>&1 || echo "driver failed with exit $?"
+          grep -E "^run |^    \[" "$RUNNER_TEMP/diag/full.log" || true
+          tail -15 "$RUNNER_TEMP/diag/full.log"
+      - name: Upload diagnostics
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: screenshots-${{ matrix.os }}-py${{ matrix.python }}
-          path: ${{ runner.temp }}/screenshots
-          retention-days: 7
+          name: diag-${{ matrix.os }}-py${{ matrix.python }}
+          path: ${{ runner.temp }}/diag
+          retention-days: 3
           if-no-files-found: warn
