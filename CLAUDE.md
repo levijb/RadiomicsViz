@@ -4,7 +4,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 
 ## Environment
 - Distribution `radiomicsviz`; import package and command `radiomicviz` (no "s"). Both spellings are intentional.
-- Python 3.10 only (`>=3.10,<3.11`, `numpy<2`). `py` on this machine defaults to 3.15: use a dedicated 3.10 env outside the checkout.
+- Python 3.10 only (`>=3.10,<3.11`, `numpy<2`). `py` on this machine defaults to 3.15. The test controller is `%LOCALAPPDATA%\radiomicsviz-dev\controller310` (3.10.11 from `py install 3.10`, with the acceptance requirements and Playwright Chromium).
 - WSL Ubuntu is available for Linux checks.
 
 ## Install and launch
@@ -19,9 +19,9 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - Acceptance (Playwright) needs a 3.10 controller env: `pip install -r tests/acceptance/requirements.txt` and `python -m playwright install chromium`, then
   `python tools/check_split.py viewer-wheel | zone-click | frames-4d | coexist --viewer-only`.
   Each builds a wheel, installs it in a fresh venv under the system temp dir (must be outside the checkout) and copies the wheel to `dist/`. Never run with `python -O`.
-- `viewer-wheel` is slow (18 legacy-command redirect cases, 16 acceptance scripts, then pytest): run it in the background.
+- `viewer-wheel` is slow (18 legacy-command redirect cases, 16 acceptance scripts, then pytest; about 6.5 min here): run it in the background. The other three checks take 1–1.5 min each.
 - To iterate on one browser script, install a built wheel in a venv and run `python tests/acceptance/<script>.py <radiomicviz exe> [<viewer python>]`, with arguments as `tools/check_split.py` passes them. Set `RVZ_MANUAL_SCREENSHOTS=<dir>` to keep screenshots.
-- Known failing or flaky: `pane_navigation.py` zoom restore (~line 395). Rerun a browser failure once before debugging, and report that you did.
+- After `page.set_viewport_size`, wait for NiiVue to relayout before reading pane geometry (see `resize()` in `pane_navigation.py`); reading too early returns the old layout. Rerun a browser failure once before debugging, and report that you did.
 - Adding or removing a file under `src/radiomicviz/` means updating `OWNED` in `tools/check_split.py`: the wheel check compares exact contents.
 - No CI on GitHub. PR evidence = exact commands run and their results, plus screenshots for UI changes.
 
@@ -37,4 +37,4 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - Synthetic fixtures only (`tests/acceptance/fixtures.py`, `zone_fixtures.py`). No real subject data, lab paths or IDs in code, tests, docs or screenshots.
 - Don't edit `static/vendor/niivue/` (vendored 0.69.0, hash-pinned in VENDOR.json).
 - Viewer work goes on a feature branch from `main` with a PR to `main`. Never push to `main` or merge; the owner merges.
-- Ignored local clutter: `.tmp/` (Codex-era scratch), `dist/` (wheels from test runs) and `docs/design/viewer-split/` (local design review, excluded via `.git/info/exclude`).
+- Ignored local clutter: `dist/` (wheels from test runs) and `docs/design/viewer-split/` (local design review, excluded via `.git/info/exclude`).
