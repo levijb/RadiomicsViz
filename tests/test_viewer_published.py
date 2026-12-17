@@ -64,6 +64,13 @@ def test_published_catalog_only_uses_safe_manifest_paths(tmp_path):
     assert str(outside) not in str(catalog.subjects)
 
 
+def test_manifest_paths_refuse_windows_device_names():
+    refused = ["NUL", "anat/con.nii.gz", "aux /scan.nii", "COM1.txt", "lpt\xb9.nii", "anat/CONIN$/scan.nii"]
+    accepted = ["anat/console.nii.gz", "anat/nul_mask.nii.gz", "COM10.nii", "LPT0.nii"]
+    assert [published._relative_path(value) for value in refused] == [None] * len(refused)
+    assert all(published._relative_path(value) is not None for value in accepted)
+
+
 def test_external_manifest_cannot_make_layout_ambiguous(tmp_path):
     root = tmp_path / "publication"
     write_visit(root)

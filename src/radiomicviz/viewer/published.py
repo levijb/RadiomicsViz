@@ -6,7 +6,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 
 from ._volumes import is_nifti
 from .catalog import CatalogError
@@ -22,6 +22,9 @@ NO_SELECTION = {
     "review_required": "publisher review required",
     "excluded": "excluded by the publisher",
 }
+# Windows device names, matched as PurePath.is_reserved() matched them before Python 3.15 removed it.
+RESERVED_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+    port + digit for port in ("COM", "LPT") for digit in "123456789\xb9\xb2\xb3"})
 
 
 @dataclass(frozen=True)
@@ -72,10 +75,14 @@ def _contained_file(path: Path, directory: Path) -> bool:
     return resolved is not None and resolved.is_file()
 
 
+def _reserved(part: str) -> bool:
+    return part.partition(".")[0].partition(":")[0].rstrip(" ").upper() in RESERVED_NAMES
+
+
 def _relative_path(value: str) -> PurePosixPath | None:
     path = PurePosixPath(value.replace("\\", "/"))
     if (not path.parts or path.is_absolute() or ".." in path.parts
-            or any(":" in part or "\0" in part or PureWindowsPath(part).is_reserved() for part in path.parts)):
+            or any(":" in part or "\0" in part or _reserved(part) for part in path.parts)):
         return None
     return path
 
