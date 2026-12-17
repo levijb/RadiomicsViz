@@ -5,7 +5,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 ## Environment
 - Distribution `radiomicsviz`; import package and command `radiomicviz` (no "s"). Both spellings are intentional.
 - Python 3.11 to 3.15 (`>=3.11,<3.16`, `numpy>=2.0,<3`). The range is also in `tools/check_split.py` (`PYTHONS`), `tests/acceptance/probe.py`, the CI matrix and the docs. `py` on this machine defaults to 3.15 and also has 3.11 to 3.14 (from `py install`). Test controllers: `%LOCALAPPDATA%\radiomicsviz-dev\controller311` and `controller315` (oldest and newest supported, each with the acceptance requirements and Playwright Chromium).
-- WSL Ubuntu is available for Linux checks.
+- WSL Ubuntu exists here but has no passwordless sudo, so it can't install Chromium's system packages. Linux browser checks run only in CI.
 
 ## Install and launch
 - `python -m pip install .` (or `-e .`; the reader falls back to `contract/` for the schema).
@@ -27,6 +27,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - On Linux CI, Chromium's accelerated 2D canvas can show an earlier frame again after clear-only frames. Hide a canvas that must look empty instead of relying on `clearRect` (see `drawAnnotations()` in `panes.js`).
 - Adding or removing a file under `src/radiomicviz/` means updating `OWNED` in `tools/check_split.py`: the wheel check compares exact contents.
 - CI (`.github/workflows/ci.yml`) runs the unit tests on every supported Python and the four checks on the oldest and newest, on ubuntu-latest and windows-latest, for every PR to and push to `main`, and uploads browser screenshots as an artifact. Its final `All checks` job fails unless every other job passed, and it is the only check `main` requires: list any new job in its `needs`. PR evidence = green runs, plus screenshots for UI changes.
+- For any change the owner will see, leave the tested build installed in its own venv (e.g. `%LOCALAPPDATA%\radiomicsviz-dev\candidate-<branch>`) and report its launch command, `& "<venv>\Scripts\radiomicviz.exe" view`. The owner looks at it before merging.
 
 ## Results contract with BrainMRIanalysis
 - `contract/results-v1.schema.json` (JSON Schema 2020-12) is the single source of truth for `results.json`, and this repo owns it. The wheel ships a byte-identical copy. BrainMRIanalysis keeps only a frozen historical copy.
@@ -37,7 +38,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 
 ## Rules
 - Read-only: never write into data, results or study folders, and never compute scientific results. Label display-only values (windows, percentiles) as viewer-derived.
-- Synthetic fixtures only (`tests/acceptance/fixtures.py`, `zone_fixtures.py`). No real subject data, lab paths or IDs in code, tests, docs or screenshots.
+- Synthetic fixtures only (`tests/acceptance/fixtures.py`, `zone_fixtures.py`). No real subject data, lab paths or IDs in code, tests, docs, screenshots, PR text or CI artifacts: the repo is public. Recreate a problem seen in real data with synthetic data.
 - Don't edit `static/vendor/niivue/` (vendored 0.69.0, hash-pinned in VENDOR.json).
 - Viewer work goes on a feature branch from `main` with a PR to `main`. Never push to `main` or merge; the owner merges.
 - Ignored local clutter: `dist/` (wheels from test runs) and `docs/design/viewer-split/` (local design review, excluded via `.git/info/exclude`).
