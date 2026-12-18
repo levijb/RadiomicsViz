@@ -158,6 +158,21 @@ def hover_borders(page):
     snapshot(page, "empty-disabled-mask-hover")
 
 
+def faded(page, disabled):
+    """Disabled dropdowns and coordinate boxes fade like a disabled button; enabled ones are opaque."""
+    look = "1"
+    if disabled:
+        look = page.locator("#manual-masks").evaluate("button => getComputedStyle(button).opacity")
+        assert look != "1", look
+    for selector in ("#manual-background", "#manual-map-collection", "#manual-map", "#world-r", "#world-a", "#world-s"):
+        field = page.locator(selector)
+        if disabled:
+            expect(field).to_be_disabled()
+        else:
+            expect(field).to_be_enabled()
+        expect(field).to_have_css("opacity", look)
+
+
 def mask_menu(page, *, populated=False):
     trigger = page.locator("#manual-masks")
     popup = page.locator("#manual-mask-options")
@@ -268,9 +283,11 @@ def check(python):
                 expect(page.get_by_role("button", name="Browse for mask or segmentation")).to_be_disabled()
                 expect(page.locator("#world-go")).to_be_disabled()
                 footer(page)
+                faded(page, True)
                 hover_borders(page)
                 page.get_by_role("button", name="Browse for background").click()
                 ready(page, "T1.nii")
+                faded(page, False)
                 mask_menu(page)
                 for axis in "ras":
                     expect(page.locator("#world-" + axis)).to_have_value("0")

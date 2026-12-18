@@ -204,7 +204,9 @@
 }
 .viewer-workspace button { cursor: pointer; }
 .viewer-workspace button:not(:disabled):hover { border-color: var(--accent); }
-.viewer-workspace button:disabled { cursor: default; opacity: .55; }
+.viewer-workspace button:disabled,
+.viewer-workspace select:disabled,
+.viewer-workspace input:not([type=range], [type=checkbox]):disabled { cursor: default; opacity: .55; }
 .viewer-workspace button[aria-pressed=true] {
   background: #172a53;
   border-color: #5388bd;
