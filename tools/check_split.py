@@ -151,7 +151,7 @@ def check_installed_wheel(check):
                 run([controller, TESTS / "acceptance/results_workspace.py", exe, work / "synthetic-results.png"],
                     cwd=work, env=env)
                 run([controller, TESTS / "acceptance/results_integrity.py", exe], cwd=work, env=env)
-                for regression in ("viewer_accuracy", "results_refresh", "viewer_interactions", "pane_navigation"):
+                for regression in ("workspace_requests", "viewer_accuracy", "results_refresh", "viewer_interactions", "pane_navigation"):
                     run([controller, TESTS / f"acceptance/{regression}.py", exe, python], cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)

@@ -280,7 +280,8 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
 
         if grid.series:
             return frames.response(layer.path, lid, grid.series, frame,
-                                   discrete=layer.kind in {"mask", "labels"}, validate=validate)
+                                   discrete=layer.kind in {"mask", "labels"}, validate=validate,
+                                   client=request.environ.get("werkzeug.socket"))
         kind, payload, _ = volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels",
                                          mask=layer.kind == "mask")
         validate()

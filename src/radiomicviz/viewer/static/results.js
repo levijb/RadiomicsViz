@@ -22,7 +22,10 @@
       output: fieldset.querySelector("output"),
     },
   ]));
-  let displayed = new Map(), lastView, setPaneReference;
+  let displayed = new Map(), lastView, setPaneReference, positionNotice = "";
+  // Refresh and reconnect both replace the file list. The one requested last wins.
+  const nextInventory = latestRequest();
+  let refreshing = false;
   const nv = new niivue.Niivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
@@ -32,6 +35,7 @@
     loadStarted: () => setViewerLoading(true),
     displayLayers: readout.setLayers,
     referenceChanged: volume => setPaneReference(volume),
+    positionLost: text => { positionNotice = text; },
   });
   const nav = createFrameNavigation(nv, () => renderVolumes(), true);
   const redrawStyles = scheduleLayerRedraw(nv);
@@ -274,8 +278,9 @@
       if (render.current()) setViewerLoading(false);
     }
 
-    showRenderNotices(issues, notes);
+    positionNotice = "";
     displayVolumes(render, drawn, active, resume ? position.world : null);
+    showRenderNotices([...issues, positionNotice].filter(Boolean), notes);
     if ((driver || selectedImage) && !drawn.length) nav.failed();
     else nav.display(frame);
     const source = image && overlay !== driver ? {id: image.id, frame, revision: image.revision} : null;
@@ -308,7 +313,7 @@
     options(reconnect, externals, "Choose an image");
     if (!reconnect.value && externals.length === 1) reconnect.value = externals[0].id;
     get("results-reconnect").hidden = externals.length === 0;
-    chooseRois(true);
+    chooseRois(defaultImage);
     listFiles();
   }
 
@@ -331,9 +336,11 @@
         setViewerLoading(true);
         const prior = regions.value;
         const options = change === "refresh" ? {method: "POST"} : undefined;
+        const latest = nextInventory();
+        refreshing = true;
         const data = await (await request("/api/results", options)).json();
         if (!revalidation.current()) return;
-        results = data;
+        if (latest()) results = data;
         const run = results.run;
         const runTitle = get("results-run");
         runTitle.textContent = runTitle.title = [run.id, run.producer + " " + run.producer_version,
@@ -348,6 +355,7 @@
       setViewerNotice(message, error.message, "error");
       setViewerLoading(false);
     } finally {
+      refreshing = false;
       for (const control of controls) control.disabled = false;
     }
   }
@@ -391,9 +399,15 @@
       await request("/api/results/" + rid + "/layer/" + lid + "/reconnect", {
         method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path}),
       });
+      const latest = nextInventory();
       const data = await (await request("/api/results")).json();
-      if (region?.id !== rid || refresh.disabled) return;
-      results = data;
+      if (latest()) results = data;
+      // A running refresh lists and draws these files itself.
+      if (refreshing) return;
+      if (region?.id !== rid) {
+        region = results.regions.find(item => item.id === regions.value);
+        return;
+      }
       chooseRegion(false);
       status.textContent = "Source verified and reconnected.";
       if (images.value === lid) await renderVolumes();

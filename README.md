@@ -120,6 +120,11 @@ preserves the crosshair's RAS location. Timing appears when the header supplies
 temporal units. Indexed overlays follow their declared frame maps. Direct sequences
 can be inspected independently or paired in the same order after session confirmation.
 
+Changing the background also keeps the RAS location. In a results bundle this
+applies within one subject and session, and only between images that declare the
+same `space`. If the location is outside the new image, or the declared space
+differs, the crosshair moves to the image center and a message says so.
+
 The frame decoder defaults to 33,554,432 bytes of voxel data per frame and
 268,435,456 expanded bytes per decode. For gzip, the expanded count includes
 everything through the end of the requested frame. Uncompressed reads seek to

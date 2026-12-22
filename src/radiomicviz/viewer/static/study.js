@@ -12,7 +12,8 @@ const viewerFetch = (() => {
     const response = await fetch(url, {
       ...options,
       headers,
-      signal: pending.signal.aborted ? undefined : pending.signal,
+      signal: pending.signal.aborted ? options?.signal
+        : AbortSignal.any([pending.signal, ...(options?.signal ? [options.signal] : [])]),
     });
     if (response.status === 409 && response.headers.get(studyHeader) === "stale") {
       const {message} = await response.json();

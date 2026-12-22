@@ -53,7 +53,17 @@
       }
       get("readout").textContent = rows.join("\n");
     };
-    const renderer = createFrameRenderer(nv, displayed, get("readout"));
+    let lost = "";
+    const renderer = createFrameRenderer(nv, displayed, get("readout"), {positionLost: text => { lost = text; }});
+    function commit(render, drawn) {
+      lost = "";
+      const committed = render.commit(drawn);
+      if (lost) {
+        message.classList.add("warn-text");
+        message.textContent = [message.textContent, lost].filter(Boolean).join(" ");
+      }
+      return committed;
+    }
     const nav = createFrameNavigation(nv, () => select(), Boolean(dataset) || workspace);
     const url = (layer, frame = 0, solo = false) => "/api/files/" + layer.id + "?revision="
       + (solo ? layer.standalone_revision : layer.revision) + "&frame=" + frame + (solo ? "&independent=1" : "");
@@ -110,7 +120,7 @@
             message.textContent = warning;
           }
         }
-        if (render.commit(drawn)) nav.display(frame);
+        if (commit(render, drawn)) nav.display(frame);
       } catch (error) {
         if (!render.current()) return;
         render.commit(drawn);

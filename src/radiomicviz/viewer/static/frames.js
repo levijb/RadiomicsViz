@@ -121,14 +121,31 @@ function gridWarning(layer, classification) {
   return grids + units + "Check alignment visually.";
 }
 
-function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers, referenceChanged} = {}) {
+function crosshairMoved(world, name, otherSpace = false) {
+  const point = ["R", "A", "S"].map((axis, i) => axis + " " + Number(world[i].toFixed(2))).join(", ");
+  return (otherSpace ? name + " declares a different coordinate space, so " + point + " does not apply."
+    : point + " is outside " + name + ".") + " The crosshair is now at the center of this image.";
+}
+
+// Keep retrying a busy server for this long: another tab can be decoding a large frame.
+const FRAME_BUSY_LIMIT_MS = 20000;
+
+function createFrameRenderer(nv, displayed, readout,
+    {loadStarted, displayLayers, referenceChanged, positionLost} = {}) {
   const colors = {image: "gray", mask: "red", labels: "warm", map: "viridis"};
   let generation = 0;
+  let cancel = new AbortController();
+  // The last crosshair position, with the subject, session and coordinate space it belongs to.
+  let position = null, shown = null;
   let active = new Map();
-  let backgroundId, reference;
+  let reference;
   return {
     next({fresh = false} = {}) {
       const ticket = ++generation;
+      // The server has one frame slot. A response that nobody reads would keep it occupied.
+      cancel.abort();
+      cancel = new AbortController();
+      const {signal} = cancel;
       return {
         current: () => ticket === generation,
         async load(layer, url, background) {
@@ -136,18 +153,26 @@ function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers
           const key = url + "|overlay=" + background;
           if (!fresh && active.has(key)) return active.get(key);
           loadStarted?.(layer);
-          let response;
-          for (let attempt = 0; attempt < 6 && ticket === generation; attempt++) {
-            response = await viewerFetch(url);
-            if (response.ok) break;
-            const error = await response.json();
-            if (error.error !== "frame_busy" || attempt === 5) {
-              throw Object.assign(new Error(error.message), {code: error.error});
+          let bytes;
+          try {
+            const deadline = performance.now() + FRAME_BUSY_LIMIT_MS;
+            for (let attempt = 1; bytes === undefined; attempt++) {
+              const response = await viewerFetch(url, {signal});
+              if (response.ok) {
+                bytes = await response.arrayBuffer();
+                break;
+              }
+              const error = await response.json();
+              if (error.error !== "frame_busy" || performance.now() > deadline) {
+                throw Object.assign(new Error(error.message), {code: error.error});
+              }
+              await new Promise(resolve => setTimeout(resolve, Math.min(40 * attempt, 200)));
+              if (ticket !== generation) return null;
             }
-            await new Promise(resolve => setTimeout(resolve, 40 * (attempt + 1)));
+          } catch (error) {
+            if (ticket !== generation) return null;
+            throw error;
           }
-          if (ticket !== generation) return null;
-          const bytes = await response.arrayBuffer();
           if (ticket !== generation) return null;
           const role = layer.role || layer.kind;
           const discrete = role === "mask" || role === "labels";
@@ -163,7 +188,7 @@ function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers
           const classification = layer.categorical || (layer.role && discrete)
             ? prepareCategorical(volume, layer.sequence) : null;
           return {key, volume, name: layer.title || layer.name, filename: layer.filename,
-            kind: role, id: layer.id, classification};
+            kind: role, id: layer.id, space: layer.space, classification};
         },
         commit(layers, savedWorld = null, scope = "") {
           if (ticket !== generation) return false;
@@ -176,8 +201,10 @@ function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers
             }
             reference = {grid, scope};
           }
-          const world = savedWorld ?? (nv.volumes.length && layers[0]?.id === backgroundId
-            && (!referenceChanged || sameScope) ? nv.frac2mm(nv.scene.crosshairPos, 0, true) : null);
+          if (nv.volumes.length) {
+            position = {...shown, world: Array.from(nv.frac2mm(nv.scene.crosshairPos, 0, true)).slice(0, 3)};
+          }
+          if (volume) shown = {scope, space: layers[0].space};
           if (layers[0]?.volume !== nv.volumes[0]) {
             for (const volume of nv.volumes.slice().reverse()) nv.removeVolume(volume);
           } else {
@@ -188,17 +215,22 @@ function createFrameRenderer(nv, displayed, readout, {loadStarted, displayLayers
             }
           }
           active = new Map(layers.map(layer => [layer.key, layer]));
-          backgroundId = layers[0]?.id;
           if (displayed) {
             displayed.clear();
             for (const layer of layers) displayed.set(layer.volume.id, layer);
           }
           displayLayers?.(layers);
           for (const layer of layers.slice(nv.volumes.length)) nv.addVolume(layer.volume);
-          if (world) {
-            const fraction = nv.mm2frac(world, 0, true);
-            if (insideVolume(fraction)) {
-              nv.scene.crosshairPos = fraction;
+          const kept = savedWorld ? {...shown, world: savedWorld} : position;
+          if (volume && kept?.scope === scope) {
+            const fraction = Array.from(nv.mm2frac(kept.world, 0, true)).slice(0, 3);
+            const otherSpace = kept.space !== shown.space;
+            // Allow for rounding at the image's edge, where the position came from the same grid.
+            if (!otherSpace && fraction.every(value => value > -1e-4 && value < 1 + 1e-4)) {
+              nv.scene.crosshairPos = fraction.map(value => Math.min(1, Math.max(0, value)));
+            } else {
+              nv.scene.crosshairPos = [0.5, 0.5, 0.5];
+              positionLost?.(crosshairMoved(kept.world, layers[0].name, otherSpace));
             }
           }
           nv.drawScene();
