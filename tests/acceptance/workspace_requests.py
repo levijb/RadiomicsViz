@@ -179,31 +179,151 @@ def reconnect_elsewhere(page, external):
     expect(page.locator("#image-name")).to_have_text("external.nii")
 
 
-def reconnect_during_refresh(page, external):
-    """A refresh that started before the reconnect must not bring back the older file list."""
-    results_start(page)
-    images = page.locator("#results-image")
-    page.locator("#reconnect-path").fill(str(external))
+def hold_lists(page):
+    """Hold the refresh's file list, and any file list requested after it, until the test releases them."""
     page.evaluate("""() => {
       const fetch = window.fetch;
       window.fetch = async (input, options) => {
         const response = await fetch(input, options);
-        if (options?.method === "POST" && String(input) === "/api/results") {
+        if (String(input) === "/api/results") {
           await response.clone().arrayBuffer();
-          await new Promise(resolve => { window.releaseRefresh = resolve; });
+          const name = options?.method === "POST" ? "releaseRefresh" : "releaseList";
+          await new Promise(resolve => { window[name] = resolve; });
         }
         return response;
       };
     }""")
+
+
+def release(page, name):
+    page.wait_for_function("name => Boolean(window[name])", arg=name)
+    page.evaluate("name => window[name]()", name)
+
+
+def reconnect_after_refresh_request(page, external):
+    page.locator("#reconnect-path").fill(str(external))
+    hold_lists(page)
     page.locator("#results-rescan").click()
     page.wait_for_function("() => Boolean(window.releaseRefresh)")
-    page.locator("#reconnect-submit").click()
-    expect(page.locator("#reconnect-submit")).to_be_enabled()
-    page.evaluate("() => window.releaseRefresh()")
+    with page.expect_response(lambda response: response.url.endswith("/reconnect")):
+        page.locator("#reconnect-submit").click()
+    page.wait_for_timeout(500)
+
+
+def reconnect_during_refresh(page, external):
+    """A refresh that started before the reconnect must not bring back the older file list."""
+    results_start(page)
+    images = page.locator("#results-image")
+    reconnect_after_refresh_request(page, external)
+    # Release the newer list first when the page has already asked for it.
+    if page.evaluate("() => Boolean(window.releaseList)"):
+        release(page, "releaseList")
+        page.wait_for_timeout(500)
+        release(page, "releaseRefresh")
+    else:
+        release(page, "releaseRefresh")
+        release(page, "releaseList")
     expect(page.locator("#results-rescan")).to_be_enabled()
+    expect(page.locator("#reconnect-status")).to_have_text("Source verified and reconnected.")
     expect(images.locator("option", has_text="DWI")).to_have_text("DWI")
     expect(page.locator("#image-name")).to_have_text("t1.nii")
     volumes(page, 2)
+
+
+def refresh_during_reconnect(page, external):
+    """The refresh shows the files it found, even while the reconnect's newer list is on its way."""
+    results_start(page)
+    changed = external.parent / "t1.nii"
+    original = changed.read_bytes()
+    affine = np.eye(4)
+    affine[:3, 3] = (-20, -20, -20)
+    image = nib.Nifti1Image(np.full((44, 40, 40), 70, np.int16), affine)
+    image.header.set_xyzt_units("mm")
+    try:
+        image.to_filename(changed)
+        reconnect_after_refresh_request(page, external)
+        release(page, "releaseRefresh")
+        expect(page.locator("#world-go")).to_be_enabled()
+        expect(page.locator("#background-readout")).to_contain_text("70")
+        release(page, "releaseList")
+        expect(page.locator("#reconnect-status")).to_have_text("Source verified and reconnected.")
+        expect(page.locator("#results-image option", has_text="DWI")).to_have_text("DWI")
+        volumes(page, 2)
+    finally:
+        changed.write_bytes(original)
+
+
+def reconnect_during_drawing(page, external):
+    """The new file list arrives after the refresh has listed its files, while an image is loading."""
+    results_start(page)
+    images = page.locator("#results-image")
+    page.locator("#reconnect-path").fill(str(external))
+    region = page.locator("#results-region").input_value()
+    with hold_response(page, f"/api/results/{region}/layer/{images.input_value()}"):
+        page.locator("#results-rescan").click()
+        wait_held(page)
+        page.locator("#reconnect-submit").click()
+        expect(page.locator("#reconnect-submit")).to_be_enabled()
+        expect(page.locator("#reconnect-status")).to_have_text("Source verified and reconnected.")
+        expect(images.locator("option", has_text="DWI")).to_have_text("DWI")
+    expect(page.locator("#results-rescan")).to_be_enabled()
+    volumes(page, 2)
+    images.select_option(label="DWI")
+    expect(page.locator("#image-name")).to_have_text("external.nii")
+
+
+def roi_returns(page, external):
+    """The ROI was never switched off, so it comes back with its image."""
+    results_start(page)
+    roi, image = page.locator("#results-roi"), external.parent / "t1.nii"
+    go(page, 5, 3, 2)
+    away = image.with_suffix(".away")
+    image.rename(away)
+    try:
+        refresh(page, "T1 — missing")
+        volumes(page, 0)
+    finally:
+        away.rename(image)
+    refresh(page)
+    expect(roi.locator("option:checked")).to_have_text("ROI")
+    volumes(page, 2)
+    # A choice of None outlives the same interruption, and a failed image.
+    roi.select_option("")
+    volumes(page, 1)
+    page.locator("#results-image").select_option(label="DWI (external root unbound)")
+    expect(page.locator("#results-message")).to_contain_text("external root unbound")
+    expect(page.locator("#world-go")).to_be_enabled()
+    image.rename(away)
+    try:
+        refresh(page, "T1 — missing")
+    finally:
+        away.rename(image)
+    refresh(page)
+    expect(roi).to_have_value("")
+    volumes(page, 1)
+
+
+# ---------------------------------------------------------------- direct viewer
+def failed_pair(page):
+    """Leaving an independent overlay loses the position even when the overlay then fails."""
+    chooser, message = page.locator("#overlay"), page.locator("#relationship")
+    chooser.select_option(label="map · Overlay.nii")
+    overlay = chooser.input_value()
+    page.locator("#confirm-order").click()
+    expect(page.locator("#confirm-order")).to_be_hidden()
+    expect(page.locator("#world-go")).to_be_enabled()
+    page.locator("#independent-overlay").check()
+    expect(message).to_contain_text("independently")
+    expect(page.locator("#world-go")).to_be_enabled()
+    for axis, value in zip("ras", (30, 0, 0)):
+        page.locator("#world-" + axis).fill(str(value))
+    page.locator("#world-go").click()
+    position(page, 30, 0, 0)
+    page.route(lambda url: "/api/files/" + overlay in url and "independent=1" not in url,
+               lambda route: route.fulfill(status=422, json={"error": "unreadable", "message": "Unreadable overlay."}))
+    page.locator("#independent-overlay").uncheck()
+    expect(message).to_have_text(
+        "Unreadable overlay. R 30, A 0, S 0 is outside Base.nii. " + CENTER_MOVED)
 
 
 # ---------------------------------------------------------------- manual workspace
@@ -211,12 +331,13 @@ def manual_files(root):
     values = np.random.default_rng(0).integers(1, 90, SHAPE).astype(np.int16)
     t1 = volume(root, "T1.nii", values)
     near = volume(root, "Near.nii", values, (3, 0, 0))
-    distant = volume(root, "Distant.nii", values, (60, 0, 0))
+    distant = volume(root, "Distant.nii", values, (19, 0, 0))
     one = volume(root, "One.nii", np.ones(SHAPE, np.uint8))
     two = volume(root, "Two.nii", np.full(SHAPE, 1, np.uint8))
     maps = root / "maps"
     volume(maps, "First.nii", np.full(SHAPE, 41.25, np.float32))
     volume(maps, "Second.nii", np.full(SHAPE, 12.5, np.float32))
+    volume(maps, "Series.nii", np.random.default_rng(3).random((*SHAPE, 5)).astype(np.float32))
     broken = volume(maps, "Truncated.nii", np.full(SHAPE, 3, np.float32))
     broken.write_bytes(broken.read_bytes()[:5000])
     # One decode of a late frame takes a noticeable time, and a frame overflows the socket buffers.
@@ -237,7 +358,7 @@ def manual_start(page):
     pick(page, "Add mask / segmentation…")
     displayed(page, "Two.nii")
     pick(page, "Add folder…")
-    expect(page.locator("#manual-map option")).to_have_count(4)
+    expect(page.locator("#manual-map option")).to_have_count(5)
     masks(page, "One.nii", False)
     masks(page, "Two.nii", False)
     expect(page.locator("#manual-layers fieldset")).to_have_count(0)
@@ -296,7 +417,32 @@ def manual_position(page):
     ready(page, "T1.nii")
     pick(page, "Open background image…")
     ready(page, "Distant.nii")
-    expect(page.locator("#manual-message")).to_have_text("R 5, A 3, S 2 is outside Distant.nii. " + CENTER_MOVED)
+    message = page.locator("#manual-message")
+    expect(message).to_have_text("R 5, A 3, S 2 is outside Distant.nii. " + CENTER_MOVED)
+    # The warning describes the last change, so the next one removes it.
+    pick(page, "Add mask / segmentation…")
+    displayed(page, "Two.nii")
+    expect(message).to_be_empty()
+
+
+def independent_map_kept(page):
+    """A map that cannot be read leaves an independently inspected sequence on its frame."""
+    pick(page, "Open background image…")
+    ready(page, "T1.nii")
+    pick(page, "Add folder…")
+    chooser = page.locator("#manual-map")
+    expect(chooser.locator("option")).to_have_count(5)
+    chooser.select_option(label="Series.nii")
+    layer_panel(page, "Series.nii").get_by_role("button", name="Inspect independently").click()
+    slider, shown = page.locator("#frame-index"), page.locator("#frame-position")
+    expect(shown).to_have_text("1 / 5")
+    slider.fill("3")
+    expect(shown).to_have_text("4 / 5")
+    chooser.select_option(label="Truncated.nii")
+    expect(page.locator("#manual-message")).to_contain_text("Truncated.nii — ")
+    expect(shown).to_have_text("4 / 5")
+    expect(slider).to_have_value("3")
+    expect(layer_panel(page, "Series.nii").get_by_role("button", name="Return to background")).to_be_visible()
 
 
 def quick_frames(page):
@@ -318,8 +464,9 @@ def quick_frames(page):
 
 
 RESULTS = (crosshair_position, crosshair_other_subject, crosshair_after_failure, roi_stays_off, reconnect_elsewhere,
-           reconnect_during_refresh)
-MANUAL = (pending_map, mask_after_failed_map, manual_position, quick_frames)
+           reconnect_during_refresh, refresh_during_reconnect, reconnect_during_drawing, roi_returns)
+MANUAL = (pending_map, mask_after_failed_map, independent_map_kept, manual_position, quick_frames)
+DIRECT = (failed_pair,)
 
 
 def main(exe, python, *selected):
@@ -350,8 +497,15 @@ def main(exe, python, *selected):
             with viewer_process(command, work) as url, page_at(browser, url) as page:
                 check(page)
 
+        def direct(check):
+            values = np.random.default_rng(4).integers(1, 90, (*SHAPE, 3)).astype(np.int16)
+            base = volume(work / "direct", "Base.nii", values)
+            overlay = volume(work / "direct", "Overlay.nii", values.astype(np.float32), (20, 0, 0))
+            with server(exe, ["--image", base, "--map", overlay], work) as url, page_at(browser, url) as page:
+                check(page)
+
         try:
-            for checks, run in ((RESULTS, results), (MANUAL, manual)):
+            for checks, run in ((RESULTS, results), (MANUAL, manual), (DIRECT, direct)):
                 for check in checks:
                     if not selected or check.__name__ in selected:
                         run.__name__ = check.__name__

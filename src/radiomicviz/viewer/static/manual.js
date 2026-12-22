@@ -337,6 +337,8 @@
           setViewerNotice(message, layer.title + " — " + (issue || layer.error) + ". Choose another map.", "error");
           // Draw the previous map with any mask or frame change that this choice had overtaken.
           pendingMap = null;
+          // This attempt may have switched from an independently inspected sequence to the background.
+          if (displayedNavigation && displayedNavigation.layer.id !== driver.id) restoreNavigation();
           return await update();
         }
         nodes.push(renderPanel(base, layer, item, !independent, issue));
@@ -358,6 +360,7 @@
       displayedMap = drawn.find(layer => layer.kind === "map");
       listMaps();
       panels.replaceChildren(...nodes);
+      const earlierNotice = positionNotice;
       positionNotice = "";
       if (render.commit(drawn)) {
         backgroundReady = true;
@@ -371,6 +374,7 @@
           } else positionNotice = crosshairMoved(world, base.title);
         }
         if (positionNotice) setViewerNotice(message, positionNotice, "warning");
+        else if (earlierNotice && message.textContent === earlierNotice) setViewerNotice(message, "");
         displayedNavigation = {layer: driver, frame};
         nav.display(frame);
       }

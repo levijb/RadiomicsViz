@@ -123,11 +123,11 @@
         if (commit(render, drawn)) nav.display(frame);
       } catch (error) {
         if (!render.current()) return;
-        render.commit(drawn);
-        if (drawn.length) nav.display(frame);
-        else nav.failed();
         message.classList.remove("warn-text");
         message.textContent = error.message;
+        commit(render, drawn);
+        if (drawn.length) nav.display(frame);
+        else nav.failed();
       }
     }
     function changeOverlay() {

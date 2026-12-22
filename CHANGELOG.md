@@ -32,7 +32,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   Otherwise the crosshair moves to the image center and a message says why.
 - Kept a map that is still loading when a mask or frame changes, redrew the
   selected masks after a map fails to load, kept an ROI mask switched off
-  after a refresh, and listed a reconnected image after a region change.
+  after a refresh, and listed a reconnected image after a region change or
+  during a refresh.
 
 ## 0.4.0 development
 
