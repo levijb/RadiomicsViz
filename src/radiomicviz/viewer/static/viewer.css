@@ -52,8 +52,9 @@ table.kv td:first-child { color: var(--muted); padding-right: 12px; }
 .viewer-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .viewer-controls fieldset { border: 1px solid var(--line); padding: 4px 8px; }
 .viewer-controls label { display: inline-flex; gap: 4px; align-items: center; margin-right: 8px; }
-.canvas-wrap { margin-top: 8px; background: #000; }
-#gl { width: 100%; height: 560px; display: block; }
+/* NiiVue sizes its canvas to 100% of this box. Without a height here, a hidden canvas comes back 0 px tall. */
+.canvas-wrap { margin-top: 8px; height: 560px; background: #000; }
+#gl { width: 100%; height: 100%; display: block; }
 .readout { font-family: ui-monospace, Consolas, monospace; font-size: 12px; min-height: 2.5em; }
 .legend span { display: inline-block; margin-right: 10px; }
 .legend i { display: inline-block; width: 12px; height: 12px; margin-right: 4px; vertical-align: middle; border: 1px solid var(--line); }
