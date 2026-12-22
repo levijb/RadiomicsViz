@@ -19,6 +19,11 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   reserves one notice line. Long warnings and errors show in full below it
   until folded. Information notices stay on one line, with the full text in
   the tooltip.
+- Stopped late responses from replacing newer ones in the manifest viewer.
+  Switching region, layer, filter or report quickly no longer mixes two
+  regions' images, tables, integrity results or list rows. A region that
+  cannot be loaded no longer disables the others, the image keeps its size
+  after a tab change, and Ctrl, Cmd and Alt shortcuts stay with the browser.
 
 ## 0.4.0 development
 

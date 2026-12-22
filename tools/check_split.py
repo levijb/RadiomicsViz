@@ -137,6 +137,7 @@ def check_installed_wheel(check):
         else:
             check_migrations(exe, work, env)
             run([controller, TESTS / "acceptance/browser.py", exe], cwd=work, env=env)
+            run([controller, TESTS / "acceptance/manifest_requests.py", exe], cwd=work, env=env)
             if check == "viewer-wheel":
                 run([python, "-I", TESTS / "acceptance/desktop_picker.py"], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/open_viewer.py", python], cwd=work, env=env)
