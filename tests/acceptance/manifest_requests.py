@@ -145,16 +145,39 @@ def late_mask(page):
 
 
 def failed_background(page):
-    """A region whose background cannot be read must not keep the previous region's layers."""
+    """A region whose background cannot be read shows its own layers, never the previous region's."""
     start(page)
     rid = region_id(page, 1)
-    page.route("**" + layer_path(rid, layers(page, rid)["FLAIR"]),
+    ids = layers(page, rid)
+    page.route("**" + layer_path(rid, ids["FLAIR"]),
                lambda route: route.fulfill(status=422, json={"message": "unreadable"}))
-    row(page, 1).click()
-    title(page, 1)
-    expect(page.locator("#layer-warnings")).to_contain_text("Viewer: ")
-    volume_count(page, 0)
-    expect(page.locator("#readout")).to_be_empty()
+    with hold_response(page, layer_path(rid, ids["region_mask"])):
+        row(page, 1).click()
+        wait_held(page)
+        title(page, 1)
+        volume_count(page, 0)
+        expect(page.locator("#readout")).to_be_empty()
+        expect(page.locator("#layer-warnings")).to_contain_text("Viewer: ")
+    shown(page, "region mask", MEAN)
+
+
+def unavailable_background(page, manifest):
+    """Choosing a missing background while the region loads must not lose the region's other layers."""
+    start(page)
+    image = manifest.parents[2] / "data/T1.nii.gz"
+    away = image.with_name("away.nii.gz")
+    image.rename(away)
+    try:
+        rid = region_id(page, 1)
+        with hold_response(page, layer_path(rid, layers(page, rid)["FLAIR"])):
+            row(page, 1).click()
+            wait_held(page)
+            page.locator("#c-background").select_option(label="T1 (input not found)")
+            shown(page, "region mask", MEAN)
+        settled(page)
+        shown(page, "region mask", MEAN)
+    finally:
+        away.rename(image)
 
 
 def region_tables(page):
@@ -394,7 +417,7 @@ def late_summary(page):
         expect(summary).to_have_text("No summary: not recorded")
 
 
-CHECKS = (late_region_image, late_region_statistics, late_background, late_map, late_mask, failed_background,
+CHECKS = (late_region_image, late_region_statistics, late_background, late_map, late_mask, failed_background, unavailable_background,
           region_tables, late_verify, late_region_list, late_region_failure, tab_return, shortcuts,
           late_qc, late_cohort, late_cohort_sizes, late_summary)
 
@@ -424,7 +447,7 @@ def main(exe, *selected):
                     for check in checks:
                         try:
                             with page_at(browser, url) as page:
-                                check(page, *([manifest] if check is failed_region else []))
+                                check(page, *([manifest] if check in (failed_region, unavailable_background) else []))
                             print("passed", check.__name__, flush=True)
                         except Exception as error:
                             print("FAILED", check.__name__, str(error)[:1500], flush=True)

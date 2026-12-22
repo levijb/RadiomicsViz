@@ -273,13 +273,22 @@
     const current = startLoad("background");
     zoneSelection.setLayer(null);
     const layer = state.detail.layers.find((item) => item.id === $("c-background").value);
-    if (!layer || !layer.available) { removeVolume("background"); return; }
-    const stats = await layerStats(layer);
-    if (!current()) return;
-    const volume = await addVolume("background", layer, { colormap: "gray", opacity: 1 }, current);
-    if (!volume) return;
-    applyWindow(volume, stats.stats.cal_min, stats.stats.cal_max);
-    showWarnings(layer, stats);
+    if (!layer || !layer.available) removeVolume("background");
+    else {
+      try {
+        const stats = await layerStats(layer);
+        if (!current()) return;
+        const volume = await addVolume("background", layer, { colormap: "gray", opacity: 1 }, current);
+        if (!volume) return;
+        applyWindow(volume, stats.stats.cal_min, stats.stats.cal_max);
+        showWarnings(layer, stats);
+      } catch (error) {
+        if (!current()) return;
+        removeVolume("background");
+        $("layer-warnings").append(el("p", { class: "fail-text", text: "Viewer: " + error.message }));
+      }
+    }
+    // This call may have replaced one that had not loaded the overlays yet, so load them without a background too.
     for (const load of [loadMask, loadHabitat, loadFeature]) {
       await load();
       if (!current()) return;
