@@ -726,27 +726,33 @@
     const box = clear($("q-summary-buttons"));
     for (const stage of STAGES) {
       box.append(el("button", { type: "button", text: STAGE_LABEL[stage], onclick: async () => {
+        const current = requests.summary();
         $("q-summary").textContent = "Reading saved report...";
         try {
           const data = await api("/api/summary/" + stage);
+          if (!current()) return;
           $("q-summary").textContent = data.available ? data.note + "\n\n" + data.markdown : "No summary: " + data.message;
-        } catch (error) { $("q-summary").textContent = "Could not load: " + error.message; }
+        } catch (error) { if (current()) $("q-summary").textContent = "Could not load: " + error.message; }
       } }));
     }
     const stages = $("q-stage");
     if (stages.options.length === 1) for (const stage of ["manifest"].concat(STAGES)) stages.append(option(stage, STAGE_LABEL[stage] || stage));
   }
   async function loadDownloads() {
+    const current = requests.downloads();
     const list = clear($("q-downloads"));
     try {
       const data = await api("/api/downloads");
+      if (!current()) return;
       if (data.blind) { list.append(el("li", { text: data.note })); return; }
       for (const file of data.files) list.append(el("li", null, el("a", { href: "/api/download/" + file.id, text: file.relative_path }), " (" + file.size_bytes + " bytes)"));
-    } catch (error) { showError(list, error); }
+    } catch (error) { if (current()) showError(list, error); }
   }
 
   // ------------------------------------------------------------------ keyboard
   document.addEventListener("keydown", (event) => {
+    // Leave Ctrl+P and other browser shortcuts alone.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target && /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
     const rows = state.regions; const index = rows.findIndex((row) => row.rid === state.rid);
     if ((event.key === "j" || event.key === "k") && rows.length) {
