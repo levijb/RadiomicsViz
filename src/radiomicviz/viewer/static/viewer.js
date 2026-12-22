@@ -249,6 +249,7 @@
     const volume = await window.niivue.NVImage.loadFromUrl(Object.assign({ url: layerUrl(layer), name: layer.name }, options));
     if (!current()) return null;
     nv.addVolume(volume);
+    $("c-centroid").disabled = false;
     state.volumes[role] = volume;
     state.readoutNames[volume.id] = role === "feature" ? layer.feature : role === "habitat" ? "habitat " + layer.method : role === "mask" ? "region mask" : "image " + layer.modality;
     return volume;
@@ -261,6 +262,8 @@
   function removeVolumes() {
     // Overlays first: the background sets the grid they are drawn on.
     for (const role of ["feature", "habitat", "mask", "background"]) removeVolume(role);
+    // Without a volume there is no grid, and NiiVue cannot place the crosshair.
+    $("c-centroid").disabled = true;
     if (state.nv) state.nv.drawScene();
     clear($("readout"));
   }
@@ -293,7 +296,7 @@
       await load();
       if (!current()) return;
     }
-    state.nv.createOnLocationChange();
+    if (state.nv.volumes.length) state.nv.createOnLocationChange();
   }
   async function loadMask() {
     const current = startLoad("mask");

@@ -180,6 +180,34 @@ def unavailable_background(page, manifest):
         away.rename(image)
 
 
+def centroid_waits(page):
+    """There is no grid to move the crosshair on until the region's first image has arrived."""
+    start(page)
+    centroid = page.get_by_role("button", name="Jump to region centroid")
+    rid = region_id(page, 1)
+    ids = layers(page, rid)
+    with hold_response(page, layer_path(rid, ids["FLAIR"])):
+        row(page, 1).click()
+        wait_held(page)
+        title(page, 1)
+        expect(centroid).to_be_disabled()
+    centroid.click()
+    shown(page, "image FLAIR", "region mask", MEAN)
+    expect(page.locator("#readout")).to_contain_text("world (mm, RAS): -5.5, -5.5, 5.5")
+
+    # Nothing can be shown for this region. page_at() reports any script error.
+    rid = region_id(page, 2)
+    page.route(f"**/api/region/{rid}/layer/*", lambda route: route.fulfill(status=422, json={"message": "unreadable"}))
+    page.locator("#c-mask").uncheck()
+    page.route(f"**/api/region/{rid}", lambda route: route.fulfill(json={**route.fetch().json(), "feature_maps": {}}))
+    row(page, 2).click()
+    title(page, 2)
+    expect(page.locator("#layer-warnings")).to_contain_text("Viewer: ")
+    settled(page)
+    volume_count(page, 0)
+    expect(centroid).to_be_disabled()
+
+
 def region_tables(page):
     """The tables under a region's title belong to it, even while its images are still loading."""
     start(page)
@@ -417,7 +445,8 @@ def late_summary(page):
         expect(summary).to_have_text("No summary: not recorded")
 
 
-CHECKS = (late_region_image, late_region_statistics, late_background, late_map, late_mask, failed_background, unavailable_background,
+CHECKS = (late_region_image, late_region_statistics, late_background, late_map, late_mask, failed_background,
+          unavailable_background, centroid_waits,
           region_tables, late_verify, late_region_list, late_region_failure, tab_return, shortcuts,
           late_qc, late_cohort, late_cohort_sizes, late_summary)
 
