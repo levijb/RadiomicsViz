@@ -13,7 +13,7 @@ from browser import installed, page_at, server, viewer_process
 from manual_workspace import SHAPE, displayed, masks, pick, ready, volume
 from open_viewer import PICKER_DRIVER, layer_panel
 from results_integrity import hold_response, wait_held
-from workspace_requests import file_paths, results_index, results_start
+from workspace_requests import file_paths, reconnect_path, results_index, results_start
 
 
 def oriented(root, name, degrees, spacing=(0.46875, 0.46875, 3)):
@@ -185,7 +185,7 @@ def background_none(page, _):
     expect(page.locator("#manual-background option:checked")).to_have_text("T1.nii")
 
 
-def region_focus(page):
+def region_focus(page, _):
     results_start(page)
     regions = page.locator("#results-region")
     regions.focus()
@@ -209,6 +209,27 @@ def region_focus(page):
     expect(zoom).to_be_focused()
 
 
+def reconnect_focus(page, external):
+    """A reconnect that finishes during a region change leaves the focus to the region list."""
+    results_start(page)
+    regions, submit = page.locator("#results-region"), page.locator("#reconnect-submit")
+    page.locator("#reconnect-path").fill(str(external))
+    waiting = []
+    with hold_response(page, reconnect_path(page)):
+        submit.click()
+        wait_held(page)
+        page.route("**/api/results/*/layer/*", lambda route: route.continue_() if waiting else waiting.append(route))
+        regions.focus()
+        page.keyboard.press("ArrowDown")
+        expect(regions).to_be_disabled()
+    expect(submit).to_be_enabled()
+    # The region's first image was held back, so its controls are still disabled.
+    expect(regions).to_be_disabled()
+    waiting[0].continue_()
+    expect(regions).to_be_enabled()
+    expect(regions).to_be_focused()
+
+
 def main(exe, python, *selected):
     failures = []
     with tempfile.TemporaryDirectory(prefix="rvz-workspace-controls-") as tmp, sync_playwright() as pw:
@@ -230,7 +251,7 @@ def main(exe, python, *selected):
             dialog_during_load: ([t1], [[one], held]),
             background_none: ([t1], []),
         }
-        index, _ = results_index(work / "results")
+        index, external = results_index(work / "results")
         browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
 
         def manual(check):
@@ -246,10 +267,10 @@ def main(exe, python, *selected):
 
         def results(check):
             with server(exe, ["--results", index], work) as url, page_at(browser, url) as page:
-                check(page)
+                check(page, external)
 
         try:
-            for check, run in [*((check, manual) for check in plans), (region_focus, results)]:
+            for check, run in [*((check, manual) for check in plans), (region_focus, results), (reconnect_focus, results)]:
                 if selected and check.__name__ not in selected:
                     continue
                 try:

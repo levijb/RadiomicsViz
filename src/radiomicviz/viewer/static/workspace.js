@@ -227,11 +227,15 @@ function setViewerDialogOpen(open) {
   }
 }
 
+let keptFocus;
+
 function keepFocus() {
-  // Disabling a control drops its focus. Give it back unless the user has moved on.
+  // Disabling a control drops its focus. Give it back unless the user has moved on,
+  // also to a control that is disabled in turn: then only that one gets the focus back.
   const focused = document.activeElement;
+  if (focused && focused !== document.body) keptFocus = focused;
   return () => {
-    if (focused?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+    if (focused === keptFocus && focused?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
       focused.focus({preventScroll: true});
     }
   };

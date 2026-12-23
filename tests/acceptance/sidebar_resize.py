@@ -161,6 +161,9 @@ def manual(page, base, alternate, long_mask, map_name):
     page.keyboard.press("Escape")
     expect(last.locator(".color-options")).to_be_hidden()
 
+    # Opened details survive the frame change above. Close them to measure the panels alone.
+    expect(panel.locator("details")).to_have_attribute("open", "")
+    panel.get_by_text("Spatial geometry information").click()
     # The folder chooser and displayed map summary add rows to the loaded panel.
     page.set_viewport_size({"width": 1200, "height": 1650})
     fits = assert_width(page, NARROW)
