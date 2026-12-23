@@ -521,6 +521,10 @@ def subject_switch(browser, work, exe):
         zoom_twice(a, 2)
         images.select_option(label="Shifted T2")
         expect(page.locator("#image-name")).to_have_text(path.name)
+        # The same subject keeps its RAS position, and this grid does not contain it.
+        expect(page.locator("#results-message")).to_contain_text(
+            "R 33.2, A 69, S 59.2 is outside Shifted T2. The crosshair is now at the center of this image.")
+        goto(page, b)
         visible_landmark(b, 2)
         print("Axial A to B, sagittal B to A and same-subject shifted grid retain shared zoom and show the correct voxels.")
 
