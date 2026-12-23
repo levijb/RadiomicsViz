@@ -16,7 +16,7 @@ uploaded, and your files are never changed. Research software, not for clinical 
   <img src="docs/images/tumor-regions.png" width="100%" alt="The viewer showing a brain MRI from three sides and in 3D. A tumor in the right hemisphere is colored by region: necrotic core in red, enhancing tumor in yellow and edema in cyan. The sidebar lists the measurements recorded for the enhancing tumor.">
   <br><sub>Tumor regions on a brain MRI, with the measurements recorded for the selected region.
   Scan and regions: <a href="https://doi.org/10.18112/openneuro.ds007045.v3.0.0">OpenNeuro ds007045</a>, CC0
-  (<a href="#image-credits">credits</a>).</sub>
+  (<a href="#credits">credits</a>).</sub>
 </p>
 
 ## What you can see
@@ -25,33 +25,35 @@ uploaded, and your files are never changed. Research software, not for clinical 
 <tr>
 <td width="25%" align="center" valign="top">
 <img src="docs/images/tile-regions.png" alt="Brain slice with three tumor regions in color"><br>
-<b>Segmentations</b><br>
-<sub>Masks and label maps in color, over any scan</sub>
+<b>Masks</b><br>
+<sub>Regions in color on any scan</sub>
 </td>
 <td width="25%" align="center" valign="top">
 <img src="docs/images/tile-feature-map.png" alt="Brain slice with an entropy map over the tumor"><br>
 <b>Feature maps</b><br>
-<sub>A value for every voxel, in 12 color palettes</sub>
+<sub>A value for every voxel</sub>
 </td>
 <td width="25%" align="center" valign="top">
 <img src="docs/images/tile-4d.png" alt="Brain slice covered by one frame of a 4D feature map"><br>
 <b>4D series</b><br>
-<sub>Scan and map together, frame by frame</sub>
+<sub>Scan and map, frame by frame</sub>
 </td>
 <td width="25%" align="center" valign="top">
 <img src="docs/images/tile-3d.png" alt="3D view of the brain with the tumor regions inside"><br>
 <b>3D view</b><br>
-<sub>Turn the brain to see where a region sits</sub>
+<sub>See where a region sits</sub>
 </td>
 </tr>
 </table>
 
 ## How it works
 
+<p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
   <img src="docs/images/how-it-works-light.svg" width="100%" alt="How it works. 1, your files: scans, masks and maps, a radiomics results folder, or an MRI dataset. 2, a local RadiomicsViz server reads them without changing them. 3, your browser shows them through a private link. Everything runs on your computer.">
 </picture>
+</p>
 
 - **It shows recorded values and computes none.** Features come from your own pipeline, saved in the
   [results format](docs/output-formats.md).
@@ -62,7 +64,7 @@ uploaded, and your files are never changed. Research software, not for clinical 
 
 ## Quick start
 
-You need Python 3.11 to 3.15 on Windows or Linux. In a fresh Python environment, run
+You need Python 3.11 to 3.15 on Windows or Linux. In a fresh Python environment, run:
 
 ```bash
 git clone https://github.com/levijb/RadiomicsViz.git
@@ -82,11 +84,11 @@ You can also start with your files already open.
 
 | You have | Run |
 | --- | --- |
-| A scan with masks or maps | `radiomicviz view --image T1.nii.gz --mask tumor.nii.gz --map entropy.nrrd` |
+| A scan with masks or maps | `radiomicviz view --image T1.nii.gz --mask tumor.nii.gz --map mean.nrrd` |
 | A 4D series with a feature map | `radiomicviz view --image series.nii.gz --map feature_map.nii.gz` |
 | A radiomics results folder | `radiomicviz view --results my_results` |
 | A dataset from [mriDICOMpipeline](https://github.com/levijb/mriDICOMpipeline) | `radiomicviz view --dataset Selected` |
-| An older run with a regions manifest | `radiomicviz view --manifest regions_manifest.csv` |
+| An older run's regions manifest | `radiomicviz view --manifest regions_manifest.csv` |
 
 The [viewer reference](REFERENCE.md) explains every option.
 
@@ -97,7 +99,7 @@ place in the brain, so you can follow one spot over time.
 
 <p align="center">
   <img src="docs/images/4d-feature-map.png" width="100%" alt="The viewer showing frame 5 of 12 of a 4D feature map in the Viridis palette, from purple through teal to yellow. The rim of the tumor is brightest. The sidebar has the frame slider, the opacity slider and the color menu.">
-  <br><sub>Frame 5 of 12: a first-order mean map in the Viridis palette. Simulated contrast on the scan above.</sub>
+  <br><sub>Frame 5 of 12: a first-order mean map in Viridis, one of 12 color palettes. Simulated contrast on the scan above.</sub>
 </p>
 
 <p align="center">
@@ -120,7 +122,7 @@ See [4D frames](REFERENCE.md#4d-frames) for pairing layers, frame times and colo
 `AddtionalClusterScripts/legacy/radiomics_compute/`, as a design reference. Running one here prints that
 location and exits with status 2 without writing anything.
 
-## Image credits
+## Credits
 
 The brain scan and the tumor regions are from the public glioblastoma dataset
 [OpenNeuro ds007045](https://doi.org/10.18112/openneuro.ds007045.v3.0.0) (CC0), described in Filimonova, Leone,
@@ -129,3 +131,5 @@ removed the skull from the scans, and neuroradiologists corrected the regions.
 
 Made for these pictures: the subject name, the region measurements and entropy map (computed from that scan),
 and the 4D contrast series with its feature map (simulated on that scan).
+
+The slices and the 3D view are drawn by [NiiVue](https://github.com/niivue/niivue), which is included in the package.
