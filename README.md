@@ -1,139 +1,131 @@
 # RadiomicsViz
 
-RadiomicsViz is a read-only viewer for MRI images, segmentations, quantitative
-maps and recorded radiomics results. It runs locally in a browser on Windows
-or Linux with Python 3.11 to 3.15. Research software only.
+[![CI](https://github.com/levijb/RadiomicsViz/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/levijb/RadiomicsViz/actions/workflows/ci.yml)
+[![Python 3.11–3.15](https://img.shields.io/badge/python-3.11%E2%80%933.15-blue)](pyproject.toml)
+[![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)](INSTALLATION_DETAILS.md)
+
+**See MRI scans, tumor masks, feature maps and radiomics results together in your browser.**
+
+RadiomicsViz is a read-only viewer for NIfTI and NRRD images. It runs on your own computer: nothing is
+uploaded, and your files are never changed. Research software, not for clinical use.
+
+[Quick start](#quick-start) · [Open your data](#open-your-data) · [4D feature maps](#4d-feature-maps) ·
+[Viewer reference](REFERENCE.md) · [Installation](INSTALLATION_DETAILS.md)
+
+<p align="center">
+  <img src="docs/images/tumor-regions.png" width="100%" alt="The viewer showing a brain MRI from three sides and in 3D. A tumor in the right hemisphere is colored by region: necrotic core in red, enhancing tumor in yellow and edema in cyan. The sidebar lists the measurements recorded for the enhancing tumor.">
+  <br><sub>Tumor regions on a brain MRI, with the measurements recorded for the selected region.
+  Scan and regions: <a href="https://doi.org/10.18112/openneuro.ds007045.v3.0.0">OpenNeuro ds007045</a>, CC0
+  (<a href="#image-credits">credits</a>).</sub>
+</p>
+
+## What you can see
+
+<table>
+<tr>
+<td width="25%" align="center" valign="top">
+<img src="docs/images/tile-regions.png" alt="Brain slice with three tumor regions in color"><br>
+<b>Segmentations</b><br>
+<sub>Masks and label maps in color, over any scan</sub>
+</td>
+<td width="25%" align="center" valign="top">
+<img src="docs/images/tile-feature-map.png" alt="Brain slice with an entropy map over the tumor"><br>
+<b>Feature maps</b><br>
+<sub>A value for every voxel, in 12 color palettes</sub>
+</td>
+<td width="25%" align="center" valign="top">
+<img src="docs/images/tile-4d.png" alt="Brain slice covered by one frame of a 4D feature map"><br>
+<b>4D series</b><br>
+<sub>Scan and map together, frame by frame</sub>
+</td>
+<td width="25%" align="center" valign="top">
+<img src="docs/images/tile-3d.png" alt="3D view of the brain with the tumor regions inside"><br>
+<b>3D view</b><br>
+<sub>Turn the brain to see where a region sits</sub>
+</td>
+</tr>
+</table>
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.svg">
+  <img src="docs/images/how-it-works-light.svg" width="100%" alt="How it works. 1, your files: scans, masks and maps, a radiomics results folder, or an MRI dataset. 2, a local RadiomicsViz server reads them without changing them. 3, your browser shows them through a private link. Everything runs on your computer.">
+</picture>
+
+- **It shows recorded values and computes none.** Features come from your own pipeline, saved in the
+  [results format](docs/output-formats.md).
+- **It checks the geometry.** Each layer's grid is compared with the scan's. Mismatches show a warning, and
+  layers that don't overlap the scan are blocked.
+- **It stays private.** By default, the page is served only to your own computer, through a link with a secret
+  token. Read [privacy and remote access](REFERENCE.md#privacy-and-remote-access) before you share a session.
 
 ## Quick start
 
-In a fresh Python environment at the repository root, run
+You need Python 3.11 to 3.15 on Windows or Linux. In a fresh Python environment, run
 
 ```bash
+git clone https://github.com/levijb/RadiomicsViz.git
+cd RadiomicsViz
 python -m pip install .
 radiomicviz view
 ```
 
-Choose **File** to open a background or an exported results folder. You can
-also start on a specific input.
+Your browser opens an empty workspace. Choose **File** to open a scan, then add masks and maps with the **+**
+buttons. Note that the command is `radiomicviz`, without the "s".
 
-```bash
-radiomicviz view --image T1.nii.gz --mask roi.nii.gz --labels zones.nii.gz --map mean.nrrd
-radiomicviz view --results bundle --verify-integrity
-radiomicviz view --manifest out/manifest/regions_manifest.csv
-radiomicviz view --dataset published
-```
+The [installation guide](INSTALLATION_DETAILS.md) has the full steps for Windows and Linux.
 
-[Installation and upgrades](INSTALLATION_DETAILS.md) · [Viewer reference](REFERENCE.md) ·
-[Output formats](docs/output-formats.md) · [Canonical v1 results schema](contract/results-v1.schema.json)
+## Open your data
 
-The viewer reads measurements saved by a producer. Computation moved to
-BrainMRIanalysis under `AddtionalClusterScripts/legacy/radiomics_compute/`
-as a design reference.
-This repository ships no scientific commands or extraction dependencies.
-Historical computation invocations print the migration location and exit
-with status 2 without writing outputs.
+You can also start with your files already open.
 
-## Viewer
+| You have | Run |
+| --- | --- |
+| A scan with masks or maps | `radiomicviz view --image T1.nii.gz --mask tumor.nii.gz --map entropy.nrrd` |
+| A 4D series with a feature map | `radiomicviz view --image series.nii.gz --map feature_map.nii.gz` |
+| A radiomics results folder | `radiomicviz view --results my_results` |
+| A dataset from [mriDICOMpipeline](https://github.com/levijb/mriDICOMpipeline) | `radiomicviz view --dataset Selected` |
+| An older run with a regions manifest | `radiomicviz view --manifest regions_manifest.csv` |
 
-Run `radiomicviz view` on your desktop and use **File** or the **+** buttons
-to open local files in the Multi viewer. Under **Mask / Segmentation** you
-can pick multiple files, use checkboxes to display them together, or choose
-**None** to hide them. Each active layer has its own visibility, opacity,
-color, and voxel readout. Single-region masks start with a solid color.
-Multi-label layers start with categorical colors. Choose from three
-categorical palettes and 24 solid colors with previews. **By label** supports
-up to 2,031 distinct foreground IDs in a 3D volume or displayed 4D frame.
-In a sequence, each original ID keeps its color when it disappears and
-returns. Above the limit the viewer shows a diagnostic and uses a solid
-color. Voxel readouts retain the original IDs in both modes.
+The [viewer reference](REFERENCE.md) explains every option.
 
-Open continuous or probability data through **Quantitative map**. Add a
-single file to display it immediately or add a folder to list its top-level
-NIfTI and NRRD maps. Browsing another folder leaves the current map in
-place. The **Displayed** line names its folder and feature. Choose a
-feature to load and display it. Maps have 12 gradient choices and use
-Viridis by default.
+## 4D feature maps
 
-Loose overlays display automatically in their supplied physical coordinates.
-Matching grids and aligned crops display without a warning. The comparison
-uses dimensions, units, origin, orientation, spacing, and physical
-voxel-center corners. It allows 0.005 mm for origin and corner comparisons,
-0.001 mm for spacing, and 0.0001 for direction components. Unspecified
-units and overlapping grid differences show a warning and geometry details.
-Verify subject identity and anatomical alignment independently. Disjoint
-grids, unusable transforms, and unsupported units are blocked. Sequences
-have separate controls for temporal correspondence and independent
-inspection.
+Open a 4D scan with its 4D feature map and step through both with one slider. The crosshair stays at the same
+place in the brain, so you can follow one spot over time.
 
-Returning to a previously picked background restores that tab's layer
-selections and appearance. The footer's R, A, and S targets start at 0 mm.
-Use **Go to RAS** or Enter to move the crosshair from its initial image
-center. The live cursor and layer values appear next to the target controls.
-In Multi, **Shift+wheel** temporarily zooms the slice under the pointer.
-Ordinary wheel scrolling restores the shared zoom before moving the slice.
-Changing the shared zoom or opening a different subject or reference grid
-clears the temporary zoom. **Reset zoom** also returns shared zoom to 1×.
-**File → Clear workspace** forgets the picked files and frame confirmations.
-Use **File → Open Compute results…** to view a bundle containing
-`results.json` with recorded regions, measurements, and QC. If another tab
-changes the active study, reload when prompted.
+<p align="center">
+  <img src="docs/images/4d-feature-map.png" width="100%" alt="The viewer showing frame 5 of 12 of a 4D feature map in the Viridis palette, from purple through teal to yellow. The rim of the tumor is brightest. The sidebar has the frame slider, the opacity slider and the color menu.">
+  <br><sub>Frame 5 of 12: a first-order mean map in the Viridis palette. Simulated contrast on the scan above.</sub>
+</p>
 
-The dialogs run on the computer hosting the viewer. Windows uses system file
-dialogs and other desktops use Tk. On a headless host, supply `--results`,
-`--image`, `--dataset`, or `--manifest` directly.
-See [remote access and blind mode](REFERENCE.md#viewer) before sharing a session.
-Blind mode does not de-identify image anatomy or embedded file metadata.
+<p align="center">
+  <img src="docs/images/4d-frames.png" width="100%" alt="One brain slice at 0, 9, 12, 15, 21 and 33 seconds. The upper row shows the scan and the lower row its feature map, on one color scale from 0 to 120 percent relative enhancement.">
+  <br><sub>The same slice over time. The tumor's rim lights up as the contrast arrives and stays bright after the
+  rest of the brain fades. Simulated data.</sub>
+</p>
 
-For a portable results bundle with an external FLAIR image, bind the name
-recorded in `results.json` to the relocated study root.
+See [4D frames](REFERENCE.md#4d-frames) for pairing layers, frame times and color scales.
 
-```bash
-radiomicviz view --results bundle --source-root "study=/path/to/study"
-```
+## Documentation
 
-### Browse published MRI datasets
+- [Installation and upgrades](INSTALLATION_DETAILS.md): setup on Windows and Linux, and how to run the tests.
+- [Viewer reference](REFERENCE.md): layers, colors, alignment checks, 4D frames and remote access.
+- [Output formats](docs/output-formats.md): how to save results so that the viewer can open them.
+- [Results schema](contract/results-v1.schema.json): the exact definition of `results.json`, version 1.
+- [Changelog](CHANGELOG.md): what changed in each version.
 
-For the default MRI DICOM Pipeline publication layout, pass the root containing `Subjects/`.
+**Looking for the earlier extraction commands?** They moved to BrainMRIanalysis, under
+`AddtionalClusterScripts/legacy/radiomics_compute/`, as a design reference. Running one here prints that
+location and exits with status 2 without writing anything.
 
-```bash
-radiomicviz view --dataset "path/to/default-publication"
-```
+## Image credits
 
-For a BIDS publication, pass the root containing the `sub-*` directories.
+The brain scan and the tumor regions are from the public glioblastoma dataset
+[OpenNeuro ds007045](https://doi.org/10.18112/openneuro.ds007045.v3.0.0) (CC0), described in Filimonova, Leone,
+Carbone et al., [*Scientific Data* 13, 1213 (2026)](https://doi.org/10.1038/s41597-026-07953-2). Its authors
+removed the skull from the scans, and neuroradiologists corrected the regions.
 
-```bash
-radiomicviz view --dataset "path/to/bids-publication"
-```
-
-Choose a subject, visit, and published image. The viewer detects the layout from
-the folder structure and reads that visit's publication manifest. The publication
-can be renamed or moved independently of the original conversion tree. T1,
-postcontrast T1, FLAIR, and other recorded roles appear as separate choices.
-Each image opens on its own physical grid without requiring an ROI.
-
-### Browse 4D NIfTI frames
-
-Open a scalar NIfTI sequence with `radiomicviz view --image sequence.nii.gz --mask roi.nii`
-or select a published sequence with `--dataset` or a sequence in a v1 `--results`
-bundle. The Frame slider
-preserves the crosshair's RAS location. Timing appears when the header supplies
-temporal units. Indexed overlays follow their declared frame maps. Direct sequences
-can be inspected independently or paired in the same order after session confirmation.
-
-Changing the background also keeps the RAS location. In a results bundle this
-applies within one subject and session, and only between images that declare the
-same `space`. If the location is outside the new image, or the declared space
-differs, the crosshair moves to the image center and a message says so.
-
-The frame decoder defaults to 33,554,432 bytes of voxel data per frame and
-268,435,456 expanded bytes per decode. For gzip, the expanded count includes
-everything through the end of the requested frame. Uncompressed reads seek to
-the requested frame. Header probes expand at most 540 bytes each.
-
-Live decoded frame storage is capped at 167,772,160 bytes. This includes retained
-frame packets, working buffers, and one response in flight through the server.
-The retained cache is capped at 100,663,296 bytes and respects smaller `--cache-mb`
-settings. These limits apply to the 4D server path. Browser, GPU, and legacy 3D
-allocations are outside their scope. Lower a limit for local testing with
-`RADIOMICVIZ_FRAME_FRAME_BYTES`, `RADIOMICVIZ_FRAME_EXPANDED_BYTES`,
-`RADIOMICVIZ_FRAME_LIVE_BYTES`, or `RADIOMICVIZ_FRAME_CACHE_BYTES`.
+Made for these pictures: the subject name, the region measurements and entropy map (computed from that scan),
+and the 4D contrast series with its feature map (simulated on that scan).
