@@ -36,7 +36,7 @@
     const entries = await files();
     const [base, ...overlays] = entries;
     get("image-name").textContent = base.title;
-    const nv = new niivue.Niivue({
+    const nv = createNiivue({
       isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
       isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
     });
@@ -137,6 +137,7 @@
     chooser.addEventListener("change", changeOverlay);
     independent.addEventListener("change", () => select());
     order.addEventListener("click", () => select(true));
+    get("reset-view").addEventListener("click", () => resetView(nv));
     await select(null, entries);
     chooser.disabled = false;
     document.addEventListener("viewer-layers-added", event => {

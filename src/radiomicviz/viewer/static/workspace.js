@@ -405,7 +405,12 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom} = {}) {
 
   multi.addEventListener("click", () => setViewMode(false));
   render3d.addEventListener("click", () => setViewMode(true));
-  get("results-zoom-reset").addEventListener("click", () => { zoom.value = "1"; applyZoom(); });
+  get("results-zoom-reset").addEventListener("click", () => {
+    zoom.value = "1";
+    // Dragging with the middle button moves the slices, and nothing else brings them back.
+    viewer.scene.pan2Dxyzmm = [0, 0, 0, 1];
+    applyZoom();
+  });
   zoom.addEventListener("input", applyZoom);
   get("results-zoom-out").addEventListener("click", () => { zoom.stepDown(2); applyZoom(); });
   get("results-zoom-in").addEventListener("click", () => { zoom.stepUp(2); applyZoom(); });

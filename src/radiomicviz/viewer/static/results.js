@@ -26,7 +26,7 @@
   // "listing": the page is waiting for a file list that it will show. "roiOff": the user chose None.
   let listing = false, roiOff = false;
   let inventories = Promise.resolve();
-  const nv = new niivue.Niivue({
+  const nv = createNiivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
     backColor: [0, 0, 0, 1], loadingText: "", crosshairColor: [1, 0, 0, 1],

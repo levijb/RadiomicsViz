@@ -220,7 +220,7 @@
   function ensureViewer() {
     if (state.nv) return state.nv;
     if (!window.niivue || !window.niivue.Niivue) throw new Error("the bundled NiiVue library did not load");
-    const nv = new window.niivue.Niivue({
+    const nv = createNiivue({
       backColor: [0, 0, 0, 1], show3Dcrosshair: true, isOrientationTextVisible: true,
       isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true,
       crosshairColor: [1, 0.85, 0, 1], crosshairWidth: 0.5, isColorbar: true,
@@ -268,8 +268,7 @@
     clear($("readout"));
   }
   function applyWindow(volume, low, high) {
-    volume.cal_min = low;
-    volume.cal_max = high;
+    setDisplayRange(volume, low, high);
     state.nv.updateGLVolume();
   }
   async function loadBackground() {
@@ -505,13 +504,7 @@
     nv.drawScene();
     nv.createOnLocationChange && nv.createOnLocationChange();
   });
-  $("c-reset").addEventListener("click", resetView);
-  function resetView() {
-    const nv = state.nv; if (!nv) return;
-    nv.scene.crosshairPos = [0.5, 0.5, 0.5];
-    if (nv.setPan2Dxyzmm) nv.setPan2Dxyzmm([0, 0, 0, 1]);
-    nv.drawScene();
-  }
+  $("c-reset").addEventListener("click", () => resetView(state.nv));
   $("c-screenshot").addEventListener("click", () => {
     if (!state.nv || !state.detail) return;
     const feature = state.volumes.feature ? $("c-map-feature").selectedOptions[0].textContent : "image";
@@ -848,7 +841,7 @@
       select.value = state.featureLayers[next].id; loadFeature();
     } else if (event.key === "o") {
       if (state.volumes.feature) { requests.feature(); removeVolume("feature"); state.nv.drawScene(); } else { loadFeature(); }
-    } else if (event.key === "r") { resetView(); }
+    } else if (event.key === "r") { resetView(state.nv); }
   });
 
   // ------------------------------------------------------------------ start

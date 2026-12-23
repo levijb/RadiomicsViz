@@ -9,7 +9,7 @@
   const panels = get("manual-layers");
   const inputs = ["r", "a", "s"].map(axis => get("world-" + axis));
   const readout = createWorkspaceReadout((_, id) => visible.get(id)?.visible !== false);
-  const nv = new niivue.Niivue({
+  const nv = createNiivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, backColor: [0, 0, 0, 1], loadingText: "",
     crosshairWidth: 0.5, crosshairWidthUnit: "percent", crosshairColor: [1, 0, 0, 1],

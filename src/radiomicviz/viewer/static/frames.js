@@ -1,5 +1,37 @@
 "use strict";
 
+function createNiivue(options) {
+  // NiiVue would open a dropped file itself, and its hidden keys change the view, the crosshair, the clip plane and
+  // what the mouse does, behind the page's own controls and keys.
+  const viewer = new niivue.Niivue({...options, dragAndDropEnabled: false});
+  viewer.keyDownListener = viewer.keyUpListener = () => {};
+  return viewer;
+}
+
+// The browser would leave the viewer to open a file dropped elsewhere on the page.
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, event => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "none";
+  }, true);
+}
+
+function resetView(nv) {
+  // The mouse also sets the contrast, pans, and turns and zooms the 3D view. This undoes all of it.
+  if (!nv?.volumes.length) return;
+  const [background] = nv.volumes;
+  background.cal_min = background.robust_min;
+  background.cal_max = background.robust_max;
+  nv.scene.crosshairPos = [0.5, 0.5, 0.5];
+  nv.scene.pan2Dxyzmm = [0, 0, 0, 1];
+  nv.scene.volScaleMultiplier = 1;
+  nv.setRenderAzimuthElevation(110, 10); // NiiVue's starting camera
+  nv.updateGLVolume();
+  nv.createOnLocationChange();
+}
+
 function latestRequest() {
   // Each call supersedes the previous one. A late response must check its ticket before changing the page.
   let latest = 0;
@@ -9,6 +41,12 @@ function latestRequest() {
   };
 }
 
+function setDisplayRange(volume, low, high) {
+  // The right mouse button changes only the cal range. A double-click and Reset view return to the robust one.
+  volume.cal_min = volume.robust_min = low;
+  volume.cal_max = volume.robust_max = high;
+}
+
 function keepFiniteMapMinimumVisible(volume) {
   // The scalar shader reserves the first palette texel for transparency.
   // Move the display minimum below finite data, leaving NaN and the space
@@ -16,7 +54,9 @@ function keepFiniteMapMinimumVisible(volume) {
   const minimum = volume.global_min;
   if (!Number.isFinite(minimum)) return;
   const lower = Math.fround(minimum - Math.max(1, Math.abs(minimum)) * 1e-6);
-  if (Number.isFinite(lower) && lower < minimum) volume.cal_min = Math.min(volume.cal_min, lower);
+  if (Number.isFinite(lower) && lower < minimum) {
+    setDisplayRange(volume, Math.min(volume.cal_min, lower), volume.cal_max);
+  }
 }
 
 function createFrameNavigation(nv, onFrame, worldFor3D = false) {
@@ -180,8 +220,7 @@ function createFrameRenderer(nv, displayed, readout,
             colormap: colors[role], opacity: background ? 0.65 : 1,
             colorbarVisible: false, ignoreZeroVoxels: discrete});
           if (discrete) {
-            volume.cal_min = 0.5;
-            volume.cal_max = Math.max(1, volume.global_max);
+            setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
           } else if (role === "map") {
             keepFiniteMapMinimumVisible(volume);
           }
