@@ -34,6 +34,14 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   selected masks after a map fails to load, kept an ROI mask switched off
   after a refresh, and listed a reconnected image after a region change or
   during a refresh.
+- Kept layer panels in place while frames and layers change, so opened details,
+  keyboard focus and opacity drags survive. Keyboard focus also returns to the
+  results controls after a region change or refresh.
+- Disabled the controls that open a file dialog while one is already open, and
+  removed None from the background list once a background is loaded.
+- Fixed the displayed orientation of images whose spacing has more than four
+  decimals (0.9999 instead of 1). Geometry now shows six decimals.
+- An access token or cookie with non-ASCII characters gives 404 instead of 500.
 
 ## 0.4.0 development
 

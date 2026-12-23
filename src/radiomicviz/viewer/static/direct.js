@@ -145,7 +145,7 @@
       chooser.value = layers[0].id;
       changeOverlay();
     });
-    for (const action of document.querySelectorAll("[data-overlay]")) action.disabled = false;
+    for (const action of document.querySelectorAll("[data-overlay]")) setControlAvailable(action, true);
   } catch (error) {
     message.textContent = error.message;
   }

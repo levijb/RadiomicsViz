@@ -91,6 +91,11 @@ def test_security_headers_tokens_hosts_and_methods(tree):
     assert anonymous.get("/").status_code == 404
     assert anonymous.get("/api/project").status_code == 404
     assert anonymous.get("/?token=wrong").status_code == 404
+    # Text that hmac cannot compare is a wrong token too, not a server error.
+    for token in ("%C3%A9", "%ED%A0%80"):
+        assert anonymous.get("/?token=" + token).status_code == 404
+    cookie = app.test_client().get("/?token=" + TOKEN).headers["Set-Cookie"].split("=")[0]
+    assert app.test_client().get("/api/project", headers={"Cookie": cookie + "=\xe9"}).status_code == 404
     client = _client(manifest)
     page = client.get("/")
     csp = page.headers["Content-Security-Policy"]
