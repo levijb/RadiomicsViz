@@ -80,7 +80,7 @@ The [installation guide](INSTALLATION_DETAILS.md) has the full steps for Windows
 
 ## Open your data
 
-You can also start with your files already open.
+You can also name your files on the command line.
 
 | You have | Run |
 | --- | --- |
@@ -90,11 +90,12 @@ You can also start with your files already open.
 | A dataset from [mriDICOMpipeline](https://github.com/levijb/mriDICOMpipeline) | `radiomicviz view --dataset Selected` |
 | An older run's regions manifest | `radiomicviz view --manifest regions_manifest.csv` |
 
-The [viewer reference](REFERENCE.md) explains every option.
+`--image` opens a simpler page that shows one overlay at a time. To combine layers, start with `radiomicviz view`
+and use the **File** menu. The [viewer reference](REFERENCE.md) explains every option.
 
 ## 4D feature maps
 
-Open a 4D scan with its 4D feature map and step through both with one slider. The crosshair stays at the same
+Open a 4D scan, add its 4D feature map, and step through both with one slider. The crosshair stays at the same
 place in the brain, so you can follow one spot over time.
 
 <p align="center">

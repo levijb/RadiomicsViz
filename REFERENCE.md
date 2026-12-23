@@ -32,8 +32,9 @@ radiomicviz view --dataset published
 radiomicviz view --manifest out/manifest/regions_manifest.csv
 ```
 
-In an empty workspace, use **File** or the **+** buttons to open local files in
-the Multi viewer. The dialogs run on the computer hosting the viewer. Windows
+`--image` opens a simpler page that shows one overlay at a time. The empty
+workspace can combine several layers. There, use **File** or the **+** buttons to
+open local files in the Multi viewer. The dialogs run on the computer hosting the viewer. Windows
 uses system file dialogs and other desktops use Tk. On a headless host, supply
 `--results`, `--image`, `--dataset`, or `--manifest` directly.
 
