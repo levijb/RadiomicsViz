@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import math
 import os
 from pathlib import Path
+import socket
 import threading
 import zlib
 
@@ -23,6 +24,8 @@ BLOCK = 4096
 SCRATCH = 64 * 1024
 RENDER_DTYPES = {"u1", "i2", "u2", "i4", "f4", "f8"}
 LABEL_DTYPES = {"u1", "i2", "u2"}
+# Expanded blocks between checks that the browser still wants the frame.
+CLIENT_CHECK_BLOCKS = 64
 MAX_BROWSER_FRAME_COUNT = 2**53 - 1
 
 
@@ -49,6 +52,24 @@ class _Inflate:
             self.expanded += len(data)
             result.extend(data)
         return result
+
+
+def _require_client(client):
+    """Stop work for a browser that has closed its connection. ``client`` is the request's socket."""
+    if client is None:
+        return
+    timeout = client.gettimeout()
+    try:
+        client.setblocking(False)
+        closed = not client.recv(1, socket.MSG_PEEK)
+        client.settimeout(timeout)
+    except BlockingIOError:
+        client.settimeout(timeout)
+        return
+    except OSError:
+        closed = True
+    if closed:
+        raise VolumeError("cancelled", "the browser cancelled this frame")
 
 
 def _read_exact(reader, size):
@@ -196,7 +217,8 @@ class FrameStore:
         while self._cache and self._bytes > target:
             self._bytes -= len(self._cache.popitem(last=False)[1])
 
-    def response(self, path: Path, layer, series: FrameSeries, frame, *, discrete, validate, generation=None):
+    def response(self, path: Path, layer, series: FrameSeries, frame, *, discrete, validate, generation=None,
+                 client=None):
         header = series.header.copy()
         if discrete and (header.get_data_dtype().str[1:] not in LABEL_DTYPES
                          or header.get_slope_inter() not in {(None, None), (1.0, 0.0)}):
@@ -232,7 +254,7 @@ class FrameStore:
                     self._trim(self.limits.live - reserve)
                     live = self._bytes + reserve
             if not hit:
-                payload, expanded = self._decode(path, header, offset, size, compressed)
+                payload, expanded = self._decode(path, header, offset, size, compressed, client)
             validate()
             with self._cache_lock:
                 if not hit and generation == self._generation and len(payload) <= self.limits.cache:
@@ -266,7 +288,7 @@ class FrameStore:
             raise
 
     @staticmethod
-    def _decode(path, header, offset, size, compressed):
+    def _decode(path, header, offset, size, compressed, client=None):
         start = header.get_data_offset()
         packet = bytearray(size)
         packet[:start - 4] = header.binaryblock
@@ -275,12 +297,16 @@ class FrameStore:
                 reader = _Inflate(stream, offset + size - start) if compressed else stream
                 if compressed:
                     for pos in range(0, offset, BLOCK):
+                        if pos % (BLOCK * CLIENT_CHECK_BLOCKS) == 0:
+                            _require_client(client)
                         _read_exact(reader, min(BLOCK, offset - pos))
                 else:
                     if os.fstat(stream.fileno()).st_size < offset + size - start:
                         raise VolumeError("unreadable", "the NIfTI data are truncated")
                     stream.seek(offset)
                 for pos in range(start, size, BLOCK):
+                    if (pos - start) % (BLOCK * CLIENT_CHECK_BLOCKS) == 0:
+                        _require_client(client)
                     length = min(BLOCK, size - pos)
                     packet[pos:pos + length] = _read_exact(reader, length)
                 expanded = reader.expanded if compressed else size - start

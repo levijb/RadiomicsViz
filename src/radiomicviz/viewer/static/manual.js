@@ -19,13 +19,16 @@
     loadStarted: layer => { if (layer.kind === "image") setViewerLoading(true); },
     displayLayers: readout.setLayers,
     referenceChanged: volume => setPaneReference(volume),
+    positionLost: text => { positionNotice = text; },
   });
   const nav = createFrameNavigation(nv, () => update(), true);
   const redrawStyles = scheduleLayerRedraw(nv);
   let workspace, storage, prefs, selection, solo = null;
   let state, visible = new Map(), initialWorld, displayedMap;
   let fileRequest = 0, shownFileRequest = 0;
-  let backgroundReady = false, displayedNavigation;
+  let backgroundReady = false, displayedNavigation, positionNotice = "";
+  // The map being loaded. Mask, frame and other changes made meanwhile must keep it.
+  let pendingMap = null;
 
   async function request(url, options) {
     const response = await viewerFetch(url, options);
@@ -276,16 +279,19 @@
     nav.display(displayedNavigation.frame);
   }
 
-  async function update({added = null, mapChoice = selection.map, group = selection.mapCollection} = {}) {
+  async function update({added = null, mapChoice, group} = {}) {
     const render = renderer.next();
     if (added?.kind === "labels") {
       selection.masks = [...new Set([...selection.masks, ...added.added])];
       listing();
       save();
     }
-    const mapId = added?.kind === "map" ? added.added[0] : mapChoice;
-    const groupId = mapId ? (added?.kind === "map" ? added.collection : group) : "";
+    const wanted = added?.kind === "map" ? {id: added.added[0], group: added.collection}
+      : mapChoice !== undefined ? {id: mapChoice, group}
+        : pendingMap || {id: selection.map, group: selection.mapCollection};
+    const mapId = wanted.id, groupId = mapId ? wanted.group : "";
     const selectingMap = mapId !== selection.map || groupId !== selection.mapCollection;
+    pendingMap = selectingMap ? wanted : null;
     const nextSolo = selectingMap && solo === selection.map ? null : solo;
     try {
       const files = await fileList([mapId, ...selection.masks]);
@@ -329,8 +335,11 @@
         }
         if (selectingMap && layer.id === mapId && (issue || layer.error)) {
           setViewerNotice(message, layer.title + " — " + (issue || layer.error) + ". Choose another map.", "error");
-          restoreNavigation();
-          return;
+          // Draw the previous map with any mask or frame change that this choice had overtaken.
+          pendingMap = null;
+          // This attempt may have switched from an independently inspected sequence to the background.
+          if (displayedNavigation && displayedNavigation.layer.id !== driver.id) restoreNavigation();
+          return await update();
         }
         nodes.push(renderPanel(base, layer, item, !independent, issue));
       }
@@ -342,6 +351,7 @@
       if (selectingMap) {
         selection.map = mapId;
         selection.mapCollection = groupId;
+        pendingMap = null;
         solo = nextSolo;
         setViewerNotice(message, "");
         save();
@@ -350,6 +360,8 @@
       displayedMap = drawn.find(layer => layer.kind === "map");
       listMaps();
       panels.replaceChildren(...nodes);
+      const earlierNotice = positionNotice;
+      positionNotice = "";
       if (render.commit(drawn)) {
         backgroundReady = true;
         enableOverlays();
@@ -359,13 +371,16 @@
             nv.scene.crosshairPos = fraction;
             nv.drawScene();
             nv.createOnLocationChange();
-          }
+          } else positionNotice = crosshairMoved(world, base.title);
         }
+        if (positionNotice) setViewerNotice(message, positionNotice, "warning");
+        else if (earlierNotice && message.textContent === earlierNotice) setViewerNotice(message, "");
         displayedNavigation = {layer: driver, frame};
         nav.display(frame);
       }
     } catch (error) {
       if (!render.current()) return;
+      pendingMap = null;
       setViewerNotice(message, error.message, "error");
       restoreNavigation();
     } finally {
@@ -452,6 +467,7 @@
     document.addEventListener("viewer-study-stale", () => {
       shownFileRequest = ++fileRequest;
       renderer.next();
+      pendingMap = null;
       displayedMap = undefined;
       describeDisplayedMap();
       readout.clear();

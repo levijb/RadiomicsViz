@@ -24,6 +24,16 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   regions' images, tables, integrity results or list rows. A region that
   cannot be loaded no longer disables the others, the image keeps its size
   after a tab change, and Ctrl, Cmd and Alt shortcuts stay with the browser.
+- Fixed quick frame changes in large 4D sequences ending in "another frame is
+  being sent". The page cancels frames it no longer needs, and the server
+  stops decoding when the browser disconnects.
+- Kept the crosshair's RAS position when the background changes within one
+  subject and session, if both images declare the same coordinate space.
+  Otherwise the crosshair moves to the image center and a message says why.
+- Kept a map that is still loading when a mask or frame changes, redrew the
+  selected masks after a map fails to load, kept an ROI mask switched off
+  after a refresh, and listed a reconnected image after a region change or
+  during a refresh.
 
 ## 0.4.0 development
 

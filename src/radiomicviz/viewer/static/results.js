@@ -22,7 +22,10 @@
       output: fieldset.querySelector("output"),
     },
   ]));
-  let displayed = new Map(), lastView, setPaneReference;
+  let displayed = new Map(), lastView, setPaneReference, positionNotice = "";
+  // "listing": the page is waiting for a file list that it will show. "roiOff": the user chose None.
+  let listing = false, roiOff = false;
+  let inventories = Promise.resolve();
   const nv = new niivue.Niivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
@@ -32,6 +35,7 @@
     loadStarted: () => setViewerLoading(true),
     displayLayers: readout.setLayers,
     referenceChanged: volume => setPaneReference(volume),
+    positionLost: text => { positionNotice = text; },
   });
   const nav = createFrameNavigation(nv, () => renderVolumes(), true);
   const redrawStyles = scheduleLayerRedraw(nv);
@@ -73,6 +77,15 @@
     const response = await viewerFetch(url, options);
     if (!response.ok) throw new Error((await response.json()).message || "Could not read the artifact.");
     return response;
+  }
+
+  // Refresh and reconnect both replace the file list. One request at a time, so the last answer is the newest.
+  function readInventory(options) {
+    const reading = inventories.then(async () => {
+      results = await (await request("/api/results", options)).json();
+    });
+    inventories = reading.catch(() => {});
+    return reading;
   }
 
   function options(select, layers, placeholder) {
@@ -264,7 +277,8 @@
         images.value = prior.imageId;
         overlays.value = prior.overlayId;
         independent.checked = prior.independent;
-        chooseRois(false);
+        roiOff = prior.roiOff;
+        chooseRois();
         rois.value = prior.roiId;
         // Revalidate the previous image and its layers before restoring them.
         return renderVolumes({fresh: true, position: previousPosition, notice: error.message});
@@ -274,24 +288,25 @@
       if (render.current()) setViewerLoading(false);
     }
 
-    showRenderNotices(issues, notes);
+    positionNotice = "";
     displayVolumes(render, drawn, active, resume ? position.world : null);
+    showRenderNotices([...issues, positionNotice].filter(Boolean), notes);
     if ((driver || selectedImage) && !drawn.length) nav.failed();
     else nav.display(frame);
     const source = image && overlay !== driver ? {id: image.id, frame, revision: image.revision} : null;
     if (label) picker.setLayer({viewer: nv, volume: label.volume, url: layerUrl(overlay) + "/zone",
       bindings: overlay.bindings, modalities: overlay.measurement_modalities, source});
     lastView = drawn.length ? {region: region?.id, imageId: active.has("image") ? image.id : "",
-      overlayId: overlays.value, roiId: rois.value, driver, frame, independent: independent.checked} : null;
+      overlayId: overlays.value, roiId: rois.value, roiOff, driver, frame, independent: independent.checked} : null;
   }
 
-  function chooseRois(defaultRoi) {
+  function chooseRois() {
     const image = region?.layers.find(layer => layer.id === images.value && layer.availability === "present");
     const choices = image ? region.layers.filter(layer => layer.role === "mask" &&
       !layer.sequence && !layer.frame_map && (layer.availability === "present" || layer.id === rois.value) &&
       (layer.sources.includes(image.id) || (!image.sequence && !layer.sources.length))) : [];
     options(rois, choices, "None");
-    if (defaultRoi && !rois.value) rois.value = choices.find(layer => layer.availability === "present")?.id || "";
+    if (!roiOff && !rois.value) rois.value = choices.find(layer => layer.availability === "present")?.id || "";
     get("results-roi-control").hidden = !choices.length;
   }
 
@@ -308,7 +323,8 @@
     options(reconnect, externals, "Choose an image");
     if (!reconnect.value && externals.length === 1) reconnect.value = externals[0].id;
     get("results-reconnect").hidden = externals.length === 0;
-    chooseRois(true);
+    if (defaultImage) roiOff = false;
+    chooseRois();
     listFiles();
   }
 
@@ -331,9 +347,13 @@
         setViewerLoading(true);
         const prior = regions.value;
         const options = change === "refresh" ? {method: "POST"} : undefined;
-        const data = await (await request("/api/results", options)).json();
+        listing = true;
+        try {
+          await readInventory(options);
+        } finally {
+          listing = false;
+        }
         if (!revalidation.current()) return;
-        results = data;
         const run = results.run;
         const runTitle = get("results-run");
         runTitle.textContent = runTitle.title = [run.id, run.producer + " " + run.producer_version,
@@ -355,14 +375,18 @@
   regions.addEventListener("change", () => update("region"));
   images.addEventListener("change", () => {
     independent.checked = false;
-    chooseRois(true);
+    roiOff = false;
+    chooseRois();
     renderVolumes({rollbackImage: true});
   });
   overlays.addEventListener("change", () => {
     independent.checked = false;
     renderVolumes();
   });
-  rois.addEventListener("change", () => renderVolumes());
+  rois.addEventListener("change", () => {
+    roiOff = !rois.value;
+    renderVolumes();
+  });
   independent.addEventListener("change", () => renderVolumes());
   refresh.addEventListener("click", () => update("refresh"));
   layerStyles.addEventListener("pointerdown", event => {
@@ -391,11 +415,15 @@
       await request("/api/results/" + rid + "/layer/" + lid + "/reconnect", {
         method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path}),
       });
-      const data = await (await request("/api/results")).json();
-      if (region?.id !== rid || refresh.disabled) return;
-      results = data;
-      chooseRegion(false);
+      await readInventory();
+      if (region?.id !== rid) {
+        region = results.regions.find(item => item.id === regions.value);
+        return;
+      }
       status.textContent = "Source verified and reconnected.";
+      // A refresh that is waiting for its own file list will list and draw these files.
+      if (listing) return;
+      chooseRegion(false);
       if (images.value === lid) await renderVolumes();
     } catch (error) {
       if (region?.id === rid) status.textContent = error.message;

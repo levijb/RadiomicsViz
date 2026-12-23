@@ -542,6 +542,8 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
             "id": lid, "name": artifact.display_name(scrub),
             "role": artifact.role if artifact.role in _VOLUMES | _REPORTS | {"table"} else scrub(artifact.role),
             **scientific_fields, **frame_info, "availability": availability,
+            # Opaque: the page only needs to know whether two layers declare the same space.
+            "space": stable_id("space", artifact.fields["space"]) if "space" in artifact.fields else None,
             "reconnectable": artifact.role == "image" and "external" in artifact.fields,
             **_public_integrity(artifact, scrub),
             "labels": {label: scrub(name) for label, name in artifact.labels.items()},
@@ -600,7 +602,7 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
         if grid.series:
             return frames.response(path, lid, grid.series, frame,
                                    discrete=artifact.role in {"mask", "labels"}, validate=validate,
-                                   generation=requested_generation)
+                                   generation=requested_generation, client=request.environ.get("werkzeug.socket"))
         kind, payload, _ = volumes.layer(path, expected_geometry=grid.geometry, label_map=artifact.role == "labels",
                                          mask=artifact.role == "mask", generation=requested_generation)
         validate()

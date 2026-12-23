@@ -15,7 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser import click_world, installed, page_at, server, viewer_process
 from frames_4d import POINT, WORLD_TEXT, fixtures, frame, go_to_landmark
-from results_integrity import hold_response, refresh, released, wait_held
+from results_integrity import refresh, released
 from results_workspace import phantom
 from zone_click import assert_selected, setup
 from zone_fixtures import FEATURE
@@ -29,8 +29,8 @@ from radiomicviz.cli import main
 from radiomicviz.viewer._frames import FrameStore
 work = Path(os.environ["RVZ_TEST_FRAME_DELAY"])
 original = FrameStore._decode
-def decode(path, header, offset, size, compressed):
-    packet = original(path, header, offset, size, compressed)
+def decode(path, header, offset, size, compressed, client=None):
+    packet = original(path, header, offset, size, compressed, client)
     if path.name == "unfingerprinted.nii" and (work / "delay").exists():
         (work / "delay").unlink()
         (work / "decoded").touch()
@@ -164,25 +164,30 @@ def check_frame(browser, work, python):
         assert warm.ok and warm.headers["x-frame-cache-hit"] == "1"
 
         (work / "delay").touch()
-        with hold_response(page, route, parameters={"frame": "2"}):
-            frame(page, 2)
-            # Wait until the server holds previously decoded bytes in its only frame slot.
-            deadline = time.monotonic() + 8
-            while not (work / "decoded").exists():
-                assert time.monotonic() < deadline, "pre-refresh frame was not decoded"
-                page.wait_for_timeout(25)
-            busy = page.request.get(endpoint)
-            assert busy.status == 422 and busy.json()["error"] == "frame_busy"
-            replace_voxels(path, {(*POINT, 1): (20, 120), (*POINT, 2): (30, 130)})
-            # Wait for explicit invalidation before releasing the old server read.
-            with page.expect_response(lambda response: response.request.method == "POST"
-                                      and response.url.endswith("/api/results")) as rescan:
-                page.locator("#results-rescan").click()
-            assert rescan.value.ok
-            (work / "release").touch()
-            wait_held(page)
-            expect(page.locator("#results-rescan")).to_be_enabled()
-            read(120)
+        # The page cancels its own superseded reads. This one belongs to a reader that stays connected.
+        page.evaluate("""url => {
+          window.earlierRead = viewerFetch(url).then(async response => {
+            await response.arrayBuffer();
+            return response.status;
+          });
+        }""", route + f"?revision={t1['revision']}&frame=2")
+        # Wait until the server holds previously decoded bytes in its only frame slot.
+        deadline = time.monotonic() + 8
+        while not (work / "decoded").exists():
+            assert time.monotonic() < deadline, "pre-refresh frame was not decoded"
+            page.wait_for_timeout(25)
+        busy = page.request.get(endpoint)
+        assert busy.status == 422 and busy.json()["error"] == "frame_busy"
+        replace_voxels(path, {(*POINT, 1): (20, 120), (*POINT, 2): (30, 130)})
+        # Wait for explicit invalidation before releasing the old server read.
+        with page.expect_response(lambda response: response.request.method == "POST"
+                                  and response.url.endswith("/api/results")) as rescan:
+            page.locator("#results-rescan").click()
+        assert rescan.value.ok
+        (work / "release").touch()
+        print("Earlier read finished with status", page.evaluate("() => window.earlierRead"), flush=True)
+        expect(page.locator("#results-rescan")).to_be_enabled()
+        read(120)
         released(page)
         read(120)
         with page.expect_response(lambda response: response.url.endswith("&frame=2")) as reread:
