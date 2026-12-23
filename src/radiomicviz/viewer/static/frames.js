@@ -1,5 +1,14 @@
 "use strict";
 
+function latestRequest() {
+  // Each call supersedes the previous one. A late response must check its ticket before changing the page.
+  let latest = 0;
+  return () => {
+    const ticket = ++latest;
+    return () => ticket === latest;
+  };
+}
+
 function keepFiniteMapMinimumVisible(volume) {
   // The scalar shader reserves the first palette texel for transparency.
   // Move the display minimum below finite data, leaving NaN and the space

@@ -8,11 +8,14 @@
   const MAP_COLORMAPS = ["viridis", "plasma", "inferno", "hot", "warm", "cool", "gray"];
   const LABEL_COLORS = [[0, 0, 0], [230, 75, 53], [77, 187, 213], [0, 160, 135], [243, 155, 18]];
   const state = {
-    project: null, regions: [], total: 0, offset: 0, rid: null, detail: null, nv: null,
+    project: null, regions: [], total: 0, rid: null, detail: null, nv: null,
     volumes: { background: null, mask: null, habitat: null, feature: null },
     featureLayers: [], featureIndex: -1, lockedRange: null, statsCache: {}, readoutNames: {},
-    wholeData: null, habitatData: null, loadToken: 0,
+    wholeData: null, habitatData: null,
   };
+  // One ticket sequence for each part of the page that a late response could overwrite.
+  const requests = Object.fromEntries(["regions", "region", "background", "mask", "habitat", "feature", "whole", "habitatTable",
+    "verify", "qc", "downloads", "distribution", "cohort", "featureNames", "summary"].map((name) => [name, latestRequest()]));
   const zoneSelection = createZoneSelection(document.getElementById("gl"));
 
   // ------------------------------------------------------------------ helpers
@@ -178,11 +181,25 @@
     return "/api/regions?" + params.toString();
   }
   async function loadRegions(reset) {
-    if (reset) { state.offset = 0; state.regions = []; }
-    const data = await api(filterQuery(state.offset));
-    state.total = data.total;
-    state.regions = state.regions.concat(data.regions);
-    state.offset = state.regions.length;
+    const current = requests.regions();
+    const more = $("more-regions");
+    // "Show more" continues the listed rows, so it must wait for a new list to arrive.
+    more.disabled = true;
+    try {
+      const data = await api(filterQuery(reset ? 0 : state.regions.length));
+      if (!current()) return;
+      state.total = data.total;
+      state.regions = reset ? data.regions : state.regions.concat(data.regions);
+      renderRegions();
+      $("region-count").textContent = state.total + " regions match";
+    } catch (error) {
+      if (!current()) return;
+      if (reset) { state.total = 0; state.regions = []; renderRegions(); }
+      $("region-count").textContent = "Could not load: " + error.message;
+    }
+    more.disabled = false;
+  }
+  function renderRegions() {
     const list = clear($("region-items"));
     for (const row of state.regions) {
       const dots = el("span", { class: "dots" }, ...STAGES.map((stage) => statusChip(row.stages[stage].status.charAt(0), row.stages[stage].status + ": " + row.stages[stage].reason)));
@@ -192,7 +209,6 @@
       item.addEventListener("click", () => openRegion(row.rid));
       list.append(item);
     }
-    $("region-count").textContent = state.total + " regions match";
     $("more-regions").hidden = state.regions.length >= state.total;
   }
   for (const id of ["f-subject", "f-session", "f-type", "f-stage", "f-status", "f-sort"]) $(id).addEventListener("change", () => loadRegions(true));
@@ -215,25 +231,41 @@
     state.nv = nv;
     return nv;
   }
-  function layerUrl(layer) { return "/api/region/" + state.rid + "/layer/" + layer.id; }
+  // Layer IDs belong to the displayed region. state.rid already names the next one while it loads.
+  function layerUrl(layer) { return "/api/region/" + state.detail.rid + "/layer/" + layer.id; }
+  function layerKey(layer) { return state.detail.rid + ":" + layer.id; }
   async function layerStats(layer) {
-    const key = state.rid + ":" + layer.id;
-    if (!state.statsCache[key]) state.statsCache[key] = await api(layerUrl(layer) + "/display");
-    return state.statsCache[key];
+    const key = layerKey(layer), cache = state.statsCache;
+    if (!cache[key]) cache[key] = await api(layerUrl(layer) + "/display");
+    return cache[key];
   }
-  async function addVolume(role, layer, options) {
+  function startLoad(role) {
+    const detail = state.detail, latest = requests[role]();
+    return () => latest() && detail === state.detail;
+  }
+  async function addVolume(role, layer, options, current) {
     const nv = ensureViewer();
-    await removeVolume(role);
-    if (!layer) return null;
-    const volume = await nv.addVolumeFromUrl(Object.assign({ url: layerUrl(layer), name: layer.name }, options));
+    removeVolume(role);
+    const volume = await window.niivue.NVImage.loadFromUrl(Object.assign({ url: layerUrl(layer), name: layer.name }, options));
+    if (!current()) return null;
+    nv.addVolume(volume);
+    $("c-centroid").disabled = false;
     state.volumes[role] = volume;
     state.readoutNames[volume.id] = role === "feature" ? layer.feature : role === "habitat" ? "habitat " + layer.method : role === "mask" ? "region mask" : "image " + layer.modality;
     return volume;
   }
-  async function removeVolume(role) {
+  function removeVolume(role) {
     const volume = state.volumes[role];
     if (volume && state.nv) state.nv.removeVolume(volume);
     state.volumes[role] = null;
+  }
+  function removeVolumes() {
+    // Overlays first: the background sets the grid they are drawn on.
+    for (const role of ["feature", "habitat", "mask", "background"]) removeVolume(role);
+    // Without a volume there is no grid, and NiiVue cannot place the crosshair.
+    $("c-centroid").disabled = true;
+    if (state.nv) state.nv.drawScene();
+    clear($("readout"));
   }
   function applyWindow(volume, low, high) {
     volume.cal_min = low;
@@ -241,32 +273,49 @@
     state.nv.updateGLVolume();
   }
   async function loadBackground() {
+    const current = startLoad("background");
     zoneSelection.setLayer(null);
     const layer = state.detail.layers.find((item) => item.id === $("c-background").value);
-    if (!layer || !layer.available) { await removeVolume("background"); return; }
-    const stats = await layerStats(layer);
-    const volume = await addVolume("background", layer, { colormap: "gray", opacity: 1 });
-    applyWindow(volume, stats.stats.cal_min, stats.stats.cal_max);
-    showWarnings(layer, stats);
-    await loadMask();
-    await loadHabitat();
-    await loadFeature();
-    state.nv.createOnLocationChange();
+    if (!layer || !layer.available) removeVolume("background");
+    else {
+      try {
+        const stats = await layerStats(layer);
+        if (!current()) return;
+        const volume = await addVolume("background", layer, { colormap: "gray", opacity: 1 }, current);
+        if (!volume) return;
+        applyWindow(volume, stats.stats.cal_min, stats.stats.cal_max);
+        showWarnings(layer, stats);
+      } catch (error) {
+        if (!current()) return;
+        removeVolume("background");
+        $("layer-warnings").append(el("p", { class: "fail-text", text: "Viewer: " + error.message }));
+      }
+    }
+    // This call may have replaced one that had not loaded the overlays yet, so load them without a background too.
+    for (const load of [loadMask, loadHabitat, loadFeature]) {
+      await load();
+      if (!current()) return;
+    }
+    if (state.nv.volumes.length) state.nv.createOnLocationChange();
   }
   async function loadMask() {
+    const current = startLoad("mask");
     const layer = state.detail.layers.find((item) => item.kind === "region_mask" && item.available);
-    if (!$("c-mask").checked || !layer) { await removeVolume("mask"); state.nv && state.nv.drawScene(); return; }
-    const volume = await addVolume("mask", layer, { colormap: "red", opacity: Number($("c-mask-opacity").value), colorbarVisible: false });
+    if (!$("c-mask").checked || !layer) { removeVolume("mask"); state.nv && state.nv.drawScene(); return; }
+    const volume = await addVolume("mask", layer, { colormap: "red", opacity: Number($("c-mask-opacity").value), colorbarVisible: false }, current);
+    if (!volume) return;
     applyWindow(volume, 0.5, 1);
   }
   async function loadHabitat() {
+    const current = startLoad("habitat");
     zoneSelection.setLayer(null);
     const method = $("c-habitat").value;
     const kind = $("c-habitat-grid").value === "source" ? "habitat_mask_source_grid" : "habitat_mask_cropped";
     const layer = state.detail.layers.find((item) => item.kind === kind && item.method === method && item.available);
     clear($("habitat-legend"));
-    if (!method || !layer) { await removeVolume("habitat"); return; }
-    const volume = await addVolume("habitat", layer, { colormap: "gray", opacity: Number($("c-habitat-opacity").value), colorbarVisible: false });
+    if (!method || !layer) { removeVolume("habitat"); return; }
+    const volume = await addVolume("habitat", layer, { colormap: "gray", opacity: Number($("c-habitat-opacity").value), colorbarVisible: false }, current);
+    if (!volume) return;
     const zones = state.detail.habitat_index.filter((row) => row.method === method);
     zoneSelection.setLayer({
       viewer: state.nv, volume, url: layerUrl(layer) + "/zone",
@@ -295,11 +344,14 @@
     legend.append(el("div", { class: "muted", text: state.detail.label_order_note }));
   }
   async function loadFeature(keepWindow) {
+    const current = startLoad("feature");
     const id = $("c-map-feature").value;
     const layer = state.featureLayers.find((item) => item.id === id);
-    if (!$("c-map-modality").value || !layer || !layer.available) { await removeVolume("feature"); updateLayerInfo(); return; }
+    if (!$("c-map-modality").value || !layer || !layer.available) { removeVolume("feature"); updateLayerInfo(); return; }
     const stats = await layerStats(layer);
-    const volume = await addVolume("feature", layer, { colormap: $("c-map-cmap").value || "viridis", opacity: Number($("c-map-opacity").value) });
+    if (!current()) return;
+    const volume = await addVolume("feature", layer, { colormap: $("c-map-cmap").value || "viridis", opacity: Number($("c-map-opacity").value) }, current);
+    if (!volume) return;
     let low = stats.stats.cal_min, high = stats.stats.cal_max;
     if ($("c-map-lock").checked && state.lockedRange) { [low, high] = state.lockedRange; }
     else if (keepWindow && $("c-map-min").value !== "" && $("c-map-max").value !== "") { low = Number($("c-map-min").value); high = Number($("c-map-max").value); }
@@ -335,19 +387,23 @@
 
   // ------------------------------------------------------------------ region view
   async function openRegion(rid, keepTab) {
+    const current = requests.region();
     zoneSelection.setLayer(null);
     state.rid = rid;
     for (const item of document.querySelectorAll("#region-items li")) item.classList.toggle("selected", item.dataset.rid === rid);
     if (!keepTab) { state.pendingRid = null; selectTab("regions"); }
     if (!regionsVisible()) { state.pendingRid = rid; return; }
-    const token = ++state.loadToken;
     let detail;
-    try { detail = await api("/api/region/" + rid); } catch (error) { showError($("region-view"), error); return; }
-    if (token !== state.loadToken) return;
+    try { detail = await api("/api/region/" + rid); } catch (error) { if (current()) closeRegion(error); return; }
+    if (!current()) return;
+    const reopened = $("region-view").hidden;
     state.detail = detail;
     state.statsCache = {};
+    removeVolumes();
     $("region-empty").hidden = true;
     $("region-view").hidden = false;
+    // The canvas has no size while its panel is hidden.
+    if (reopened && state.nv && state.nv.resizeListener) state.nv.resizeListener();
     $("region-title").textContent = regionName(detail) + " (" + detail.region_type + ")";
     const badges = clear($("region-badges"));
     for (const stage of STAGES) badges.append(el("span", { text: " " + STAGE_LABEL[stage] + " " }), statusChip(detail.stages[stage].status, detail.stages[stage].reason));
@@ -368,18 +424,32 @@
     if (Object.keys(detail.feature_maps).length) mapModality.value = Object.keys(detail.feature_maps).sort()[0];
     fillFeatureSelect();
     fillTablesControls();
-    try {
-      ensureViewer();
-      await loadBackground();
-    } catch (error) { $("layer-warnings").append(el("p", { class: "fail-text", text: "Viewer: " + error.message })); }
-    await Promise.all(detail.layers.filter((layer) => layer.available).map((layer) => layerStats(layer).catch(() => null)));
-    if (token !== state.loadToken) return;
+    // The tables follow the title at once, so none describes the previous region while the images load.
     updateLayerInfo();
     renderUnits();
     renderZones();
     loadWholeTable();
     loadHabitatTable();
     document.title = "RadiomicsViz viewer: " + (BLIND ? detail.region : regionName(detail));
+    try {
+      ensureViewer();
+      await loadBackground();
+    } catch (error) {
+      if (!current()) return;
+      $("layer-warnings").append(el("p", { class: "fail-text", text: "Viewer: " + error.message }));
+    }
+    if (!current()) return;
+    await Promise.all(detail.layers.filter((layer) => layer.available).map((layer) => layerStats(layer).catch(() => null)));
+    if (current()) updateLayerInfo();
+  }
+  function closeRegion(error) {
+    // Hide the view instead of emptying it: it holds the canvas and every control the next region needs.
+    state.detail = null;
+    state.featureLayers = [];
+    removeVolumes();
+    $("region-view").hidden = true;
+    showError($("region-empty"), error);
+    $("region-empty").hidden = false;
   }
   function fillFeatureSelect() {
     const modality = $("c-map-modality").value;
@@ -455,7 +525,7 @@
     const shown = new Set(Object.values(state.volumes).filter(Boolean).map((volume) => volume.name));
     const layers = state.detail.layers.concat(state.featureLayers.filter((layer) => state.volumes.feature && layer.name === state.volumes.feature.name));
     for (const layer of layers) {
-      const stats = state.statsCache[state.rid + ":" + layer.id];
+      const stats = state.statsCache[layerKey(layer)];
       const geometry = stats && stats.stats ? stats.stats.geometry : null;
       const counts = stats && stats.stats ? (stats.stats.labels ? Object.entries(stats.stats.labels).map(([label, count]) => label + ": " + count).join(", ") : "finite " + stats.stats.n_finite + ", non-finite " + stats.stats.n_nonfinite) : "";
       table.append(el("tr", null,
@@ -479,17 +549,17 @@
     for (const name of ["fixed_k2", "adaptive_k1to3", "geometric_1mm"]) method.append(option(name));
   }
   async function loadWholeTable() {
-    const token = state.wholeToken = (state.wholeToken || 0) + 1;
+    const current = requests.whole();
     const box = clear($("t-whole"));
     $("t-whole-meta").textContent = "";
     let data;
     try {
-      data = await api("/api/region/" + state.rid + "/features/whole?modality=" + encodeURIComponent($("t-whole-modality").value));
+      data = await api("/api/region/" + state.detail.rid + "/features/whole?modality=" + encodeURIComponent($("t-whole-modality").value));
     } catch (error) {
-      if (token === state.wholeToken) { state.wholeData = null; showError(box, error); }
+      if (current()) { state.wholeData = null; showError(box, error); }
       return;
     }
-    if (token !== state.wholeToken) return;
+    if (!current()) return;
     state.wholeData = data;
     renderWholeTable();
   }
@@ -526,16 +596,16 @@
   $("t-whole-modality").addEventListener("change", loadWholeTable);
   $("t-whole-search").addEventListener("input", debounce(renderWholeTable, 200));
   async function loadHabitatTable() {
-    const token = state.habitatToken = (state.habitatToken || 0) + 1;
+    const current = requests.habitatTable();
     const box = clear($("t-hab"));
     let data;
     try {
-      data = await api("/api/region/" + state.rid + "/features/habitat?method=" + encodeURIComponent($("t-hab-method").value) + "&modality=" + encodeURIComponent($("t-hab-modality").value));
+      data = await api("/api/region/" + state.detail.rid + "/features/habitat?method=" + encodeURIComponent($("t-hab-method").value) + "&modality=" + encodeURIComponent($("t-hab-modality").value));
     } catch (error) {
-      if (token === state.habitatToken) { state.habitatData = null; $("t-hab-meta").textContent = ""; showError(box, error); }
+      if (current()) { state.habitatData = null; $("t-hab-meta").textContent = ""; showError(box, error); }
       return;
     }
-    if (token !== state.habitatToken) return;
+    if (!current()) return;
     state.habitatData = data;
     $("t-hab-meta").textContent = "Stage habitat-features, variant " + data.variant + ", method " + data.method + ", modality " + data.modality + ". " + data.legacy_note;
     for (const id of ["t-hab-a", "t-hab-b"]) {
@@ -610,18 +680,21 @@
     } else {
       material.append(el("tr", null, el("td", { text: "Masks were supplied as separate files; no materialization record." })));
     }
+    requests.verify();
     clear($("verify-result"));
   }
   $("verify").addEventListener("click", async () => {
+    const current = requests.verify();
     const box = clear($("verify-result"));
     box.append(el("p", { class: "muted", text: "Verifying..." }));
     try {
-      const result = await api("/api/region/" + state.rid + "/verify", { method: "POST" });
+      const result = await api("/api/region/" + state.detail.rid + "/verify", { method: "POST" });
+      if (!current()) return;
       clear(box).append(el("p", { class: result.failed ? "fail-text" : "", text: result.checked + " files checked, " + result.failed + " did not match. " + result.method }));
       const table = el("table", { class: "grid" }, el("tr", null, ...["Stage", "Modality", "Method", "File", "Matches"].map((text) => el("th", { text }))));
       for (const item of result.results) table.append(el("tr", null, ...[STAGE_LABEL[item.stage] || item.stage, item.modality || "", item.method || "", item.file, item.verified ? "yes" : "NO"].map((text) => el("td", { text }))));
       box.append(table);
-    } catch (error) { showError(box, error); }
+    } catch (error) { if (current()) showError(box, error); }
   });
 
   // ------------------------------------------------------------------ cohort
@@ -658,27 +731,33 @@
     for (const name of ["peripheral_habitat", "central_habitat", "intermediate_habitat_1", "whole_lesion", "geometric_shell", "geometric_core"]) zone.append(option(name));
   }
   $("k-go").addEventListener("click", async () => {
+    const current = requests.distribution();
     const params = new URLSearchParams({ stage: $("k-stage").value, modality: $("k-modality").value, feature: $("k-feature").value.trim() });
     if ($("k-stage").value === "habitat_features") { params.set("method", $("k-method").value); params.set("zone", $("k-zone").value); }
     if (state.rid) params.set("rid", state.rid);
     try {
       const data = await api("/api/cohort/distribution?" + params.toString());
+      if (!current()) return;
       drawHistogram($("k-hist"), data, data.feature);
       const summary = data.summary ? "median " + fmt(data.summary.median) + ", IQR " + fmt(data.summary.q25) + " to " + fmt(data.summary.q75) + ", range " + fmt(data.summary.min) + " to " + fmt(data.summary.max) : "no finite values";
       $("k-meta").textContent = "Stage " + STAGE_LABEL[data.stage] + ", variant " + data.variant + ", modality " + data.modality + ": n=" + data.n + ", non-finite " + data.n_nonfinite +
         ", " + summary + (data.selected_percentile === null ? "" : ". Selected region percentile rank " + fmt(data.selected_percentile)) + ". Viewer-derived.";
-    } catch (error) { $("k-meta").textContent = "Could not load: " + error.message; }
+    } catch (error) { if (current()) $("k-meta").textContent = "Could not load: " + error.message; }
   });
   $("k-feature").addEventListener("focus", async () => {
     if ($("k-features").children.length || !state.rid) return;
+    const current = requests.featureNames();
     try {
       const data = await api("/api/region/" + state.rid + "/features/whole");
+      if (!current()) return;
       for (const groups of Object.values(data.features)) for (const entries of Object.values(groups)) for (const entry of entries) $("k-features").append(option(entry.name));
     } catch (error) { /* the list stays empty; typing a column name still works */ }
   });
   async function loadCohortRegions() {
+    const current = requests.cohort();
     try {
       const data = await api("/api/cohort/regions");
+      if (!current()) return;
       drawHistogram($("k-sizes"), data.region_voxels, "region voxels");
       $("k-sizes-meta").textContent = "Region voxel counts from the manifest checks (n=" + data.region_voxels.n + "). Viewer-derived histogram.";
       const table = clear($("k-zones"));
@@ -687,16 +766,18 @@
         table.append(el("tr", null, el("td", { text: key }), el("td", { text: value.n }), el("td", { text: value.summary ? fmt(value.summary.median) : "" }),
           el("td", { text: value.summary ? fmt(value.summary.min) + " to " + fmt(value.summary.max) : "" })));
       }
-    } catch (error) { $("k-sizes-meta").textContent = "Could not load: " + error.message; }
+    } catch (error) { if (current()) $("k-sizes-meta").textContent = "Could not load: " + error.message; }
   }
 
   // ------------------------------------------------------------------ QC and provenance
   async function loadQc() {
+    const current = requests.qc();
     const params = new URLSearchParams();
     if ($("q-stage").value) params.set("stage", $("q-stage").value);
     if ($("q-status").value) params.set("status", $("q-status").value);
     try {
       const data = await api("/api/qc?" + params.toString());
+      if (!current()) return;
       $("q-count").textContent = data.total + " rows";
       const table = clear($("q-table"));
       table.append(el("tr", null, ...["Stage", "Kind", "Status", "Code", "Region", "Modality", "Method", "Measured", "Threshold", "Message"].map((text) => el("th", { text }))));
@@ -705,7 +786,10 @@
         table.append(el("tr", null, el("td", { text: STAGE_LABEL[row.stage] || row.stage }), el("td", { text: row.kind }), el("td", { text: row.status }), el("td", { text: row.code }),
           el("td", null, link), el("td", { text: row.modality }), el("td", { text: row.method }), el("td", { text: row.measured_value }), el("td", { text: row.threshold }), el("td", { text: row.message })));
       }
-    } catch (error) { showError($("q-table"), error); }
+    } catch (error) {
+      if (!current()) return;
+      showError($("q-table"), error);
+    }
     renderSoftware();
     loadDownloads();
   }
@@ -726,27 +810,33 @@
     const box = clear($("q-summary-buttons"));
     for (const stage of STAGES) {
       box.append(el("button", { type: "button", text: STAGE_LABEL[stage], onclick: async () => {
+        const current = requests.summary();
         $("q-summary").textContent = "Reading saved report...";
         try {
           const data = await api("/api/summary/" + stage);
+          if (!current()) return;
           $("q-summary").textContent = data.available ? data.note + "\n\n" + data.markdown : "No summary: " + data.message;
-        } catch (error) { $("q-summary").textContent = "Could not load: " + error.message; }
+        } catch (error) { if (current()) $("q-summary").textContent = "Could not load: " + error.message; }
       } }));
     }
     const stages = $("q-stage");
     if (stages.options.length === 1) for (const stage of ["manifest"].concat(STAGES)) stages.append(option(stage, STAGE_LABEL[stage] || stage));
   }
   async function loadDownloads() {
+    const current = requests.downloads();
     const list = clear($("q-downloads"));
     try {
       const data = await api("/api/downloads");
+      if (!current()) return;
       if (data.blind) { list.append(el("li", { text: data.note })); return; }
       for (const file of data.files) list.append(el("li", null, el("a", { href: "/api/download/" + file.id, text: file.relative_path }), " (" + file.size_bytes + " bytes)"));
-    } catch (error) { showError(list, error); }
+    } catch (error) { if (current()) showError(list, error); }
   }
 
   // ------------------------------------------------------------------ keyboard
   document.addEventListener("keydown", (event) => {
+    // Leave Ctrl+P and other browser shortcuts alone.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target && /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
     const rows = state.regions; const index = rows.findIndex((row) => row.rid === state.rid);
     if ((event.key === "j" || event.key === "k") && rows.length) {
@@ -757,7 +847,7 @@
       const next = event.key === "n" ? Math.min(state.featureLayers.length - 1, current + 1) : Math.max(0, current - 1);
       select.value = state.featureLayers[next].id; loadFeature();
     } else if (event.key === "o") {
-      if (state.volumes.feature) { removeVolume("feature").then(() => state.nv.drawScene()); } else { loadFeature(); }
+      if (state.volumes.feature) { requests.feature(); removeVolume("feature"); state.nv.drawScene(); } else { loadFeature(); }
     } else if (event.key === "r") { resetView(); }
   });
 
