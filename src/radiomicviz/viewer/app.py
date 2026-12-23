@@ -91,6 +91,11 @@ def build_app(
     token = access_token or secrets.token_urlsafe(32)
     cookie_name = "radiomicviz_" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:12]
     hosts = {host.strip("[]").casefold() for host in (*LOOPBACK_HOSTS, *allowed_hosts) if host}
+
+    def same_token(supplied: str) -> bool:
+        # compare_digest() raises for text outside ASCII, and a browser can send any text.
+        return hmac.compare_digest(supplied.encode("utf-8", "surrogatepass"), token.encode("utf-8"))
+
     cohort_cache: dict[tuple, Any] = {}
     cohort_lock = threading.Lock()
 
@@ -177,7 +182,7 @@ def build_app(
         if request.endpoint == "index" and request.args.get("token"):
             return None
         supplied = request.cookies.get(cookie_name, "")
-        if not supplied or not hmac.compare_digest(supplied, token):
+        if not supplied or not same_token(supplied):
             if request.path.startswith("/api/"):
                 return _json_error(404, "not_found", "not found")
             abort(404)
@@ -235,7 +240,7 @@ def build_app(
     def index():
         supplied = request.args.get("token")
         if supplied is not None:
-            if not hmac.compare_digest(supplied, token):
+            if not same_token(supplied):
                 abort(404)
             response = redirect("/", code=303)
             response.set_cookie(cookie_name, token, httponly=True, samesite="Strict", path="/")

@@ -29,6 +29,7 @@
   let backgroundReady = false, displayedNavigation, positionNotice = "";
   // The map being loaded. Mask, frame and other changes made meanwhile must keep it.
   let pendingMap = null;
+  const layerPanels = new Map();
 
   async function request(url, options) {
     const response = await viewerFetch(url, options);
@@ -43,12 +44,13 @@
   function describe(layer) {
     if (!layer.affine) return layer.title;
     const [r, a, s] = layer.affine;
-    const fmt = value => Number(value.toFixed(4));
-    const spacing = r.slice(0, 3).map((_, i) => fmt(Math.hypot(r[i], a[i], s[i])));
+    const fmt = value => Number(value.toFixed(6));
+    // Divide by the exact spacing. A rounded one makes an aligned image look tilted.
+    const spacing = r.slice(0, 3).map((_, i) => Math.hypot(r[i], a[i], s[i]));
     const direction = layer.affine.map(row => row.slice(0, 3).map((n, i) => fmt(n / spacing[i])).join(" "));
     return layer.title + " · " + layer.size.join(" × ") + " · " + layer.units
       + "\nOrigin RAS " + [r[3], a[3], s[3]].map(fmt).join(", ")
-      + "\nSpacing " + spacing.join(", ") + "\nOrientation\n" + direction.join("\n");
+      + "\nSpacing " + spacing.map(fmt).join(", ") + "\nOrientation\n" + direction.join("\n");
   }
 
   async function fileList(ids = []) {
@@ -75,10 +77,10 @@
 
   function enableOverlays() {
     const alternate = state.files.some(file => file.kind === "image" && file.id !== state.background);
-    background.disabled = !backgroundReady && !alternate;
+    setControlAvailable(background, backgroundReady || alternate);
     map.disabled = !backgroundReady;
     for (const control of document.querySelectorAll("[data-overlay], [data-ready]")) {
-      control.disabled = !backgroundReady;
+      setControlAvailable(control, backgroundReady);
     }
   }
 
@@ -118,7 +120,10 @@
 
   function listing() {
     const files = state.files;
-    background.replaceChildren(new Option("None", ""), ...files.filter(file => file.kind === "image")
+    // A workspace always keeps a background once it has one. Clear workspace removes it.
+    const none = new Option("None", "");
+    none.disabled = none.hidden = Boolean(state.background);
+    background.replaceChildren(none, ...files.filter(file => file.kind === "image")
       .map(file => new Option(file.title, file.id)));
     background.value = state.background || "";
     listMaps();
@@ -167,50 +172,37 @@
     return button;
   }
 
-  function renderPanel(base, layer, item, allowsPair, issue) {
-    const panel = document.createElement("fieldset");
-    panel.dataset.layer = layer.id;
+  function arrange(parent, nodes) {
+    // Leave the elements that stay in place: moving one drops its focus and ends a drag.
+    for (const child of [...parent.children]) if (!nodes.includes(child)) child.remove();
+    nodes.forEach((node, index) => {
+      if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null);
+    });
+  }
+
+  function createPanel(id) {
+    // One panel per layer, kept for as long as the layer is listed.
+    const style = styleFor(id);
+    const node = document.createElement("fieldset");
+    node.dataset.layer = id;
     const title = document.createElement("legend");
-    title.textContent = layer.title;
-    panel.append(title);
     const details = document.createElement("details");
     const summary = document.createElement("summary");
     summary.textContent = "Spatial geometry information";
     const geometry = document.createElement("pre");
-    geometry.textContent = describe(base) + "\n\n" + describe(layer) + gridDetails(layer);
     details.append(summary, geometry);
-    panel.append(details);
     const relationship = document.createElement("p");
     relationship.className = "manual-relationship";
-    if (issue || (layer.error && solo !== layer.id)) {
-      relationship.textContent = "Overlay unavailable — " + (issue || layer.error);
-    } else if (solo === layer.id) {
-      relationship.textContent = "Inspecting independently";
-    } else if (allowsPair && layer.sequence && !layer.same_order) {
-      relationship.textContent = layer.can_pair ? "Confirm same-order frame correspondence before displaying."
-        : "No matching frame correspondence. Inspect this sequence independently.";
-    }
-    if (relationship.textContent) panel.append(relationship);
-    const warning = allowsPair && !layer.error && gridWarning(layer, item?.classification);
-    if (warning) {
-      const notice = document.createElement("p");
-      notice.className = "layer-warning";
-      notice.setAttribute("role", "status");
-      notice.textContent = warning;
-      panel.append(notice);
-    }
-    if (allowsPair && !layer.error && layer.sequence && layer.can_pair && !layer.same_order) {
-      panel.append(makeButton("Confirm same-order frames", () => confirmOrder(layer), "data-confirm-order"));
-    }
-    if (layer.sequence) {
-      const button = makeButton(solo === layer.id ? "Return to background" : "Inspect independently", () => {
-        solo = solo === layer.id ? null : layer.id;
-        update();
-      });
-      panel.append(button);
-    }
-    if (!item) return panel;
-    const style = styleFor(layer.id);
+    const warning = document.createElement("p");
+    warning.className = "layer-warning";
+    warning.setAttribute("role", "status");
+    let layer, item, config, updateColors;
+    const confirm = makeButton("Confirm same-order frames", () => confirmOrder(layer), "data-confirm-order");
+    const inspect = makeButton("", () => {
+      solo = solo === id ? null : id;
+      update();
+    });
+
     const controls = document.createElement("div");
     controls.className = "manual-style";
     const visibility = document.createElement("label");
@@ -222,7 +214,6 @@
     const opacity = document.createElement("label");
     const range = document.createElement("input");
     Object.assign(range, {type: "range", min: "0", max: "1", step: "0.05", value: String(style.opacity)});
-    range.setAttribute("aria-label", layer.title + " opacity");
     const amount = document.createElement("output");
     const opacityRow = document.createElement("span");
     opacityRow.className = "results-range";
@@ -230,19 +221,12 @@
     opacity.append(document.createTextNode("Opacity"), opacityRow);
     const color = document.createElement("div"), legend = document.createElement("div");
     legend.className = "label-legend";
-    const ordinal = state.files.filter(file => file.kind === "labels").findIndex(file => file.id === layer.id);
-    const config = colorChoices(nv, item, Math.max(0, ordinal));
-    const selected = config.choices.some(choice => choice.id === style.color) ? style.color : config.fallback;
+    controls.append(visibility, opacity, color, legend);
+
     function apply(value) {
       const rgb = applyColor(item, config, value);
       if (rgb) labelLegend(legend, item, rgb);
     }
-    colorMenu(color, layer.title, config, selected, value => {
-      style.color = value;
-      apply(value);
-      save();
-      nv.updateGLVolume();
-    });
     function applyOpacity() {
       item.volume.opacity = style.visible ? style.opacity : 0;
       amount.value = style.opacity.toFixed(2);
@@ -263,11 +247,63 @@
       updateOpacity();
     });
     range.addEventListener("change", save);
-    apply(selected);
-    applyOpacity();
-    controls.append(visibility, opacity, color, legend);
-    panel.append(controls);
-    return panel;
+
+    function show(base, shownLayer, shownItem, allowsPair, issue) {
+      layer = shownLayer;
+      const rows = [title, details];
+      title.textContent = layer.title;
+      geometry.textContent = describe(base) + "\n\n" + describe(layer) + gridDetails(layer);
+      relationship.textContent = issue || (layer.error && solo !== id)
+        ? "Overlay unavailable — " + (issue || layer.error)
+        : solo === id ? "Inspecting independently"
+          : allowsPair && layer.sequence && !layer.same_order
+            ? layer.can_pair ? "Confirm same-order frame correspondence before displaying."
+              : "No matching frame correspondence. Inspect this sequence independently."
+            : "";
+      if (relationship.textContent) rows.push(relationship);
+      const text = allowsPair && !layer.error && gridWarning(layer, shownItem?.classification) || "";
+      if (warning.textContent !== text) warning.textContent = text;
+      if (text) rows.push(warning);
+      const canConfirm = allowsPair && !layer.error && layer.sequence && layer.can_pair && !layer.same_order;
+      const confirmed = !canConfirm && document.activeElement === confirm;
+      if (canConfirm) rows.push(confirm);
+      inspect.textContent = solo === id ? "Return to background" : "Inspect independently";
+      if (layer.sequence) rows.push(inspect);
+      if (shownItem) {
+        item = shownItem;
+        const ordinal = state.files.filter(file => file.kind === "labels").findIndex(file => file.id === id);
+        config = colorChoices(nv, item, Math.max(0, ordinal));
+        const selected = config.choices.some(choice => choice.id === style.color) ? style.color : config.fallback;
+        range.setAttribute("aria-label", layer.title + " opacity");
+        if (updateColors) updateColors(config, selected, layer.title);
+        else {
+          updateColors = colorMenu(color, layer.title, config, selected, value => {
+            style.color = value;
+            apply(value);
+            save();
+            nv.updateGLVolume();
+          });
+        }
+        apply(selected);
+        applyOpacity();
+        rows.push(controls);
+      }
+      arrange(node, rows);
+      if (confirmed) inspect.focus({preventScroll: true});
+    }
+    return {node, show};
+  }
+
+  function showPanels(rows) {
+    const ids = rows.map(([, layer]) => layer.id);
+    for (const id of layerPanels.keys()) if (!ids.includes(id)) layerPanels.delete(id);
+    arrange(panels, rows.map(row => {
+      const id = row[1].id;
+      if (!layerPanels.has(id)) layerPanels.set(id, createPanel(id));
+      const panel = layerPanels.get(id);
+      panel.show(...row);
+      return panel.node;
+    }));
   }
 
   function restoreNavigation() {
@@ -312,7 +348,7 @@
       const drawn = [await render.load(driver, chooseURL(driver, frame, Boolean(independent)), false)];
       if (!render.current()) return;
       const next = new Map();
-      const nodes = [];
+      const rows = [];
       let mapOverlay;
       for (const layer of selected) {
         let item, issue;
@@ -341,7 +377,7 @@
           if (displayedNavigation && displayedNavigation.layer.id !== driver.id) restoreNavigation();
           return await update();
         }
-        nodes.push(renderPanel(base, layer, item, !independent, issue));
+        rows.push([base, layer, item, !independent, issue]);
       }
       // Keep control order independent of the compositing stack.
       if (mapOverlay) drawn.push(mapOverlay);
@@ -359,7 +395,7 @@
       visible = next;
       displayedMap = drawn.find(layer => layer.kind === "map");
       listMaps();
-      panels.replaceChildren(...nodes);
+      showPanels(rows);
       const earlierNotice = positionNotice;
       positionNotice = "";
       if (render.commit(drawn)) {

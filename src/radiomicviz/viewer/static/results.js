@@ -330,6 +330,7 @@
 
   async function update(change) {
     const controls = [regions, images, overlays, rois, independent, refresh, get("frame-index")];
+    const restoreFocus = keepFocus();
     for (const control of controls) control.disabled = true;
     picker.setLayer(null);
     clearReport();
@@ -369,6 +370,7 @@
       setViewerLoading(false);
     } finally {
       for (const control of controls) control.disabled = false;
+      restoreFocus();
     }
   }
 
@@ -409,6 +411,7 @@
       status.textContent = "Choose an image and enter its absolute file path.";
       return;
     }
+    const restoreFocus = keepFocus();
     button.disabled = true;
     status.textContent = "Verifying source…";
     try {
@@ -429,6 +432,7 @@
       if (region?.id === rid) status.textContent = error.message;
     } finally {
       button.disabled = false;
+      restoreFocus();
     }
   });
   try {

@@ -31,6 +31,8 @@
     if (pending) return;
     menu.open = false;
     pending = true;
+    const restoreFocus = keepFocus();
+    setViewerDialogOpen(true);
     summary.setAttribute("aria-disabled", "true");
     setViewerNotice(status, ["clear", "background"].includes(role) ? "" : "Select a file/folder in file explorer");
     try {
@@ -61,6 +63,8 @@
     } catch (error) {
       setViewerNotice(status, error.message, "error");
     } finally {
+      setViewerDialogOpen(false);
+      restoreFocus();
       document.dispatchEvent(new Event("viewer-dialog-finished"));
       pending = false;
       summary.removeAttribute("aria-disabled");

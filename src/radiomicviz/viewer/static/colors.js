@@ -203,7 +203,6 @@ function colorMenu(host, title, config, selected, choose) {
   list.id = "layer-colors-" + ++nextColorMenu;
   list.setAttribute("popover", "auto");
   list.setAttribute("role", "group");
-  list.setAttribute("aria-label", title + " colors");
   trigger.setAttribute("popovertarget", list.id);
 
   function show(value) {
@@ -212,30 +211,44 @@ function colorMenu(host, title, config, selected, choose) {
     trigger.setAttribute("aria-label", title + " color: " + option.name);
     for (const button of list.children) button.setAttribute("aria-pressed", String(button.value === value));
   }
-  for (const option of config.choices) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.value = option.id;
-    button.append(paintPreview(option), document.createTextNode(option.name));
-    button.addEventListener("click", () => {
-      choose(option.id);
-      show(option.id);
-      list.hidePopover();
-      trigger.focus();
-    });
-    list.append(button);
+  function listChoices() {
+    const focused = list.contains(document.activeElement) ? document.activeElement.value : null;
+    list.replaceChildren(...config.choices.map(option => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.value = option.id;
+      button.append(paintPreview(option), document.createTextNode(option.name));
+      button.addEventListener("click", () => {
+        choose(option.id);
+        show(option.id);
+        list.hidePopover();
+        trigger.focus();
+      });
+      return button;
+    }));
+    if (focused !== null) [...list.children].find(button => button.value === focused)?.focus();
   }
+  const notice = document.createElement("p");
+  notice.className = "color-notice";
+  notice.setAttribute("role", "status");
   menu.append(trigger, list);
   bindViewerPopup(trigger, list, () => list.querySelector('[aria-pressed="true"]'));
-  show(selected);
   host.replaceChildren(menu);
-  if (config.notice) {
-    const notice = document.createElement("p");
-    notice.className = "color-notice";
-    notice.setAttribute("role", "status");
-    notice.textContent = config.notice;
-    host.append(notice);
+
+  // The same menu serves every frame, so a new volume does not close it or move the focus.
+  function update(next, value, name = title) {
+    title = name;
+    list.setAttribute("aria-label", title + " colors");
+    const changed = JSON.stringify(next.choices) !== JSON.stringify(config.choices);
+    config = next;
+    if (changed || !list.children.length) listChoices();
+    show(value);
+    notice.textContent = config.notice || "";
+    if (config.notice) host.append(notice);
+    else notice.remove();
   }
+  update(config, selected);
+  return update;
 }
 
 function applyColor(item, config, value) {

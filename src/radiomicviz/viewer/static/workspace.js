@@ -207,6 +207,40 @@ const viewerNotices = (() => {
   return {update};
 })();
 
+// Controls that open a file dialog. They are disabled while one is open, because the server shows one at a time.
+const viewerPickers = "[data-pick], #manual-background, #manual-map-add, #manual-map-shortcut";
+let viewerDialogOpen = false;
+
+function setControlAvailable(control, available) {
+  if (control.matches(viewerPickers)) {
+    control.dataset.available = String(available);
+    available &&= !viewerDialogOpen;
+  }
+  control.disabled = !available;
+}
+
+function setViewerDialogOpen(open) {
+  viewerDialogOpen = open;
+  for (const control of document.querySelectorAll(viewerPickers)) {
+    if (open) control.dataset.available = String(!control.disabled);
+    control.disabled = open || control.dataset.available === "false";
+  }
+}
+
+let keptFocus;
+
+function keepFocus() {
+  // Disabling a control drops its focus. Give it back unless the user has moved on,
+  // also to a control that is disabled in turn: then only that one gets the focus back.
+  const focused = document.activeElement;
+  if (focused && focused !== document.body) keptFocus = focused;
+  return () => {
+    if (focused === keptFocus && focused?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+      focused.focus({preventScroll: true});
+    }
+  };
+}
+
 function setViewerNotice(element, text, severity = "info") {
   element.textContent = text;
   element.title = text;
