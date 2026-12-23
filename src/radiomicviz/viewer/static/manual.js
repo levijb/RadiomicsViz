@@ -398,17 +398,9 @@
       showPanels(rows);
       const earlierNotice = positionNotice;
       positionNotice = "";
-      if (render.commit(drawn)) {
+      if (render.commit(drawn, world)) {
         backgroundReady = true;
         enableOverlays();
-        if (world) {
-          const fraction = nv.mm2frac(world, 0, true);
-          if (insideVolume(fraction)) {
-            nv.scene.crosshairPos = fraction;
-            nv.drawScene();
-            nv.createOnLocationChange();
-          } else positionNotice = crosshairMoved(world, base.title);
-        }
         if (positionNotice) setViewerNotice(message, positionNotice, "warning");
         else if (earlierNotice && message.textContent === earlierNotice) setViewerNotice(message, "");
         displayedNavigation = {layer: driver, frame};

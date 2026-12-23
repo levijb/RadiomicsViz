@@ -80,8 +80,8 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       status.textContent = "Enter all three coordinates in mm. Use 0 for an axis you haven't changed.";
       return;
     }
-    const location = nv.mm2frac(coordinates.map(input => input.valueAsNumber), 0, true);
-    if (!insideVolume(location)) {
+    const location = positionInVolume(nv.mm2frac(coordinates.map(input => input.valueAsNumber), 0, true));
+    if (!location) {
       status.textContent = "That RAS location is outside the displayed volume.";
       return;
     }
@@ -130,8 +130,11 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
   };
 }
 
-function insideVolume(fraction) {
-  return Array.from(fraction).slice(0, 3).every(value => value >= 0 && value <= 1);
+function positionInVolume(fraction) {
+  // Rounding can put a position on the image's edge just outside it.
+  const position = Array.from(fraction).slice(0, 3);
+  const inside = position.every(value => value > -1e-4 && value < 1 + 1e-4);
+  return inside ? position.map(value => Math.min(1, Math.max(0, value))) : null;
 }
 
 function voxelInLayer(volume, voxel) {
@@ -262,15 +265,10 @@ function createFrameRenderer(nv, displayed, readout,
           for (const layer of layers.slice(nv.volumes.length)) nv.addVolume(layer.volume);
           const kept = savedWorld ? {...shown, world: savedWorld} : position;
           if (volume && kept?.scope === scope) {
-            const fraction = Array.from(nv.mm2frac(kept.world, 0, true)).slice(0, 3);
             const otherSpace = kept.space !== shown.space;
-            // Allow for rounding at the image's edge, where the position came from the same grid.
-            if (!otherSpace && fraction.every(value => value > -1e-4 && value < 1 + 1e-4)) {
-              nv.scene.crosshairPos = fraction.map(value => Math.min(1, Math.max(0, value)));
-            } else {
-              nv.scene.crosshairPos = [0.5, 0.5, 0.5];
-              positionLost?.(crosshairMoved(kept.world, layers[0].name, otherSpace));
-            }
+            const location = otherSpace ? null : positionInVolume(nv.mm2frac(kept.world, 0, true));
+            nv.scene.crosshairPos = location || [0.5, 0.5, 0.5];
+            if (!location) positionLost?.(crosshairMoved(kept.world, layers[0].name, otherSpace));
           }
           nv.drawScene();
           if (layers.length) nv.createOnLocationChange();

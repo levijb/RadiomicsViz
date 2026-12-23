@@ -208,6 +208,30 @@ def scaled_labels(browser, work, exe, base):
     print("Scaled .nii and .nii.gz rejected 16,777,217 before serving, preserved exact IDs through both signed bounds, and retained continuous map values.")
 
 
+def image_edges(browser, work, python):
+    """Rounding puts a position on the image's edge just outside it. The edge still belongs to the image."""
+    affine = np.diag([0.9, 0.9, 0.9, 1])
+    affine[:3, 3] = -10.43
+    path = work / "loose/Edges.nii"
+    image = nib.Nifti1Image(np.indices(SHAPE).sum(axis=0).astype(np.int16), affine)
+    image.header.set_xyzt_units("mm")
+    nib.save(image, path)
+    choices = work / "edge-choices.json"
+    choices.write_text(json.dumps({"image": [[path]]}, default=str), encoding="utf-8")
+    with viewer_process([python, "-I", "-c", PICKER_DRIVER, choices, work / "edge-calls"], work) as url:
+        with page_at(browser, url) as page:
+            pick(page, "Open background image…")
+            ready(page, path.name)
+            for world in ((-10.88, 0.37, 0.37), (0.37, 0.37, -10.88), (0.37, 11.62, 0.37)):
+                go(page, world)
+                page.reload()
+                ready(page, path.name)
+                expect(page.locator("#readout")).to_contain_text(
+                    "Position (RAS mm)  " + ", ".join(f"{value:g}" for value in world))
+                expect(page.locator("#manual-message")).to_be_empty()
+    print("Go to RAS accepted three faces of the image, and a reload kept the crosshair on each.")
+
+
 def main(exe, python):
     with tempfile.TemporaryDirectory(prefix="rvz-review-accuracy-") as tmp, sync_playwright() as pw:
         work = Path(tmp)
@@ -235,6 +259,7 @@ def main(exe, python):
                     page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 2")
 
                 check_crops(page, segmentation, scalar, select_direct, direct=True)
+        image_edges(browser, work, python)
         indexed_crops(browser, work, exe)
         scaled_labels(browser, work, exe, base)
         browser.close()
