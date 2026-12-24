@@ -27,7 +27,7 @@ import numpy as np
 
 from radiomicviz.viewer._privacy import identifier_scrubber, path_scrubber
 from radiomicviz.viewer._tables import RowLookupError, TableStore, distribution, feature_parts, group_row, percentile_ranks
-from radiomicviz.viewer._volumes import VolumeError, VolumeStore, is_nifti
+from radiomicviz.viewer._volumes import VolumeError, VolumeStore, is_nifti, volume_response
 from radiomicviz.viewer.zones import ZONE_KEY, ZoneBinding, ZoneScope
 
 CSP = (
@@ -621,9 +621,7 @@ def build_app(
         layer = layer_or_404(region, lid)
         mask = layer["kind"] in {"region_mask", "habitat_mask_cropped", "habitat_mask_source_grid"}
         kind, payload, _geometry = volumes.layer(layer["path"], mask=mask)
-        if kind == "file":
-            return send_file(payload, mimetype="application/octet-stream", conditional=False, max_age=0)
-        return Response(payload, mimetype="application/octet-stream")
+        return volume_response(kind, payload)
 
     @app.get("/api/region/<rid>/layer/<lid>/display")
     def api_layer_display(rid: str, lid: str):

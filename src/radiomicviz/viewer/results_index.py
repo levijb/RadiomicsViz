@@ -11,12 +11,12 @@ from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-from flask import Response, jsonify, request, send_file
+from flask import jsonify, request
 
 from ._frames import FrameStore, frame_metadata, frame_number
 from ._privacy import identifier_scrubber, path_scrubber
 from ._tables import RowLookupError
-from ._volumes import VolumeError
+from ._volumes import VolumeError, volume_response
 from .catalog import CatalogError, stable_id
 from .inputs import _inspect_source, overlaps
 from .zones import ZONE_KEY, ZoneBinding, ZoneScope
@@ -554,9 +554,7 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
         kind, payload, _ = volumes.layer(path, expected_geometry=grid.geometry, label_map=artifact.role == "labels",
                                          mask=artifact.role == "mask", generation=requested_generation)
         validate()
-        return send_file(payload, mimetype="application/octet-stream", conditional=False) if kind == "file" else (
-            Response(payload, mimetype="application/octet-stream")
-        )
+        return volume_response(kind, payload)
 
     @app.post("/api/results/<rid>/layer/<lid>/reconnect")
     def reconnect(rid, lid):

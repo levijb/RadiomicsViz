@@ -3,6 +3,8 @@
 import csv
 from pathlib import PurePosixPath, PureWindowsPath
 
+import nibabel as nib
+import numpy as np
 import pytest
 
 pytest.importorskip("flask")
@@ -10,6 +12,7 @@ pytest.importorskip("flask")
 from acceptance import fixtures as support  # noqa: E402
 from radiomicviz.viewer import create_app  # noqa: E402
 from radiomicviz.viewer._privacy import identifier_scrubber, path_scrubber  # noqa: E402
+from radiomicviz.viewer.app import build_app  # noqa: E402
 
 NAMED = {"a": ("sub-001", "ses-01", "lesion_001"), "b": ("sub-001", "ses-02", "lesion_001"),
          "c": ("sub-0012", "ses-01", "liver")}
@@ -66,6 +69,17 @@ POSIX = [(PurePosixPath("/work/My Study/out"), "<out>"), (PurePosixPath("/data")
 ])
 def test_machine_paths_are_hidden(roots, text, expected):
     assert path_scrubber(roots)(text) == expected
+
+
+def test_a_volume_does_not_name_its_file(tmp_path):
+    path = tmp_path / "sub-777_T1w.nii.gz"
+    nib.save(nib.Nifti1Image(np.ones((4, 4, 4), np.float32), np.eye(4)), path)
+    client = build_app(None, image=path, blind=True, access_token="test-token").test_client()
+    client.get("/?token=test-token")
+    layer, = client.get("/api/files").get_json()
+    with client.get(f"/api/files/{layer['id']}?revision={layer['revision']}") as response:
+        assert response.data == path.read_bytes()
+        assert layer["title"] == "image 1" and "sub-777" not in str(response.headers)
 
 
 def test_blind_mode_with_numbered_subjects(tmp_path):

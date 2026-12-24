@@ -383,6 +383,10 @@ def test_blind_mode_hides_identifiers_and_disables_downloads(tree):
     rid = client.get("/api/regions").get_json()["regions"][0]["rid"]
     texts += [client.get(f"/api/region/{rid}").get_data(as_text=True),
               client.get(f"/api/region/{rid}/features/whole?modality=T1").get_data(as_text=True)]
+    for layer in client.get(f"/api/region/{rid}").get_json()["layers"]:
+        with client.get(f"/api/region/{rid}/layer/{layer['id']}") as response:
+            assert response.status_code == 200
+            texts.append(str(response.headers))
     for text in texts:
         for secret in ("sub-001", "sub-002", "lesion_001", str(output_root), str(data_root)):
             assert secret not in text

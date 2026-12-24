@@ -9,11 +9,11 @@ from itertools import product
 from pathlib import Path
 
 import numpy as np
-from flask import Response, abort, jsonify, request, send_file, session
+from flask import Response, abort, jsonify, request, session
 
 from ._frames import (FrameSeries, FrameStore, frame_metadata, frame_number, nifti_affine, nifti_header,
                       nifti_transform)
-from ._volumes import Geometry, VolumeError, is_nifti, ras_affine, read_geometry, signature
+from ._volumes import Geometry, VolumeError, is_nifti, ras_affine, read_geometry, signature, volume_response
 
 
 @dataclass(frozen=True)
@@ -284,6 +284,4 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
         kind, payload, _ = volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels",
                                          mask=layer.kind == "mask")
         validate()
-        if kind == "file":
-            return send_file(payload, mimetype="application/octet-stream", conditional=False, max_age=0)
-        return Response(payload, mimetype="application/octet-stream")
+        return volume_response(kind, payload)

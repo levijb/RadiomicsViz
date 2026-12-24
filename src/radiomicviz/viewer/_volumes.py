@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from flask import Response, send_file
 
 LOWER_PERCENTILE = 2.0
 UPPER_PERCENTILE = 98.0
@@ -379,6 +380,14 @@ def signature(path: Path) -> tuple[str, int, int]:
 def _require_geometry(actual: Geometry, expected: Geometry | None) -> None:
     if expected is not None and actual != expected:
         raise VolumeError("changed", "File geometry changed. Select the layer again to review its geometry.")
+
+
+def volume_response(kind: str, payload: bytes | Path) -> Response:
+    """Send what ``VolumeStore.layer`` returned, without the file's name: blind mode hides it."""
+    if kind == "file":
+        return send_file(payload, mimetype="application/octet-stream", download_name="volume",
+                         conditional=False, etag=False, max_age=0)
+    return Response(payload, mimetype="application/octet-stream")
 
 
 class VolumeStore:
