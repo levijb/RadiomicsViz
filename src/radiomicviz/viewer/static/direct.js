@@ -49,7 +49,7 @@
       const rows = ["Position (RAS mm)  " + mm.join(", ")];
       for (const sample of location.values) {
         const layer = displayed.get(sample.id);
-        if (layer && voxelInLayer(layer.volume, sample.vox)) rows.push(layer.name + "  " + sample.value);
+        if (layer && voxelInLayer(layer.volume, sample.vox)) rows.push(layer.name + "  " + formatValue(sample.value, layer.volume));
       }
       get("readout").textContent = rows.join("\n");
     };

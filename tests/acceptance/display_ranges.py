@@ -35,7 +35,8 @@ def make_files(root):
     segmentation = volume(root, "Rim labels.nii", labels)
     rising = np.random.default_rng(0).random((*SHAPE, 6)) * [1.75, 9, 30, 84, 60, 46]
     sequence = volume(root, "Rising.nii", rising.astype(np.float32))
-    return background, rim, infinite, segmentation, sequence
+    repeated = volume(root, "Low rim twice.nii", np.stack([values, values], axis=-1))
+    return background, rim, infinite, segmentation, repeated, sequence
 
 
 def visible(page, points, background):
@@ -72,8 +73,8 @@ def map_extremes(browser, python, work, files):
 
 
 def label_extremes(browser, exe, work, files):
-    background, rim, _, segmentation, _ = files
-    with server(exe, ["--image", background, "--map", rim, "--labels", segmentation], work) as url:
+    background, rim, _, segmentation, repeated, _ = files
+    with server(exe, ["--image", background, "--map", rim, "--map", repeated, "--labels", segmentation], work) as url:
         with page_at(browser, url) as page:
             observe_renderer(page)
             chooser = page.locator("#overlay")
@@ -88,7 +89,14 @@ def label_extremes(browser, exe, work, files):
                 assert visible(page, [LOW, MIDDLE, MISSING], plain) == [True, True, False], path.name
                 low, middle = sample(page, [LOW, MIDDLE])
                 assert max(abs(a - b) for a, b in zip(low, middle)) > 30, (path.name, low, middle)
-    print("Direct volumes show a map's lowest values and tell a rim label from the others.")
+            # A map on its own is empty where it has no value.
+            chooser.select_option(label="map · " + repeated.name)
+            page.locator("#independent-overlay").check()
+            page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 1")
+            expect(page.locator("#readout")).to_contain_text(repeated.name)
+            points = [LOW, MIDDLE, MISSING, INFINITE, NEGATIVE]
+            assert visible(page, points, (0, 0, 0)) == [True, True, False, True, False], sample(page, points)
+    print("Direct volumes show a map's lowest values, also without a background, and tell a rim label from the others.")
 
 
 def sequence_ranges(browser, exe, work, files):
@@ -127,6 +135,12 @@ def sequence_ranges(browser, exe, work, files):
         page.mouse.dblclick(*image_point(page, 0.5, 0.5))
         page.wait_for_function("before => JSON.stringify((" + WINDOW + ")()) === JSON.stringify(before)", arg=automatic)
         assert show(4, 2) == seen[0]
+        # A map's range starts just below its lowest value. The tooltip does not show that margin.
+        page.locator("#independent-overlay").check()
+        page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 1")
+        expect(shown).to_have_text("5 / 6")
+        expect(page.locator("#frame-controls")).to_have_attribute(
+            "title", f"Every frame uses the display range 0 to {map_high:.4g} (viewer-derived).")
     print("Six frames share one viewer-derived range, and a contrast set with the mouse stays from frame to frame.")
 
 

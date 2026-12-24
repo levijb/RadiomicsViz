@@ -368,10 +368,10 @@ function createWorkspaceReadout(isVisible = () => true) {
         const layer = displayed.get(sample.id);
         // Niivue reports the nearest voxel before getValue clamps it to the image bounds.
         if (!layer || !voxelInLayer(layer.volume, sample.vox)) continue;
-        if (layer === background) value = sample.value;
+        if (layer === background) value = formatValue(sample.value, layer.volume);
         else if (isVisible(layer, sample.id)) {
           const quantity = layer.kind === "mask" || layer.kind === "labels" ? "Label" : "Voxel value";
-          rows.push(layer.name + "  |  " + quantity + ": " + sample.value);
+          rows.push(layer.name + "  |  " + quantity + ": " + formatValue(sample.value, layer.volume));
         }
       }
       readout.textContent = rows.join("\n");

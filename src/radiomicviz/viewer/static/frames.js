@@ -146,8 +146,13 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + timing : "";
       const {robust_min: low, robust_max: high} = nv.volumes[0] || {};
       const derived = driver?.sequence && !driver.saved_range && ["image", "map"].includes(driver.role || driver.kind);
-      sliderControls.title = derived && low < high ? "Every frame uses the display range "
-        + [low, high].map(value => Number(value.toPrecision(4))).join(" to ") + " (viewer-derived)." : "";
+      sliderControls.title = "";
+      if (derived && low < high) {
+        // Round to a fraction of the range, because a map's range starts just below its lowest value.
+        const decimals = Math.min(100, Math.max(0, 3 - Math.floor(Math.log10(high - low))));
+        sliderControls.title = "Every frame uses the display range "
+          + [low, high].map(value => Number(value.toFixed(decimals))).join(" to ") + " (viewer-derived).";
+      }
       ready(Boolean(driver));
     },
     pending() {
@@ -158,6 +163,12 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       position.textContent = "Frame " + (Number(slider.value) + 1) + " unavailable";
     },
   };
+}
+
+function formatValue(value, volume) {
+  // Single-precision data holds about seven digits. More would show the storage error of 0.1, not a measurement.
+  const digits = volume.img instanceof Float64Array ? 15 : 7;
+  return String(Number.isInteger(value) ? value : Number(value.toPrecision(digits)));
 }
 
 function positionInVolume(fraction) {
@@ -299,6 +310,8 @@ function createFrameRenderer(nv, displayed, readout,
             for (const layer of layers) displayed.set(layer.volume.id, layer);
           }
           displayLayers?.(layers);
+          // NiiVue paints the first layer everywhere. A map on its own must stay empty where it has no value.
+          nv.isAlphaClipDark = layers[0]?.kind === "map";
           for (const layer of layers.slice(nv.volumes.length)) nv.addVolume(layer.volume);
           const kept = savedWorld ? {...shown, world: savedWorld} : position;
           if (volume && kept?.scope === scope) {
