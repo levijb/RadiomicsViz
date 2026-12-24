@@ -135,9 +135,9 @@ def footer(page, *, narrow=False):
     elif narrow or width > 900:
         assert ras["x"] + ras["width"] <= disclaimer["x"]
     else:
-        # The navigation and the disclaimer share a column, which leaves the readout half of the width.
+        # The navigation and the disclaimer share a column, and the readout has all the room beside it.
         assert ras["y"] + ras["height"] <= disclaimer["y"]
-        assert width / 2 < readout["width"] <= disclaimer["x"] - readout["x"]
+        assert ras["x"] <= disclaimer["x"] and ras["x"] - readout["x"] - readout["width"] < 16
     assert page.locator("header #background-readout").count() == 1
     assert page.locator("footer #background-readout").count() == 0
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
