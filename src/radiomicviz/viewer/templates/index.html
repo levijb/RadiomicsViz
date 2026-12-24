@@ -36,19 +36,19 @@
     <div class="regions-layout">
       <aside class="region-list">
         <div class="filters">
-          <label>Search <input id="f-q" type="search" placeholder="text, not a pattern"></label>
-          <label>Subject <select id="f-subject"><option value="">all</option></select></label>
-          <label>Session <select id="f-session"><option value="">all</option></select></label>
-          <label>Region type <select id="f-type"><option value="">all</option></select></label>
-          <label>Stage <select id="f-stage"><option value="">any</option></select></label>
-          <label>Status <select id="f-status"><option value="">any</option></select></label>
-          <label>Voxels from <input id="f-min" type="number" min="0" step="1"></label>
-          <label>to <input id="f-max" type="number" min="0" step="1"></label>
-          <label>Sort <select id="f-sort"><option value="id">identifier</option><option value="voxels">voxels ascending</option><option value="-voxels">voxels descending</option></select></label>
+          <label>Search <input id="f-q" type="search" placeholder="text, not a pattern" autocomplete="off"></label>
+          <label>Subject <select id="f-subject" autocomplete="off"><option value="">all</option></select></label>
+          <label>Session <select id="f-session" autocomplete="off"><option value="">all</option></select></label>
+          <label>Region type <select id="f-type" autocomplete="off"><option value="">all</option></select></label>
+          <label>Stage <select id="f-stage" autocomplete="off"><option value="">any</option></select></label>
+          <label>Status <select id="f-status" autocomplete="off"><option value="">any</option></select></label>
+          <label>Voxels from <input id="f-min" type="number" min="0" step="1" autocomplete="off"></label>
+          <label>to <input id="f-max" type="number" min="0" step="1" autocomplete="off"></label>
+          <label>Sort <select id="f-sort" autocomplete="off"><option value="id">identifier</option><option value="voxels">voxels ascending</option><option value="-voxels">voxels descending</option></select></label>
         </div>
         <p id="region-count" class="muted"></p>
         <ol id="region-items"></ol>
-        <button id="more-regions" type="button" hidden>Show more</button>
+        <button id="more-regions" type="button" hidden autocomplete="off">Show more</button>
       </aside>
       <div class="region-main">
         <div id="region-empty" class="muted">Select a region.</div>
@@ -60,38 +60,38 @@
           <div class="viewer-controls">
             <fieldset>
               <legend>Image</legend>
-              <label>Background <select id="c-background"></select></label>
-              <label><input id="c-mask" type="checkbox" checked> Region mask</label>
-              <label>Opacity <input id="c-mask-opacity" type="range" min="0" max="1" step="0.05" value="0.35"></label>
+              <label>Background <select id="c-background" autocomplete="off"></select></label>
+              <label><input id="c-mask" type="checkbox" checked autocomplete="off"> Region mask</label>
+              <label>Opacity <input id="c-mask-opacity" type="range" min="0" max="1" step="0.05" value="0.35" autocomplete="off"></label>
             </fieldset>
             <fieldset>
               <legend>Habitat mask</legend>
-              <label>Method <select id="c-habitat"><option value="">none</option></select></label>
-              <label>Grid <select id="c-habitat-grid"><option value="crop">cropped</option><option value="source">source grid</option></select></label>
-              <label>Opacity <input id="c-habitat-opacity" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+              <label>Method <select id="c-habitat" autocomplete="off"><option value="">none</option></select></label>
+              <label>Grid <select id="c-habitat-grid" autocomplete="off"><option value="crop">cropped</option><option value="source">source grid</option></select></label>
+              <label>Opacity <input id="c-habitat-opacity" type="range" min="0" max="1" step="0.05" value="0.6" autocomplete="off"></label>
               <div id="habitat-legend" class="legend"></div>
             </fieldset>
             <fieldset>
               <legend>Voxelwise feature map</legend>
-              <label><input id="c-map" type="checkbox" checked> Show map</label>
-              <label>Modality <select id="c-map-modality"><option value="">none</option></select></label>
-              <label>Find <input id="c-map-search" type="search" placeholder="filter features"></label>
-              <label>Feature <select id="c-map-feature"></select></label>
-              <label>Colormap <select id="c-map-cmap"></select></label>
-              <label>Min <input id="c-map-min" type="number" step="any"></label>
-              <label>Max <input id="c-map-max" type="number" step="any"></label>
-              <label>Opacity <input id="c-map-opacity" type="range" min="0" max="1" step="0.05" value="0.8"></label>
-              <label><input id="c-map-threshold" type="checkbox"> Hide values below min</label>
-              <label><input id="c-map-lock" type="checkbox"> Keep range when switching</label>
+              <label><input id="c-map" type="checkbox" checked autocomplete="off"> Show map</label>
+              <label>Modality <select id="c-map-modality" autocomplete="off"><option value="">none</option></select></label>
+              <label>Find <input id="c-map-search" type="search" placeholder="filter features" autocomplete="off"></label>
+              <label>Feature <select id="c-map-feature" autocomplete="off"></select></label>
+              <label>Colormap <select id="c-map-cmap" autocomplete="off"></select></label>
+              <label>Min <input id="c-map-min" type="number" step="any" autocomplete="off"></label>
+              <label>Max <input id="c-map-max" type="number" step="any" autocomplete="off"></label>
+              <label>Opacity <input id="c-map-opacity" type="range" min="0" max="1" step="0.05" value="0.8" autocomplete="off"></label>
+              <label><input id="c-map-threshold" type="checkbox" autocomplete="off"> Hide values below min</label>
+              <label><input id="c-map-lock" type="checkbox" autocomplete="off"> Keep range when switching</label>
             </fieldset>
             <fieldset>
               <legend>View</legend>
-              <label>Layout <select id="c-slice">
+              <label>Layout <select id="c-slice" autocomplete="off">
                 <option value="multiplanar">multiplanar</option><option value="axial">axial</option>
                 <option value="coronal">coronal</option><option value="sagittal">sagittal</option>
                 <option value="render">3D render</option></select></label>
-              <label><input id="c-radiological" type="checkbox"> Radiological convention</label>
-              <button id="c-centroid" type="button">Jump to region centroid</button>
+              <label><input id="c-radiological" type="checkbox" autocomplete="off"> Radiological convention</label>
+              <button id="c-centroid" type="button" autocomplete="off">Jump to region centroid</button>
               <button id="c-reset" type="button">Reset view</button>
               <button id="c-screenshot" type="button">Save PNG</button>
             </fieldset>
@@ -109,15 +109,15 @@
             <button type="button" data-sub="units" aria-pressed="false">Stages and QC</button>
           </nav>
           <div id="sub-whole" class="subtab active">
-            <label>Modality <select id="t-whole-modality"></select></label>
-            <label>Find <input id="t-whole-search" type="search" placeholder="filter features"></label>
+            <label>Modality <select id="t-whole-modality" autocomplete="off"></select></label>
+            <label>Find <input id="t-whole-search" type="search" placeholder="filter features" autocomplete="off"></label>
             <p id="t-whole-meta" class="muted"></p>
             <div id="t-whole"></div>
           </div>
           <div id="sub-habitat" class="subtab">
-            <label>Method <select id="t-hab-method"></select></label>
-            <label>Modality <select id="t-hab-modality"><option>T1</option><option>FLAIR</option></select></label>
-            <label>Compare <select id="t-hab-a"></select> with <select id="t-hab-b"></select></label>
+            <label>Method <select id="t-hab-method" autocomplete="off"></select></label>
+            <label>Modality <select id="t-hab-modality" autocomplete="off"><option>T1</option><option>FLAIR</option></select></label>
+            <label>Compare <select id="t-hab-a" autocomplete="off"></select> with <select id="t-hab-b" autocomplete="off"></select></label>
             <p id="t-hab-meta" class="muted"></p>
             <div id="t-hab"></div>
           </div>
@@ -139,11 +139,11 @@
   <section id="tab-cohort" class="tab">
     <h2>Feature distribution</h2>
     <div class="filters inline">
-      <label>Stage <select id="k-stage"><option value="whole">whole</option><option value="habitat_features">habitat-features</option></select></label>
-      <label>Modality <select id="k-modality"></select></label>
-      <label>Method <select id="k-method"></select></label>
-      <label>Zone <select id="k-zone"></select></label>
-      <label>Feature <input id="k-feature" type="text" list="k-features" placeholder="feature column"></label>
+      <label>Stage <select id="k-stage" autocomplete="off"><option value="whole">whole</option><option value="habitat_features">habitat-features</option></select></label>
+      <label>Modality <select id="k-modality" autocomplete="off"></select></label>
+      <label>Method <select id="k-method" autocomplete="off"></select></label>
+      <label>Zone <select id="k-zone" autocomplete="off"></select></label>
+      <label>Feature <input id="k-feature" type="text" list="k-features" placeholder="feature column" autocomplete="off"></label>
       <datalist id="k-features"></datalist>
       <button id="k-go" type="button">Show</button>
     </div>
@@ -159,12 +159,12 @@
   <section id="tab-qc" class="tab">
     <h2>Checks, skips and failures</h2>
     <div class="filters inline">
-      <label>Stage <select id="q-stage"><option value="">all</option></select></label>
-      <label>Status <select id="q-status"><option value="">WARN and FAIL</option><option>WARN</option><option>FAIL</option></select></label>
+      <label>Stage <select id="q-stage" autocomplete="off"><option value="">all</option></select></label>
+      <label>Status <select id="q-status" autocomplete="off"><option value="">WARN and FAIL</option><option>WARN</option><option>FAIL</option></select></label>
     </div>
     <p id="q-count" class="muted"></p>
     <div class="scroll"><table id="q-table" class="grid"></table></div>
-    <button id="q-more" type="button" hidden>Show more</button>
+    <button id="q-more" type="button" hidden autocomplete="off">Show more</button>
     <h2>Software, presets and reference status</h2>
     <table id="q-software" class="grid"></table>
     <h2>Stage summaries</h2>

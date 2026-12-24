@@ -1,7 +1,7 @@
 <div id="ras-controls" role="group" aria-label="RAS navigation"{% if inline_ras %} hidden{% endif %}>
-  <label>R <input id="world-r" type="number" step="any" value="0" disabled></label>
-  <label>A <input id="world-a" type="number" step="any" value="0" disabled></label>
-  <label>S <input id="world-s" type="number" step="any" value="0" disabled></label>
-  <button id="world-go" type="button" disabled aria-describedby="world-status">Go to RAS (mm)</button>
+  <label>R <input id="world-r" type="number" step="any" value="0" disabled autocomplete="off"></label>
+  <label>A <input id="world-a" type="number" step="any" value="0" disabled autocomplete="off"></label>
+  <label>S <input id="world-s" type="number" step="any" value="0" disabled autocomplete="off"></label>
+  <button id="world-go" type="button" disabled aria-describedby="world-status" autocomplete="off">Go to RAS (mm)</button>
   <p id="world-status" role="status"></p>
 </div>

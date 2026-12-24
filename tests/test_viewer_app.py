@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 import numpy as np
@@ -362,6 +363,20 @@ def test_tables_distributions_and_downloads_match_the_files(tree):
         with client.get(f"/api/download/{item['id']}") as response:
             body = response.data
         assert hashlib.sha256(body).hexdigest() == hashlib.sha256((output_root / item["relative_path"]).read_bytes()).hexdigest()
+
+
+def test_browsers_do_not_fill_in_the_controls_of_an_earlier_visit():
+    """After Back or a reload the picture starts afresh, so every control has to as well."""
+    class Controls(HTMLParser):
+        def handle_starttag(self, tag, attributes):
+            attributes = dict(attributes)
+            if tag in {"input", "select"} or (tag == "button" and "disabled" in attributes):
+                found.append((attributes.get("id"), attributes.get("autocomplete")))
+
+    found = []
+    for page in (Path(layout.__file__).parent / "templates").glob("*.html"):
+        Controls().feed(page.read_text(encoding="utf-8"))
+    assert len(found) > 70 and {autocomplete for _, autocomplete in found} == {"off"}, found
 
 
 def test_materialization_provenance_is_shown_and_downloadable(tmp_path):

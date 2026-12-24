@@ -11,19 +11,19 @@
 <main>
   {% if published %}
   <div id="dataset-choices" class="filters inline" data-image="{{ published.image.get('id', '') }}">
-    <label>Subject <select id="dataset-subject" {% if not published.subjects %}disabled{% endif %}>
+    <label>Subject <select id="dataset-subject" {% if not published.subjects %}disabled{% endif %} autocomplete="off">
       <option value="">Choose a subject</option>
       {% for subject in published.subjects %}
       <option value="{{ subject.id }}" {% if subject == published.subject %}selected{% endif %}>{{ subject.label }}</option>
       {% endfor %}
     </select></label>
-    <label>Visit <select id="dataset-visit" {% if not published.subject.get('visits') %}disabled{% endif %}>
+    <label>Visit <select id="dataset-visit" {% if not published.subject.get('visits') %}disabled{% endif %} autocomplete="off">
       <option value="">Choose a visit</option>
       {% for visit in published.subject.get('visits', []) %}
       <option value="{{ visit.id }}" {% if visit == published.visit %}selected{% endif %}>{{ visit.label }}</option>
       {% endfor %}
     </select></label>
-    <label>Published image <select id="dataset-image" {% if not published.visit.get('images') %}disabled{% endif %}>
+    <label>Published image <select id="dataset-image" {% if not published.visit.get('images') %}disabled{% endif %} autocomplete="off">
       <option value="">Choose an image</option>
       {% for image in published.visit.get('images', []) %}
       <option value="{{ image.id }}" {% if image == published.image %}selected{% endif %}

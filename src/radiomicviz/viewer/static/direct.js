@@ -12,6 +12,13 @@
       }
       window.location.search = query.toString();
     }));
+    // After the Back button, a browser can show the choice that left this page instead of the image it holds.
+    window.addEventListener("pageshow", () => {
+      for (const field of fields) {
+        const select = get("dataset-" + field);
+        select.value = select.querySelector("option[selected]")?.value ?? "";
+      }
+    });
     if (!dataset.dataset.image) return;
   }
   const chooser = get("overlay"), message = get("relationship");
