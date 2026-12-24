@@ -144,7 +144,8 @@ def _expanded_size(path: Path) -> tuple[int, bool]:
     size, more = 0, False
     decoder, pending = zlib.decompressobj(wbits=31), b""
     with path.open("rb") as stream:
-        while pending := pending or stream.read(1024 * 1024):
+        # Every member's end copies what follows it in the piece, so read small pieces.
+        while pending := pending or stream.read(128 * 1024):
             if decoder.eof:
                 more = True
                 pending = pending.lstrip(b"\0")  # Padding.
@@ -437,7 +438,9 @@ class VolumeStore:
         if array is not None:
             data = nifti_bytes_from_array(array, geometry)
         elif payload.more_members:
-            data = gzip.decompress(path.read_bytes())
+            # gzip.decompress() would copy the rest of the file for each of the many members that bgzip writes.
+            with gzip.open(path, "rb") as stream:
+                data = stream.read(payload.start + geometry.voxels * payload.dtype.itemsize)
         else:
             with self._lock:
                 if generation == self._generation:

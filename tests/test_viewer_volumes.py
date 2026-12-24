@@ -168,8 +168,10 @@ def test_a_gzip_file_with_several_members_is_sent_decompressed(tmp_path):
     for options in ({}, {"mask": True}):
         kind, payload, geometry = VolumeStore(16).layer(path, **options)
         assert (kind, payload, geometry.size) == ("bytes", plain, (12, 12, 12))
-    path.write_bytes(gzip.compress(plain) + bytes(512))
-    assert VolumeStore(16).layer(path)[:2] == ("bytes", plain)
+    # Padding and data after the volume are left out.
+    for rest in (bytes(512), gzip.compress(b"rest" * 1000)):
+        path.write_bytes(gzip.compress(plain) + rest)
+        assert VolumeStore(16).layer(path)[:2] == ("bytes", plain)
     path.write_bytes(gzip.compress(plain[:-1]) + gzip.compress(b""))
     with pytest.raises(VolumeError) as error:
         VolumeStore(16).layer(path)
