@@ -24,6 +24,7 @@ from radiomicviz import __version__
 from radiomicviz.viewer import catalog as layout
 import numpy as np
 
+from radiomicviz.viewer._privacy import identifier_scrubber, path_scrubber
 from radiomicviz.viewer._tables import RowLookupError, TableStore, distribution, feature_parts, group_row, percentile_ranks
 from radiomicviz.viewer._volumes import VolumeError, VolumeStore, is_nifti
 from radiomicviz.viewer.zones import ZONE_KEY, ZoneBinding, ZoneScope
@@ -113,62 +114,40 @@ def build_app(
         return tables.get(path) if catalog.contained(path) else None
 
     # ------------------------------------------------------------------ privacy helpers
-    def scrub(text: object) -> str:
-        """Remove machine paths and, in blind mode, identifiers from free text."""
-        value = str(text)
+    def scrub(text: object, rid: str | None = None) -> str:
+        """Remove machine paths and, in blind mode, identifiers from free text (about one region, given its rid)."""
         if catalog is None:
-            return value
-        snapshot = catalog.snapshot
-        roots = [(snapshot.output_root, "<output_root>")]
-        if snapshot.data_root is not None:
-            roots.append((snapshot.data_root, "<data_root>"))
-        for root, placeholder in roots:
-            for variant_text in {str(root), str(root).replace("\\", "/"), root.as_posix()}:
-                value = value.replace(variant_text, placeholder)
-        value = re.sub(r"(?<![\w<])[A-Za-z]:[\\/][^\s,;'\"<>|]*", "<path>", value)
-        value = re.sub(r"(?<![\w<])/(?:home|Users|mnt|gpfs|scratch|data|tmp|var)/[^\s,;'\"<>|]*", "<path>", value)
-        if blind:
-            for original, replacement in pseudonym_terms():
-                value = value.replace(original, replacement)
-        return value
+            return str(text)
+        _, hide_paths, hide_names = scan_names()
+        return hide_names(hide_paths(text), rid)
 
-    pseudonym_cache: dict[int, tuple[dict[str, tuple[str, str, str]], list[tuple[str, str]]]] = {}
+    named = None
 
-    def pseudonyms() -> dict[str, tuple[str, str, str]]:
-        snapshot = catalog.snapshot
-        cached = pseudonym_cache.get(id(snapshot))
-        if cached is None:
+    def scan_names():
+        """For the current scan: its regions' aliases, and what hides its paths and (in blind mode) its names."""
+        nonlocal named
+        snapshot, known = catalog.snapshot, named
+        if known is None or known[0] is not snapshot:
             subjects: dict[str, str] = {}
-            sessions: dict[tuple[str, str], str] = {}
-            names: dict[str, tuple[str, str, str]] = {}
+            sessions: dict[str, dict[str, str]] = {}
+            aliases: dict[str, tuple[str, str, str]] = {}
             for number, rid in enumerate(snapshot.order, start=1):
                 region = snapshot.regions[rid]
-                subject = subjects.setdefault(region.subject, f"S{len(subjects) + 1:03d}")
-                session_count = sum(1 for key in sessions if key[0] == region.subject)
-                session = sessions.setdefault(
-                    (region.subject, region.session), f"E{session_count + 1:02d}"
-                )
-                names[rid] = (subject, session, f"R{number:04d}")
-            # Subjects are unique; session and region names repeat across subjects, so free
-            # text gets generic placeholders for them rather than a possibly wrong alias.
-            terms: list[tuple[str, str]] = [(original, alias) for original, alias in subjects.items()]
-            terms.extend((key[1], "<session>") for key in sessions)
-            terms.extend((snapshot.regions[rid].region, "<region>") for rid in names)
-            terms = sorted(set(terms), key=lambda pair: len(pair[0]), reverse=True)
-            pseudonym_cache.clear()
-            pseudonym_cache[id(snapshot)] = (names, terms)
-            cached = pseudonym_cache[id(snapshot)]
-        return cached[0]
-
-    def pseudonym_terms() -> list[tuple[str, str]]:
-        pseudonyms()
-        return pseudonym_cache[id(catalog.snapshot)][1]
+                visits = sessions.setdefault(region.subject, {})
+                aliases[rid] = (subjects.setdefault(region.subject, f"S{len(subjects) + 1:03d}"),
+                                visits.setdefault(region.session, f"E{len(visits) + 1:02d}"), f"R{number:04d}")
+            roots = [(snapshot.output_root, "<output_root>")]
+            if snapshot.data_root is not None:
+                # A source folder can hold identifiers that the manifest does not record.
+                roots.append((snapshot.data_root, None if blind else "<data_root>"))
+            keys = {rid: region.key for rid, region in snapshot.regions.items()}
+            hide_names = identifier_scrubber(keys, aliases) if blind else lambda text, rid=None: text
+            known = named = (snapshot, aliases, path_scrubber(roots), hide_names)
+        return known[1:]
 
     def identity(region: layout.Region) -> dict[str, str]:
-        if blind:
-            subject, session, name = pseudonyms()[region.rid]
-            return {"subject": subject, "session": session, "region": name}
-        return {"subject": region.subject, "session": region.session, "region": region.region}
+        names = scan_names()[0][region.rid] if blind else region.key
+        return dict(zip(("subject", "session", "region"), names))
 
     # ------------------------------------------------------------------ request guards
     @app.before_request
@@ -327,7 +306,7 @@ def build_app(
         statuses = {}
         for stage in layout.STAGES:
             status, reason = region.stage_status(stage)
-            statuses[stage] = {"status": status, "reason": scrub(reason)}
+            statuses[stage] = {"status": status, "reason": scrub(reason, region.rid)}
         return {
             "rid": region.rid,
             **identity(region),
@@ -535,9 +514,9 @@ def build_app(
                     "modality": unit.modality,
                     "method": unit.method,
                     "status": unit.status,
-                    "reason": scrub(unit.reason),
+                    "reason": scrub(unit.reason, region.rid),
                     "observation": unit.observation,
-                    "evidence": scrub(unit.evidence),
+                    "evidence": scrub(unit.evidence, region.rid),
                     "reference_status": unit.reference_status,
                     "variant": completion.get("variant", catalog.snapshot.variant),
                     "mask_voxels": completion.get("mask_voxels"),
@@ -555,7 +534,8 @@ def build_app(
                 )
             } for row in recorded_habitats(region)]
         checks = [
-            {key: scrub(check.get(key, "")) for key in ("check_id", "status", "modality", "measured_value", "threshold", "message")}
+            {key: scrub(check.get(key, ""), region.rid)
+             for key in ("check_id", "status", "modality", "measured_value", "threshold", "message")}
             for check in region.checks
         ]
         stage_checks = []
@@ -567,7 +547,8 @@ def build_app(
                 if row.get("unit_key") in keys and row.get("status") in {"WARN", "FAIL"}:
                     stage_checks.append({
                         "stage": stage,
-                        **{key: scrub(row.get(key, "")) for key in ("check_id", "status", "measured_value", "threshold", "message")},
+                        **{key: scrub(row.get(key, ""), region.rid)
+                           for key in ("check_id", "status", "measured_value", "threshold", "message")},
                     })
         provenance = []
         if verify_integrity:
@@ -598,33 +579,37 @@ def build_app(
             ),
         })
 
+    def materialization_dir(region: layout.Region) -> Path | None:
+        """Where ``lesions materialize`` records how it split a session's mask."""
+        try:
+            return layout.materialized_session_dir(
+                catalog.output_root, region.subject, region.session, region.region_type) / ".materialization"
+        except layout.CatalogError:
+            return None  # These names cannot be folders, so there is no record.
+
     def materialization_info(region: layout.Region) -> dict[str, Any] | None:
         """Provenance of a mask split by ``lesions materialize`` (None for supplied masks)."""
-        if region.unsafe:
-            return None
-        session_dir = layout.materialized_session_dir(
-            catalog.output_root, region.subject, region.session, region.region_type
-        )
-        complete = catalog.read_json(session_dir / ".materialization" / "complete.json")
+        directory = materialization_dir(region)
+        complete = catalog.read_json(directory / "complete.json") if directory else None
         if not isinstance(complete, Mapping):
             return None
-        regions = complete.get("regions") if isinstance(complete.get("regions"), list) else []
-        entry = next((item for item in regions if isinstance(item, Mapping) and item.get("region_id") == region.region), None)
-        metadata = catalog.read_json(session_dir / region.region / "metadata.json")
-        info = {
+
+        def recorded(name):
+            items = complete.get(name)
+            return [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+
+        entry = next((item for item in recorded("regions") if item.get("region_id") == region.region), {})
+        return {
             "stage": "lesions materialize",
-            "mode": complete.get("mode"),
-            "connectivity": complete.get("connectivity"),
-            "foreground_label": complete.get("foreground_label"),
-            "minimum_region_voxels": complete.get("minimum_region_voxels"),
-            "source_mask": complete.get("source_mask"),
-            "source_mask_sha256": complete.get("source_mask_sha256"),
-            "created_utc": complete.get("created_utc"),
-            "region": entry,
-            "excluded_regions": complete.get("excluded_regions") or [],
-            "region_metadata": metadata if isinstance(metadata, Mapping) else None,
+            **{name: complete.get(name) for name in (
+                "mode", "connectivity", "minimum_region_voxels", "source_mask_sha256", "created_utc")},
+            "source_mask": "hidden" if blind else scrub(complete.get("source_mask") or ""),
+            "region": {name: entry.get(name) for name in ("component_id", "source_label", "n_voxels", "mask_sha256")},
+            "excluded_regions": [
+                {"region_id": "region" if blind else item.get("region_id"), "n_voxels": item.get("n_voxels")}
+                for item in recorded("excluded_regions")
+            ],
         }
-        return json.loads(scrub(json.dumps(info)))
 
     @app.get("/api/region/<rid>/layer/<lid>")
     def api_layer(rid: str, lid: str):
@@ -680,7 +665,8 @@ def build_app(
 
         try:
             return jsonify(scope.select(request.args.get("label"), modality, lookup,
-                           visible_region=tuple(identity(region).values()), scrub_text=scrub))
+                           visible_region=tuple(identity(region).values()),
+                           scrub_text=lambda text: scrub(text, region.rid)))
         except RowLookupError as error:
             raise ApiError(422, "zone_selection", str(error)) from None
 
@@ -724,13 +710,16 @@ def build_app(
             for entry, rank, count in zip(entries, ranks, counts):
                 entry["cohort_percentile"] = None if np.isnan(rank) else float(rank)
                 entry["cohort_n"] = int(count)
+        known = {}
         if blind:
-            grouped["identity"] = [_blind_identity(item, region, identity(region)) for item in grouped["identity"]]
-        else:
-            grouped["identity"] = [{"name": item["name"], "text": scrub(item["text"])} for item in grouped["identity"]]
+            known = {**dict(zip(ZONE_KEY, identity(region).values())), "image_path": "hidden", "mask_path": "hidden"}
+        grouped["identity"] = [
+            {"name": item["name"], "text": known.get(item["name"]) or scrub(item["text"], region.rid)}
+            for item in grouped["identity"]
+        ]
         return jsonify({
             "stage": "whole", "variant": catalog.variant, "modality": modality, "source": source,
-            "error": scrub(row.get("error", "")), "reference_status": row.get("reference_status", ""),
+            "error": scrub(row.get("error", ""), region.rid), "reference_status": row.get("reference_status", ""),
             "percentile_note": "Cohort percentile rank among successful rows of the same modality (viewer-derived).",
             **grouped,
         })
@@ -753,7 +742,7 @@ def build_app(
                 row = table.row(number)
                 grouped = group_row(row, table.fields)
                 zone = {
-                    key: scrub(row.get(key, "")) for key in (
+                    key: scrub(row.get(key, ""), region.rid) for key in (
                         "zone_id", "zone_name", "zone_status", "error", "source_zone_voxels",
                         "habitat_grid_voxels", "zone_flagged_small", "mask_label_value", "reference_status",
                     )
@@ -857,11 +846,11 @@ def build_app(
             rid = by_key.get(key)
             rows.append({
                 "stage": stage, "kind": kind, "status": status, "rid": rid,
-                "code": scrub(row.get("check_id") or row.get("error_code") or ""),
+                "code": scrub(row.get("check_id") or row.get("error_code") or "", rid),
                 "modality": row.get("modality", ""), "method": row.get("method", ""),
-                "measured_value": scrub(row.get("measured_value", "")),
-                "threshold": scrub(row.get("threshold", "")),
-                "message": scrub(row.get("message", "")),
+                "measured_value": scrub(row.get("measured_value", ""), rid),
+                "threshold": scrub(row.get("threshold", ""), rid),
+                "message": scrub(row.get("message", ""), rid),
             })
 
         for row in snapshot.input_checks:
@@ -904,12 +893,7 @@ def build_app(
             ("manifest", snapshot.manifest_path.with_name("input_checks.csv")),
             ("manifest", snapshot.manifest_path.with_name("errors.csv")),
         ]
-        sessions = {
-            (region.subject, region.session, region.region_type)
-            for region in snapshot.regions.values() if not region.unsafe
-        }
-        for subject, session, region_type in sorted(sessions):
-            provenance = layout.materialized_session_dir(snapshot.output_root, subject, session, region_type) / ".materialization"
+        for provenance in sorted({materialization_dir(region) for region in snapshot.regions.values()} - {None}):
             for name in ("complete.json", "inventory.csv", "provenance.json"):
                 candidates.append(("materialize", provenance / name))
         for stage in layout.STAGES:
@@ -1119,11 +1103,3 @@ def _fingerprints(stage: str, completion: Mapping[str, Any], unit: Any, region: 
             else:
                 path = unit_dir / Path(str(recorded.get("path", ""))).name
             yield str(name), recorded, path
-
-
-def _blind_identity(item: Mapping[str, str], region: layout.Region, names: Mapping[str, str]) -> dict[str, str]:
-    hidden = {
-        "subject_id": names["subject"], "session_id": names["session"], "region_id": names["region"],
-        "image_path": "hidden", "mask_path": "hidden",
-    }
-    return {"name": item["name"], "text": hidden.get(item["name"], item["text"])}

@@ -18,7 +18,7 @@ PYTHONS = ((3, 11), (3, 15))
 TESTS = ROOT / "tests"
 OWNED = {
     "__init__.py", "__main__.py", "cli.py", "viewer/__init__.py", "viewer/server.py",
-    "viewer/app.py", "viewer/catalog.py", "viewer/inputs.py", "viewer/_tables.py",
+    "viewer/app.py", "viewer/catalog.py", "viewer/inputs.py", "viewer/_privacy.py", "viewer/_tables.py",
     "viewer/_volumes.py", "viewer/THIRD_PARTY_NOTICES", "viewer/templates/index.html",
     "viewer/templates/direct.html", "viewer/static/viewer.js", "viewer/static/viewer.css",
     "viewer/static/direct.js", "viewer/static/vendor/niivue/LICENSE",
