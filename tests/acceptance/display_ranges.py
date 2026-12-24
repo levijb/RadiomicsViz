@@ -123,8 +123,12 @@ def sequence_ranges(browser, exe, work, files):
         assert all(ranges == seen[0] for ranges in seen), seen
         (_, high), (start, map_high) = seen[0]
         assert 60 < high < 84 and 60 < map_high < 84 and -1e-5 < start < 1e-3, seen[0]
-        expect(page.locator("#frame-controls")).to_have_attribute(
-            "title", re.compile(rf"^Every frame uses the display range 0\.\d+ to {high:.4g} \(viewer-derived\)\.$"))
+        said = "Every frame of {} uses the display range {} to {:.4g} (viewer-derived)."
+        page.wait_for_function("() => document.getElementById('frame-controls').title")
+        image_range, map_range = page.locator("#frame-controls").get_attribute("title").split("\n")
+        low = re.search(r" range (0\.\d+) to ", image_range)
+        assert low and image_range == said.format(sequence.name, low[1], high), image_range
+        assert map_range == said.format(copy.name, 0, map_high), map_range
 
         automatic = page.evaluate(WINDOW)
         drag(page, (0.02, 0.02), (0.55, 0.55), "right")
@@ -139,8 +143,15 @@ def sequence_ranges(browser, exe, work, files):
         page.locator("#independent-overlay").check()
         page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 1")
         expect(shown).to_have_text("5 / 6")
-        expect(page.locator("#frame-controls")).to_have_attribute(
-            "title", f"Every frame uses the display range 0 to {map_high:.4g} (viewer-derived).")
+        expect(page.locator("#frame-controls")).to_have_attribute("title", said.format(copy.name, 0, map_high))
+        # A frame that cannot be shown leaves no range behind.
+        page.route("**/api/files/**", lambda route: route.fulfill(status=422, json={"message": "Synthetic damage"}))
+        slider.fill("3")
+        expect(shown).to_have_text("Frame 4 unavailable")
+        expect(page.locator("#frame-controls")).to_have_attribute("title", "")
+        page.unroute("**/api/files/**")
+        show(4, 1)
+        expect(page.locator("#frame-controls")).to_have_attribute("title", said.format(copy.name, 0, map_high))
 
         # Without a range from the server NiiVue measures each frame by itself, so none is said to be shared.
         def without_range(route):

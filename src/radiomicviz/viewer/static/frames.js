@@ -151,17 +151,7 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       const time = driver?.time;
       const timing = time ? " · " + Number((time.origin + frame * time.step).toPrecision(8)) + " " + time.unit : "";
       position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + timing : "";
-      const {robust_min: low, robust_max: high, hdr} = nv.volumes[0] || {};
-      // The server writes the range into every frame's header, unless it found no two different values.
-      const derived = driver?.sequence && !driver.saved_range && hdr?.cal_min < hdr?.cal_max
-        && ["image", "map"].includes(driver.role || driver.kind);
-      sliderControls.title = "";
-      if (derived && low < high) {
-        // Round to a fraction of the range, because a map's range starts just below its lowest value.
-        const decimals = Math.min(100, Math.max(0, 3 - Math.floor(Math.log10(high - low))));
-        sliderControls.title = "Every frame uses the display range "
-          + [low, high].map(value => Number(value.toFixed(decimals))).join(" to ") + " (viewer-derived).";
-      }
+      sliderControls.title = nv.volumes.map(sharedRange).filter(Boolean).join("\n");
       ready(Boolean(driver));
     },
     pending() {
@@ -169,9 +159,19 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       ready(false);
     },
     failed() {
+      sliderControls.title = "";
       position.textContent = "Frame " + (Number(slider.value) + 1) + " unavailable";
     },
   };
+}
+
+function sharedRange({rangeSharedBy, hdr, robust_min: low, robust_max: high}) {
+  // The server writes the range into every frame's header, unless it found no two different values.
+  if (!rangeSharedBy || !(hdr?.cal_min < hdr?.cal_max && low < high)) return "";
+  // Round to a fraction of the range, because a map's range starts just below its lowest value.
+  const decimals = Math.min(100, Math.max(0, 3 - Math.floor(Math.log10(high - low))));
+  return "Every frame of " + rangeSharedBy + " uses the display range "
+    + [low, high].map(value => Number(value.toFixed(decimals))).join(" to ") + " (viewer-derived).";
 }
 
 function formatValue(value, volume) {
@@ -273,6 +273,7 @@ function createFrameRenderer(nv, displayed, readout,
             colormap: colors[role], opacity: background ? 0.65 : 1,
             colorbarVisible: false, ignoreZeroVoxels: discrete});
           measureRange(volume, role !== "image", discrete);
+          if (layer.sequence && !layer.saved_range && !discrete) volume.rangeSharedBy = layer.title || layer.name;
           if (discrete) {
             setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
           } else if (role === "map") {
