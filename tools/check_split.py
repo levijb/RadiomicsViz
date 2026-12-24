@@ -43,6 +43,19 @@ def run(args, *, cwd, env):
     subprocess.run(args, cwd=cwd, env=env, check=True)
 
 
+def run_all(commands, *, cwd, env):
+    """Run every script, so that a failure does not hide the next one."""
+    failed = []
+    for args in commands:
+        try:
+            run(args, cwd=cwd, env=env)
+        except subprocess.CalledProcessError as error:
+            print(error, flush=True)
+            failed.append(args[1].name)
+    if failed:
+        raise SystemExit("Failed: " + ", ".join(failed))
+
+
 def inspect_wheel(wheel):
     from email import message_from_bytes
     with zipfile.ZipFile(wheel) as archive:
@@ -140,21 +153,16 @@ def check_installed_wheel(check):
             run([controller, TESTS / "acceptance/manifest_requests.py", exe], cwd=work, env=env)
             if check == "viewer-wheel":
                 run([python, "-I", TESTS / "acceptance/desktop_picker.py"], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/open_viewer.py", python], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/manual_workspace.py", python], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/map_folder.py", python], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/sidebar_resize.py", python], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/display_polish.py", python], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/categorical_colors.py", python], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/study_tabs.py", python], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/published_browser.py", exe], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/manifest_layers.py", exe], cwd=work, env=env)
-                run([controller, TESTS / "acceptance/results_workspace.py", exe, work / "synthetic-results.png"],
-                    cwd=work, env=env)
-                run([controller, TESTS / "acceptance/results_integrity.py", exe], cwd=work, env=env)
-                for regression in ("workspace_requests", "workspace_controls", "viewer_accuracy", "display_ranges",
-                                   "results_refresh", "viewer_interactions", "pane_navigation", "stray_input"):
-                    run([controller, TESTS / f"acceptance/{regression}.py", exe, python], cwd=work, env=env)
+                run_all([[controller, TESTS / f"acceptance/{script}.py", *args] for script, *args in (
+                    ("open_viewer", python), ("manual_workspace", python), ("map_folder", python),
+                    ("sidebar_resize", python), ("display_polish", python), ("categorical_colors", python),
+                    ("study_tabs", python), ("published_browser", exe), ("manifest_layers", exe),
+                    ("results_workspace", exe, work / "synthetic-results.png"), ("results_integrity", exe),
+                    ("workspace_requests", exe, python), ("workspace_controls", exe, python),
+                    ("viewer_accuracy", exe, python), ("display_ranges", exe, python),
+                    ("results_refresh", exe, python), ("viewer_interactions", exe, python),
+                    ("pane_navigation", exe, python), ("stray_input", exe, python),
+                )], cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)
             run([python, "-m", "pytest", "-q", "-ra", TESTS], cwd=work, env=env)
