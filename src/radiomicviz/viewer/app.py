@@ -381,10 +381,11 @@ def build_app(
 
     def public_layer(layer: Mapping[str, Any]) -> dict[str, Any]:
         path: Path = layer["path"]
-        exists = path.is_file() and catalog.inside_roots(path)
+        outside = not catalog.inside_roots(path)
         suffix = ".nii.gz" if path.name.casefold().endswith(".nii.gz") else ".nii"
         info = {key: value for key, value in layer.items() if key != "path"}
-        info["available"] = exists
+        info["outside"] = outside
+        info["available"] = not outside and path.is_file()
         info["name"] = f"{layer['id']}{suffix}"
         return info
 
@@ -429,7 +430,8 @@ def build_app(
             "variant": snapshot.variant,
             "roots": {
                 "output_root": "hidden" if blind else snapshot.output_root.name,
-                "data_root": "hidden" if blind or snapshot.data_root is None else snapshot.data_root.name,
+                "data_root": ("not recorded" if snapshot.data_root is None
+                              else "hidden" if blind else snapshot.data_root.name),
             },
             "manifest": {
                 "reference_status": manifest_meta.get("reference_status"),
@@ -522,7 +524,7 @@ def build_app(
                 parts = feature_parts(layer["feature"])
                 feature_class = parts[1] if parts else "other"
                 feature_maps.setdefault(layer["modality"], {}).setdefault(feature_class, []).append(
-                    {"id": layer["id"], "feature": layer["feature"], "available": layer["available"]}
+                    {key: layer[key] for key in ("id", "feature", "available", "outside")}
                 )
         units = []
         for stage, stage_units in region.units.items():

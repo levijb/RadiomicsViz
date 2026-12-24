@@ -143,45 +143,46 @@ def test_explicit_remote_mode_accepts_the_reachable_host_name(tree):
     assert client.get("/api/project", headers=headers).status_code == 200
 
 
-def test_link_escape_out_of_the_roots_is_refused(tmp_path):
-    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise", "habitats"))
-    region = next(r for r in layout.Catalog(manifest).snapshot.regions.values() if r.region == "lesion_002")
-    method_dir = layout.habitat_mask_path(output_root, region.key, "fixed_k2", "b32", source_grid=False).parent
-    outside = tmp_path / "outside"
-    shutil.copytree(method_dir, outside)
-    shutil.rmtree(method_dir)
+def _move_behind_link(folder, target):
+    shutil.copytree(folder, target)
+    shutil.rmtree(folder)
     try:
         if os.name == "nt":
             import _winapi
 
-            _winapi.CreateJunction(str(outside), str(method_dir))
+            _winapi.CreateJunction(str(target), str(folder))
         else:
-            os.symlink(outside, method_dir, target_is_directory=True)
+            os.symlink(target, folder, target_is_directory=True)
     except (OSError, ImportError, AttributeError) as exc:  # pragma: no cover - platform without links
         pytest.skip(f"cannot create a link here: {exc}")
+
+
+def test_link_escape_out_of_the_roots_is_refused(tmp_path):
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise", "habitats"))
+    region = next(r for r in layout.Catalog(manifest).snapshot.regions.values() if r.region == "lesion_002")
+    method_dir = layout.habitat_mask_path(output_root, region.key, "fixed_k2", "b32", source_grid=False).parent
+    _move_behind_link(method_dir, tmp_path / "outside")
     client = _client(manifest)
     detail = client.get(f"/api/region/{region.rid}").get_json()
     layer = next(item for item in detail["layers"] if item["kind"] == "habitat_mask_cropped" and item["method"] == "fixed_k2")
-    assert layer["available"] is False
+    assert layer["available"] is False and layer["outside"] is True
     response = client.get(f"/api/region/{region.rid}/layer/{layer['id']}")
     assert response.status_code == 403 and response.get_json()["error"] == "outside_roots"
+
+
+def test_maps_behind_a_linked_folder_are_not_called_missing(tmp_path):
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("voxelwise",))
+    _move_behind_link(output_root / "subjects", tmp_path / "outside")
+    client = _client(manifest)
+    classes = client.get(f"/api/region/{_first_region(client)}").get_json()["feature_maps"].values()
+    maps = [item for features in classes for items in features.values() for item in items]
+    assert maps and all(item["outside"] and not item["available"] for item in maps)
 
 
 def test_cohort_table_link_escape_is_not_read(tmp_path):
     manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole",))
     table = layout.stage_table_paths(output_root, "whole", "b32")["whole_region"]
-    outside = tmp_path / "outside-table"
-    shutil.copytree(table.parent, outside)
-    shutil.rmtree(table.parent)
-    try:
-        if os.name == "nt":
-            import _winapi
-
-            _winapi.CreateJunction(str(outside), str(table.parent))
-        else:
-            os.symlink(outside, table.parent, target_is_directory=True)
-    except (OSError, ImportError, AttributeError) as exc:  # pragma: no cover - platform without links
-        pytest.skip(f"cannot create a link here: {exc}")
+    _move_behind_link(table.parent, tmp_path / "outside-table")
     client = _client(manifest)
     rid = _first_region(client)
     response = client.get(f"/api/region/{rid}/features/whole?modality=T1")
@@ -227,12 +228,26 @@ def test_missing_data_root_degrades_to_output_layers(tmp_path):
     rid = _first_region(client)
     detail = client.get(f"/api/region/{rid}").get_json()
     images = [layer for layer in detail["layers"] if layer["kind"] == "image"]
-    assert images and not any(layer["available"] for layer in images)
+    assert images and not any(layer["available"] or layer["outside"] for layer in images)
     response = client.get(f"/api/region/{rid}/layer/{images[0]['id']}")
     assert response.status_code == 404 and response.get_json()["error"] == "input_not_found"
     feature = next(iter(next(iter(detail["feature_maps"].values())).values()))[0]
     assert client.get(f"/api/region/{rid}/layer/{feature['id']}").status_code == 200
     assert client.get("/api/status").status_code == 200
+
+
+@pytest.mark.parametrize("blind", [False, True])
+def test_no_input_is_read_when_the_study_records_no_data_folder(tmp_path, blind):
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole",))
+    manifest.with_name("run_metadata.json").unlink()
+    client = _client(manifest, blind=blind)
+    assert client.get("/api/project").get_json()["roots"] == {
+        "output_root": "hidden" if blind else output_root.name, "data_root": "not recorded"}
+    rid = _first_region(client)
+    layers = client.get(f"/api/region/{rid}").get_json()["layers"]
+    assert layers and all(layer["outside"] and not layer["available"] for layer in layers)
+    response = client.get(f"/api/region/{rid}/layer/{layers[0]['id']}")
+    assert response.status_code == 403 and response.get_json()["error"] == "outside_roots"
 
 
 def test_odd_identifiers_and_empty_manifest_open_without_errors(tmp_path):

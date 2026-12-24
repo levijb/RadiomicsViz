@@ -572,6 +572,10 @@ def long_list(page, _manifest):
     for _ in range(30):
         page.keyboard.press("j")
     expect(heading).to_contain_text("lesion_030")
+    # Its image exists, but not in this study's folders.
+    expect(page.locator("#c-background option:checked")).to_have_text("T1 (outside the study's folders)")
+    expect(page.locator("#layer-warnings")).to_have_text(
+        "image T1: the file is outside the study's data and output folders.")
     inside = page.evaluate("""() => {
       const list = document.getElementById("region-items"), row = list.querySelector(".selected");
       const frame = list.getBoundingClientRect(), box = row.getBoundingClientRect();
@@ -598,6 +602,8 @@ def main(exe, *selected):
         write_volume(work / "changed/data/T1.nii.gz", texture(8))
         many = write_handmade_manifest(work / "many", [("sub-001", "ses-01", f"lesion_{i:03}") for i in range(210)],
                                        modalities=("T1",))
+        edit_table(many, lambda rows: [{**item, "image_path": str(work / "changed/data/T1.nii.gz")}
+                                       if item["region_id"] == "lesion_030" else item for item in rows])
         groups = ((manifest, [], CHECKS), (changed, ["--verify-integrity"], [integrity]), (many, [], [long_list]))
         assert set(selected) <= {check.__name__ for *_, checks in groups for check in checks}, selected
         browser = playwright.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])

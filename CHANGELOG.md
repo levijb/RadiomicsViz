@@ -58,7 +58,7 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   differently, or whose compressed data are damaged, is refused with a message.
 - Fixed the manifest viewer's layers. A region opens at its centroid and shows
   only its own mask label. The chosen images, maps and ranges stay from region
-  to region, layers keep their order, and a layer that cannot be shown says so
+  to region, layers keep their order, and a layer that cannot be shown says why
   without holding up the others.
 - Drew the values at and below Min in the lowest color in the manifest viewer.
   They were invisible. "Hide values below min" now only hides values. The

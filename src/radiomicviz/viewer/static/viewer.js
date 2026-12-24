@@ -318,6 +318,8 @@
     return role === "feature" ? layer.feature : role === "habitat" ? "habitat " + layer.method
       : role === "mask" ? "region mask" : "image " + layer.modality;
   }
+  const whereabouts = (layer) => (layer.outside ? "outside the study's data and output folders" : "not on disk");
+  const unavailable = (layer, missing) => (layer.available ? "" : layer.outside ? " (outside the study's folders)" : missing);
   function startLoad(role) {
     const detail = state.detail, latest = requests[role]();
     return () => latest() && detail === state.detail;
@@ -330,7 +332,7 @@
     try {
       if (!layer || !layer.available) {
         removeVolume(role);
-        if (layer) say(role, "warn", layerName(role, layer) + ": the file is not on disk.");
+        if (layer) say(role, "warn", layerName(role, layer) + ": the file is " + whereabouts(layer) + ".");
       } else {
         // Masks have no display window.
         const { stats, warnings } = role === "background" || role === "feature" ? await layerStats(layer) : { warnings: [] };
@@ -542,7 +544,7 @@
     const chosen = state.chosen;
     const background = clear($("c-background"));
     for (const layer of detail.layers.filter((item) => item.kind === "image")) {
-      background.append(option(layer.id, layer.modality + (layer.available ? "" : " (input not found)"), layer.modality === chosen.background));
+      background.append(option(layer.id, layer.modality + unavailable(layer, " (input not found)"), layer.modality === chosen.background));
     }
     const habitat = clear($("c-habitat"));
     habitat.append(option("", "none"));
@@ -592,7 +594,7 @@
         // The chosen feature stays listed when it does not match, because its map is still shown.
         if (query && !item.feature.toLowerCase().includes(query) && item.feature !== chosen) continue;
         state.featureLayers.push(Object.assign({ name: item.id + ".nii", modality: modality, kind: "feature_map", stage: "voxelwise" }, item));
-        group.append(option(item.id, item.feature + (item.available ? "" : " (missing)"), item.feature === chosen));
+        group.append(option(item.id, item.feature + unavailable(item, " (missing)"), item.feature === chosen));
       }
       if (group.children.length) select.append(group);
     }
@@ -658,7 +660,7 @@
         el("td", { text: (layer.feature || layer.kind) + (layer.modality ? " (" + layer.modality + ")" : "") + (layer.method ? " " + layer.method : "") }),
         el("td", { text: layer.stage + ", " + (state.project ? state.project.variant : "") }),
         el("td", { text: shown.has(layer.name) ? "yes" : "" }),
-        el("td", { text: geometry ? geometry.size.join(" x ") : (layer.available ? "" : "not on disk") }),
+        el("td", { text: geometry ? geometry.size.join(" x ") : (layer.available ? "" : whereabouts(layer)) }),
         el("td", { text: geometry ? geometry.spacing.map(fmt).join(", ") : "" }),
         el("td", { text: geometry ? geometry.origin.map(fmt).join(", ") : "" }),
         el("td", { text: counts }),
