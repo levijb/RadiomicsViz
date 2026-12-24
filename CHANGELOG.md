@@ -70,7 +70,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   ordinary words and measured numbers stay. Blind mode also no longer sends
   file names with the volumes, checks the diagnostics of a region, and never
   uses a recorded name as an alias. Both viewers hide more kinds of path.
-- Named the file in an error about a file that cannot be added.
+- Named the file in an error about a file that cannot be added, and the way out
+  when a frame lies too far into a compressed file.
 - Accepted positions on an image's edge in Go to RAS.
 - Rounded readouts of single-precision data to seven digits.
 - Reset the controls together with the picture after Back or a reload.

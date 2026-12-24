@@ -559,7 +559,9 @@ def budgets(exe, browser, work, root):
             measured(index, hit=True)
         measured(0, hit=False)
         frame(page, 11)
-        expect(page.locator("#relationship")).to_have_text("frame requires 6688 expanded bytes; limit is 4096")
+        expect(page.locator("#relationship")).to_have_text(
+            "Frame 12 lies too far into this compressed file (6,688 bytes expanded, the limit is 4,096). "
+            "An uncompressed copy (.nii) shows all frames.")
         expect(position).to_have_text("Frame 12 unavailable")
         expect(readout).to_be_empty()
         print("Valid compressed frame 11 refused before expansion (6688 required, 4096 allowed).")

@@ -420,9 +420,11 @@ class FrameStore:
         expanded = offset + series.frame_bytes if compressed else series.frame_bytes
         reserve = 2 * size + SCRATCH
         if series.frame_bytes > self.limits.frame:
-            raise VolumeError("too_large", f"frame exceeds the {self.limits.frame}-byte frame limit")
+            raise VolumeError("too_large", f"A frame of this sequence is too large to show ({series.frame_bytes:,} bytes "
+                              f"of voxel data, the limit is {self.limits.frame:,}).")
         if expanded > self.limits.expanded:
-            raise VolumeError("too_large", f"frame requires {expanded} expanded bytes; limit is {self.limits.expanded}")
+            raise VolumeError("too_large", f"Frame {frame + 1} lies too far into this compressed file ({expanded:,} bytes "
+                              f"expanded, the limit is {self.limits.expanded:,}). An uncompressed copy (.nii) shows all frames.")
         if reserve > self.limits.live:
             raise VolumeError("too_large", f"frame requires {reserve} live bytes; limit is {self.limits.live}")
         if not self._slot.acquire(timeout=wait):
