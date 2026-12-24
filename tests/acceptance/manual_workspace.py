@@ -132,8 +132,12 @@ def footer(page, *, narrow=False):
     if narrow and width <= 480:
         assert readout["x"] + readout["width"] <= disclaimer["x"]
         assert disclaimer["y"] + disclaimer["height"] <= ras["y"]
-    else:
+    elif narrow or width > 900:
         assert ras["x"] + ras["width"] <= disclaimer["x"]
+    else:
+        # The navigation and the disclaimer share a column, which leaves the readout half of the width.
+        assert ras["y"] + ras["height"] <= disclaimer["y"]
+        assert width / 2 < readout["width"] <= disclaimer["x"] - readout["x"]
     assert page.locator("header #background-readout").count() == 1
     assert page.locator("footer #background-readout").count() == 0
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
@@ -444,6 +448,8 @@ def check(python):
                 masks(page, "Header roundoff.nii", True)
                 expect(displayed(page, "Header roundoff.nii").locator(".layer-warning")).to_have_count(0)
                 page.get_by_role("button", name="Hide sidebar").click()
+                footer(page)
+                page.set_viewport_size({"width": 760, "height": 760})
                 footer(page)
                 page.set_viewport_size({"width": 390, "height": 760})
                 footer(page, narrow=True)
