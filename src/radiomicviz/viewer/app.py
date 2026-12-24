@@ -767,11 +767,12 @@ def build_app(
         feature = request.args.get("feature") or ""
         rid = request.args.get("rid") or ""
         if stage not in {"whole", "habitat_features"} or feature_parts(feature) is None:
-            raise ApiError(400, "bad_request", "choose stage=whole or habitat_features and a feature column")
+            raise ApiError(400, "bad_request", "enter a feature column, such as original_firstorder_Mean")
         name = "whole_region" if stage == "whole" else "habitat_features"
         table = load_table(layout.stage_table_paths(catalog.output_root, stage, catalog.variant)[name])
         if table is None or feature not in table.index:
-            raise ApiError(404, "no_table", "the cohort table or feature column is not on disk")
+            problem = "is not on disk" if table is None else f"has no column {feature}"
+            raise ApiError(404, "no_table", f"the {name} table {problem}")
         modalities = table.text("modality")
         if stage == "whole":
             ok = table.text("error")

@@ -250,7 +250,7 @@ def late_region_list(page):
         expect(items).to_have_text(names(KEYS[2:]))
     released(page)
     expect(items).to_have_text(names(KEYS[2:]))
-    expect(page.locator("#region-count")).to_have_text("1 regions match")
+    expect(page.locator("#region-count")).to_have_text("1 region matches")
 
     page.route("**/api/regions?*", lambda route: route.fulfill(status=500, json={"message": "Synthetic list failure"}))
     subject.select_option("")

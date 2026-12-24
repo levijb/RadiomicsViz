@@ -365,6 +365,19 @@ def test_tables_distributions_and_downloads_match_the_files(tree):
         assert hashlib.sha256(body).hexdigest() == hashlib.sha256((output_root / item["relative_path"]).read_bytes()).hexdigest()
 
 
+def test_a_chart_that_cannot_be_drawn_says_why(tmp_path):
+    client = _client(support.build_tree(tmp_path, stages=("whole",))[0])
+
+    def message(stage, feature):
+        response = client.get(f"/api/cohort/distribution?stage={stage}&modality=T1&feature={feature}")
+        assert response.status_code in (400, 404)
+        return response.get_json()["message"]
+
+    assert message("whole", "") == "enter a feature column, such as original_firstorder_Mean"
+    assert message("whole", "original_firstorder_Men") == "the whole_region table has no column original_firstorder_Men"
+    assert message("habitat_features", "original_firstorder_Mean") == "the habitat_features table is not on disk"
+
+
 def test_browsers_do_not_fill_in_the_controls_of_an_earlier_visit():
     """After Back or a reload the picture starts afresh, so every control has to as well."""
     class Controls(HTMLParser):

@@ -11,7 +11,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from browser import installed, observe_renderer, page_at, server
-from fixtures import (KEYS, SHAPE, block_mask, build_tree, read_json, region_path, texture, write_csv,
+from fixtures import (KEYS, ROI_FEATURES, SHAPE, block_mask, build_tree, read_json, region_path, texture, write_csv,
                       write_handmade_manifest, write_json, write_volume)
 from manifest_requests import (MEAN, feature_layer, layer_path, layers, region_id, row, settled, shown, start, title,
                                volume_count)
@@ -19,6 +19,7 @@ from manual_workspace import sample
 from results_integrity import hold_response, wait_held
 
 CONTRAST = "original_glcm_Contrast"
+BANDS = (-2, 3, 8, np.nan)
 TILT = math.radians(30)
 OBLIQUE = (math.cos(TILT), -math.sin(TILT), 0, math.sin(TILT), math.cos(TILT), 0, 0, 0, 1)
 
@@ -32,10 +33,10 @@ CORNER = tilted_point(4)
 OBLIQUE_CENTROID = tuple(sign * value for sign, value in zip((-1, -1, 1), tilted_point(5.5)))
 
 
-def edit_manifest(manifest, change):
-    with manifest.open(encoding="utf-8", newline="") as handle:
+def edit_table(path, change):
+    with path.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
-    write_csv(manifest, change(rows))
+    write_csv(path, change(rows))
 
 
 def tree(root):
@@ -50,8 +51,19 @@ def tree(root):
                 write_volume(unit / (name + ".nrrd"), values[4:8, 4:8, 4:8], **grid)
             record = read_json(unit / "completion.json")
             write_json(unit / "completion.json", {**record, "map_names": [MEAN, CONTRAST]})
+    # One value for each x, so that a quarter of the map has the lowest value and a quarter has none.
+    write_volume(region_path(manifest, KEYS[1]) / "radiomics/voxelwise/b32/FLAIR" / (CONTRAST + ".nrrd"),
+                 np.tile(np.array(BANDS, np.float32), (4, 4, 1)), origin=(4, 4, 4))
     zones = np.arange(64, dtype=np.uint8).reshape(4, 4, 4) % 5 + 1
     write_volume(region_path(manifest, KEYS[0]) / "habitats/fixed_k2/b32/mask.nii.gz", zones, origin=(4, 4, 4))
+    # Labels 1 and 4 only, each in a corner of the grid.
+    corners = np.zeros((4, 4, 4), np.uint8)
+    corners[0, 0, 0], corners[3, 3, 3] = 4, 1
+    write_volume(region_path(manifest, KEYS[0]) / "habitats/adaptive_k1to3/b32/mask.nii.gz", corners, origin=(4, 4, 4))
+    # The second region has no T1 elongation.
+    edit_table(output / "tables/whole/b32/whole_region.csv", lambda rows: [
+        {**item, ROI_FEATURES[0]: "nan"} if (item["region_id"], item["modality"]) == (KEYS[1][2], "T1") else item
+        for item in rows])
     # The second region is label 2 of a file that also holds another region, and T1 has a mask of its own.
     both = write_volume(data / "two-regions.nii.gz", block_mask((4, 4, 4), 64) + 2 * block_mask((0, 0, 0), 64))
     own = write_volume(data / "t1-mask.nii.gz", block_mask((8, 8, 8), 64))
@@ -69,7 +81,7 @@ def tree(root):
                 item.update(image_path=str(tilted if flair else coarse), mask_path=str(mask))
         return rows
 
-    edit_manifest(manifest, change)
+    edit_table(manifest, change)
     write_csv(output / "qc/habitats_b32_qc.csv", [
         dict(check_id=f"synthetic_{number:03}", status="WARN", unit_key="", message="") for number in range(620)])
     return manifest, output
@@ -215,8 +227,15 @@ def choices_stay(page, _manifest):
     habitat.select_option("fixed_k2")
     legend = page.locator("#habitat-legend > span")
     expect(legend).to_have_text([f"label {value}" for value in range(1, 6)])
-    colors = legend.locator("i").evaluate_all("swatches => swatches.map(swatch => swatch.style.background)")
+    swatches = "swatches => swatches.map(swatch => swatch.style.background)"
+    colors = legend.locator("i").evaluate_all(swatches)
     assert len(set(colors[:4])) == 4 and "rgb(0, 0, 0)" not in colors, colors
+    # The legend lists only the labels that the file has.
+    habitat.select_option("adaptive_k1to3")
+    expect(legend).to_have_text(["label 1", "label 4"])
+    assert legend.locator("i").evaluate_all(swatches) == [colors[0], colors[3]]
+    habitat.select_option("fixed_k2")
+    expect(legend).to_have_count(5)
     modality.select_option("T1")
     feature.select_option(label=CONTRAST)
     shown(page, "image T1", "region mask", "habitat fixed_k2", CONTRAST)
@@ -288,6 +307,57 @@ def map_range(page, _manifest):
     assert (low.input_value(), high.input_value()) != automatic
 
 
+def map_colors(page, _manifest):
+    """A map's lowest values have a color unless they are hidden on purpose, and missing ones never have one."""
+    start(page)
+    row(page, 1).click()
+    title(page, 1)
+    settled(page)
+    low, hide = page.locator("#c-map-min"), page.locator("#c-map-threshold")
+    page.locator("#c-mask").uncheck()
+    points = [[-x, -5, 5] for x in range(4, 8)]
+    go(page, *points[0])
+    page.locator("#c-map-feature").select_option(label=CONTRAST)
+    shown(page, "image FLAIR", CONTRAST)
+    expect(low).to_have_value("-2")
+    page.evaluate("() => { window.nativeAcceptanceViewer.opts.crosshairWidth = 0; }")
+    page.locator("#gl").scroll_into_view_if_needed()
+    readout = page.locator("#readout > div").last
+    for point, value in zip(points, BANDS):
+        go(page, *point)
+        expect(readout).to_have_text(f"{CONTRAST}: {value}".replace("nan", "NaN"))
+
+    def colors(empty):
+        seen = sample(page, points)
+        return seen, [max(abs(a - b) for a, b in zip(*pair)) > 12 for pair in zip(seen, empty)]
+
+    page.locator("#c-map").uncheck()
+    shown(page, "image FLAIR")
+    image = sample(page, points)
+    page.locator("#c-map").check()
+    shown(page, "image FLAIR", CONTRAST)
+    everywhere = [True, True, True, False]
+    assert colors(image)[1] == everywhere, colors(image)
+    low.fill("0")
+    low.press("Tab")
+    raised, drawn = colors(image)
+    assert drawn == everywhere, (raised, image)
+    hide.check()
+    hidden, drawn = colors(image)
+    assert drawn == [False, True, True, False] and hidden[1:3] == raised[1:3], (hidden, raised, image)
+    go(page, *points[0])
+    expect(readout).to_have_text(CONTRAST + ": -2")
+    hide.uncheck()
+    assert colors(image)[0] == raised
+
+    # Without an image the map is the first layer, and stays empty where it has no value.
+    rid = region_id(page, 1)
+    refuse(page, layer_path(rid, layers(page, rid)["T1"]))
+    page.locator("#c-background").select_option(label="T1")
+    shown(page, CONTRAST)
+    assert colors([(0, 0, 0)] * 4)[1] == everywhere, colors([(0, 0, 0)] * 4)
+
+
 def layer_switches(page, _manifest):
     """Switching a layer off clears it from the readout and the table, and it returns to its place in the picture."""
     start(page)
@@ -352,6 +422,55 @@ def qc_rows(page, _manifest):
     expect(count).to_have_text("0 rows")
 
 
+def cohort_chart(page, _manifest):
+    """The chart marks the selected region, also after another one is opened, and says when it has no value."""
+    start(page)
+    tabs, meta, feature = page.get_by_role("tab"), page.locator("#k-meta"), page.locator("#k-feature")
+
+    def chart(name):
+        feature.fill(name)
+        page.locator("#k-go").click()
+
+    tabs.filter(has_text="Cohort").click()
+    page.locator("#k-modality").select_option("T1")
+    chart("")
+    expect(meta).to_have_text("Could not load: enter a feature column, such as original_firstorder_Mean")
+    chart(ROI_FEATURES[0])
+    expect(meta).to_contain_text("n=2, non-finite 1")
+    expect(meta).to_contain_text("Selected region percentile rank 50.")
+    tabs.filter(has_text="Regions").click()
+    row(page, 1).click()
+    title(page, 1)
+    # A column that was typed but not shown yet does not replace the chart.
+    tabs.filter(has_text="Cohort").click()
+    expect(meta).to_contain_text("The selected region has no value here.")
+    chart(MEAN)
+    expect(meta).to_contain_text("Selected region percentile rank 50.")
+    feature.fill(ROI_FEATURES[0])
+    tabs.filter(has_text="Regions").click()
+    row(page, 2).click()
+    title(page, 2)
+    tabs.filter(has_text="Cohort").click()
+    expect(meta).to_contain_text("n=3, non-finite 0")
+    expect(meta).to_contain_text("Selected region percentile rank 83.3333.")
+
+
+def back_button(page, _manifest):
+    """The page starts afresh after Back, so no control may keep its old value."""
+    values = """() => [...document.querySelectorAll("input, select")].map(control =>
+      control.type === "checkbox" ? control.checked : control.value)"""
+    start(page)
+    before = page.evaluate(values)
+    page.locator("#c-mask").uncheck()
+    page.locator("#c-map-opacity").fill("0.2")
+    page.locator("#c-slice").select_option("axial")
+    page.locator("#f-sort").select_option("voxels")
+    page.goto("about:blank")
+    page.go_back()
+    start(page)
+    assert page.evaluate(values) == before
+
+
 def rescan(page, manifest):
     """Rescan also updates the tab that is open."""
     page.wait_for_function("() => document.body.dataset.ready === 'true'")
@@ -380,7 +499,7 @@ def rescan(page, manifest):
         rows = list(csv.DictReader(handle))
     write_csv(table, rows[:-1])
     original = manifest.read_bytes()
-    edit_manifest(manifest, lambda rows: [*rows, {**rows[0], "modality": "T2"}])
+    edit_table(manifest, lambda rows: [*rows, {**rows[0], "modality": "T2"}])
     try:
         again.click()
         expect(modality.locator("option")).to_have_text(["FLAIR", "T1", "T2"])
@@ -424,7 +543,8 @@ def long_list(page, _manifest):
     assert inside and page.evaluate("scrollY") == top
 
 
-CHECKS = (layer_errors, region_masks, early_layout, oblique, choices_stay, map_range, layer_switches, region_list, qc_rows, rescan)
+CHECKS = (layer_errors, region_masks, early_layout, oblique, choices_stay, map_range, map_colors, layer_switches,
+          region_list, qc_rows, cohort_chart, back_button, rescan)
 
 
 def main(exe, *selected):

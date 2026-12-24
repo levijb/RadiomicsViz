@@ -8,6 +8,7 @@
   const HABITAT_METHODS = ["fixed_k2", "adaptive_k1to3", "geometric_1mm"];
   const MAP_COLORMAPS = ["viridis", "plasma", "inferno", "hot", "warm", "cool", "gray"];
   const LABEL_COLORS = [[230, 75, 53], [77, 187, 213], [0, 160, 135], [243, 155, 18]];
+  const MOST_LABELS = 32;
   const LAYER_ROLES = ["background", "mask", "habitat", "feature"]; // From the bottom of the picture to the top.
   const state = {
     project: null, regions: [], total: 0, rid: null, detail: null, nv: null,
@@ -17,7 +18,7 @@
     featureLayers: [], lockedRange: null, statsCache: {}, readoutNames: {},
     // The crosshair's position (RAS mm), and the volume whose grid it was last placed on.
     world: null, grid: null,
-    wholeData: null, habitatData: null, qcRows: 0,
+    wholeData: null, habitatData: null, qcRows: 0, chart: null,
   };
   // One ticket sequence for each part of the page that a late response could overwrite.
   const requests = Object.fromEntries(["regions", "region", "background", "mask", "habitat", "feature", "whole", "habitatTable",
@@ -85,6 +86,7 @@
   const messages = Object.fromEntries(["region", ...LAYER_ROLES, "range"].map((about) => [about, el("div")]));
   $("layer-warnings").append(...Object.values(messages));
   function say(about, kind, text) { messages[about].append(el("p", { class: kind + "-text", text: text })); }
+  function counted(number, noun) { return number + " " + noun + (number === 1 ? "" : "s"); }
   function regionName(row) { return row.subject + " / " + row.session + " / " + row.region; }
   function safeFileName(text) { return String(text).replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120); }
 
@@ -99,7 +101,11 @@
     }
     for (const tab of document.querySelectorAll(".tab")) tab.classList.toggle("active", tab.id === "tab-" + name);
     if (name === "qc") loadQc();
-    if (name === "cohort") loadCohortRegions();
+    if (name === "cohort") {
+      loadCohortRegions();
+      // The chart marks the selected region.
+      if (state.chart && state.chart.rid !== state.rid) loadDistribution(state.chart.query);
+    }
     if (name === "regions") {
       if (state.pendingRid) { const rid = state.pendingRid; state.pendingRid = null; openRegion(rid, true); }
       else if (state.nv) { if (state.nv.resizeListener) state.nv.resizeListener(); state.nv.drawScene(); }
@@ -121,7 +127,7 @@
     state.project = await api("/api/project");
     const project = state.project;
     $("project-line").textContent = "Variant " + project.variant +
-      ", " + project.counts.regions + " regions";
+      ", " + counted(project.counts.regions, "region");
     const table = clear($("project-table"));
     const rows = [
       ["Subjects", project.counts.subjects], ["Sessions", project.counts.sessions],
@@ -201,7 +207,7 @@
       // Opening one of these tabs reads its tables, so only the open one is out of date.
       if ($("tab-qc").classList.contains("active")) loadQc();
       if ($("tab-cohort").classList.contains("active")) loadCohortRegions();
-      if ($("k-meta").textContent) loadDistribution();
+      if (state.chart) loadDistribution(state.chart.query);
       if (state.rid) await openRegion(state.rid, true);
     } catch (error) { showError($("banners"), error); }
   });
@@ -226,7 +232,7 @@
       state.total = data.total;
       state.regions = reset ? data.regions : state.regions.concat(data.regions);
       renderRegions();
-      $("region-count").textContent = state.total + " regions match";
+      $("region-count").textContent = counted(state.total, "region") + (state.total === 1 ? " matches" : " match");
     } catch (error) {
       if (!current()) return;
       if (reset) { state.total = 0; state.regions = []; renderRegions(); }
@@ -366,6 +372,8 @@
   }
   function layersChanged() {
     const nv = state.nv, volumes = nv ? nv.volumes : [];
+    // Without an image, a map is the first layer, and NiiVue would paint its missing voxels too.
+    if (nv) nv.isAlphaClipDark = Boolean(volumes.length) && volumes[0] === state.volumes.feature;
     // Without a volume there is no grid, and NiiVue cannot place the crosshair.
     $("c-centroid").disabled = !volumes.length || !regionCentroid();
     if (!volumes.length) {
@@ -424,6 +432,23 @@
     }
     return found;
   }
+  function showMapRange(volume, low, high) {
+    // NiiVue draws the values at or below the start of a map's range like missing ones: not at all. Raise them a little
+    // in the copy that it draws, so that they get the lowest color. The readout keeps the file's own values.
+    if (!volume.measured) {
+      const read = volume.getValue;
+      volume.measured = volume.img;
+      volume.getValue = (...voxel) => {
+        const drawn = volume.img;
+        volume.img = volume.measured;
+        try { return read.apply(volume, voxel); } finally { volume.img = drawn; }
+      };
+    }
+    const start = Math.fround(low), lowest = low + (high - low) / 512, hide = $("c-map-threshold").checked;
+    volume.img = volume.measured.map((value) =>
+      (value === start || (value < start && !hide && value !== -Infinity) ? lowest : value));
+    setDisplayRange(volume, low, high);
+  }
   function labelColor(value) { return LABEL_COLORS[(value - 1) % LABEL_COLORS.length]; }
   function loadHabitat() {
     const method = $("c-habitat").value;
@@ -439,14 +464,15 @@
         })),
       });
       // A run that has not written its zone table yet still has labels to tell apart.
-      const maxLabel = Math.max(1, Math.min(volume.global_max, 32), ...zones.map((row) => Number(row.mask_label_value) || 0));
+      const labels = new Set(zones.map((row) => Number(row.mask_label_value)).filter((value) => value > 0));
+      for (const value of volume.img) if (value > 0 && value <= MOST_LABELS) labels.add(value);
       const lut = { R: [0], G: [0], B: [0], A: [0], I: [0], labels: [""] };
       const legend = $("habitat-legend");
-      for (let value = 1; value <= maxLabel; value++) {
+      for (const value of [...labels].sort((a, b) => a - b)) {
         const [red, green, blue] = labelColor(value);
         const zone = zones.find((row) => Number(row.mask_label_value) === value);
         lut.R.push(red); lut.G.push(green); lut.B.push(blue); lut.A.push(255); lut.I.push(value);
-        lut.labels.push(zone ? zone.zone_name : "label " + value);
+        lut.labels[value] = zone ? zone.zone_name : "label " + value;
         const swatch = el("i");
         swatch.style.background = "rgb(" + labelColor(value).join(",") + ")";
         legend.append(el("span", null, swatch, lut.labels[value]));
@@ -463,8 +489,7 @@
       const [low, high] = (locked && state.lockedRange) || [stats.cal_min, stats.cal_max];
       if (locked) state.lockedRange = [low, high];
       $("c-map-min").value = fmt(low); $("c-map-max").value = fmt(high);
-      volume.colormapType = $("c-map-threshold").checked ? 1 : 0;
-      setDisplayRange(volume, low, high);
+      showMapRange(volume, low, high);
     });
   }
   function renderReadout(location) {
@@ -591,12 +616,12 @@
     clear(messages.range);
     if (!(high > low)) { if (volume) say("range", "fail", "Min must be below Max. The map still uses " + fmt(volume.cal_min) + " to " + fmt(volume.cal_max) + "."); return; }
     if ($("c-map-lock").checked) state.lockedRange = [low, high];
-    if (volume) { setDisplayRange(volume, low, high); state.nv.updateGLVolume(); }
+    if (volume) { showMapRange(volume, low, high); state.nv.updateGLVolume(); }
   });
   $("c-map-opacity").addEventListener("input", () => { const volume = state.volumes.feature; if (volume) { volume.opacity = Number($("c-map-opacity").value); state.nv.updateGLVolume(); } });
   $("c-map-threshold").addEventListener("change", () => {
     const volume = state.volumes.feature;
-    if (volume) { volume.colormapType = $("c-map-threshold").checked ? 1 : 0; state.nv.updateGLVolume(); }
+    if (volume) { showMapRange(volume, volume.robust_min, volume.robust_max); state.nv.updateGLVolume(); }
   });
   $("c-map-lock").addEventListener("change", () => {
     // Without a map there is no range to keep yet. The next map's range is then the one kept.
@@ -834,20 +859,26 @@
   function cohortStageChanged() { for (const id of ["k-method", "k-zone"]) $(id).disabled = $("k-stage").value !== "habitat_features"; }
   $("k-stage").addEventListener("change", cohortStageChanged);
   cohortStageChanged();
-  $("k-go").addEventListener("click", () => loadDistribution());
-  $("k-feature").addEventListener("keydown", (event) => { if (event.key === "Enter") loadDistribution(); });
-  async function loadDistribution() {
-    const current = requests.distribution();
-    const params = new URLSearchParams({ stage: $("k-stage").value, modality: $("k-modality").value, feature: $("k-feature").value.trim() });
-    if ($("k-stage").value === "habitat_features") { params.set("method", $("k-method").value); params.set("zone", $("k-zone").value); }
-    if (state.rid) params.set("rid", state.rid);
+  $("k-go").addEventListener("click", () => showDistribution());
+  $("k-feature").addEventListener("keydown", (event) => { if (event.key === "Enter") showDistribution(); });
+  function showDistribution() {
+    const query = { stage: $("k-stage").value, modality: $("k-modality").value, feature: $("k-feature").value.trim() };
+    if (query.stage === "habitat_features") Object.assign(query, { method: $("k-method").value, zone: $("k-zone").value });
+    loadDistribution(query);
+  }
+  async function loadDistribution(query) {
+    const current = requests.distribution(), rid = state.rid;
+    state.chart = { query: query, rid: rid };
+    const params = new URLSearchParams(query);
+    if (rid) params.set("rid", rid);
     try {
       const data = await api("/api/cohort/distribution?" + params.toString());
       if (!current()) return;
       drawHistogram($("k-hist"), data, data.feature);
       const summary = data.summary ? "median " + fmt(data.summary.median) + ", IQR " + fmt(data.summary.q25) + " to " + fmt(data.summary.q75) + ", range " + fmt(data.summary.min) + " to " + fmt(data.summary.max) : "no finite values";
       $("k-meta").textContent = "Stage " + STAGE_LABEL[data.stage] + ", variant " + data.variant + ", modality " + data.modality + ": n=" + data.n + ", non-finite " + data.n_nonfinite +
-        ", " + summary + (data.selected_percentile === null ? "" : ". Selected region percentile rank " + fmt(data.selected_percentile)) + ". Viewer-derived.";
+        ", " + summary + (data.selected_percentile !== null ? ". Selected region percentile rank " + fmt(data.selected_percentile)
+          : rid ? ". The selected region has no value here" : "") + ". Viewer-derived.";
     } catch (error) {
       if (!current()) return;
       const plot = $("k-hist");
@@ -904,7 +935,7 @@
       }
       state.qcRows += data.rows.length;
       more.hidden = state.qcRows >= data.total;
-      $("q-count").textContent = data.total + " rows" + (more.hidden ? "" : ", the first " + state.qcRows + " listed");
+      $("q-count").textContent = counted(data.total, "row") + (more.hidden ? "" : ", the first " + state.qcRows + " listed");
       for (const row of data.rows) {
         const link = row.rid ? el("a", { href: "#", text: "open", onclick: (event) => { event.preventDefault(); openRegion(row.rid); } }) : el("span", { text: "" });
         table.append(el("tr", null, el("td", { text: STAGE_LABEL[row.stage] || row.stage }), el("td", { text: row.kind }), el("td", { text: row.status }), el("td", { text: row.code }),

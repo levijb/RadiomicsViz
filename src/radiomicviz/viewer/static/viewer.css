@@ -48,6 +48,7 @@ table.kv td:first-child { color: var(--muted); padding-right: 12px; }
 .region-main { flex: 1; min-width: 0; }
 .filters label { display: inline-flex; gap: 4px; align-items: center; margin: 2px 8px 2px 0; }
 .filters.inline { margin-bottom: 8px; }
+.filters input[type="number"], .viewer-controls input[type="number"], #ras-controls input { width: 7em; }
 .viewer-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .viewer-controls fieldset { border: 1px solid var(--line); padding: 4px 8px; }
 .viewer-controls label { display: inline-flex; gap: 4px; align-items: center; margin-right: 8px; }
