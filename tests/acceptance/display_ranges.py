@@ -141,6 +141,18 @@ def sequence_ranges(browser, exe, work, files):
         expect(shown).to_have_text("5 / 6")
         expect(page.locator("#frame-controls")).to_have_attribute(
             "title", f"Every frame uses the display range 0 to {map_high:.4g} (viewer-derived).")
+
+        # Without a range from the server NiiVue measures each frame by itself, so none is said to be shared.
+        def without_range(route):
+            response = route.fetch()
+            body = response.body()
+            route.fulfill(response=response, body=body[:124] + bytes(8) + body[132:])
+
+        page.route("**/api/files/**", without_range)
+        slider.fill("1")
+        expect(shown).to_have_text("2 / 6")
+        assert page.evaluate(ranges)[0][1] < map_high
+        expect(page.locator("#frame-controls")).to_have_attribute("title", "")
     print("Six frames share one viewer-derived range, and a contrast set with the mouse stays from frame to frame.")
 
 

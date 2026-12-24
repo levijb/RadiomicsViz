@@ -144,8 +144,10 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       const time = driver?.time;
       const timing = time ? " · " + Number((time.origin + frame * time.step).toPrecision(8)) + " " + time.unit : "";
       position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + timing : "";
-      const {robust_min: low, robust_max: high} = nv.volumes[0] || {};
-      const derived = driver?.sequence && !driver.saved_range && ["image", "map"].includes(driver.role || driver.kind);
+      const {robust_min: low, robust_max: high, hdr} = nv.volumes[0] || {};
+      // The server writes the range into every frame's header, unless it found no two different values.
+      const derived = driver?.sequence && !driver.saved_range && hdr?.cal_min < hdr?.cal_max
+        && ["image", "map"].includes(driver.role || driver.kind);
       sliderControls.title = "";
       if (derived && low < high) {
         // Round to a fraction of the range, because a map's range starts just below its lowest value.
