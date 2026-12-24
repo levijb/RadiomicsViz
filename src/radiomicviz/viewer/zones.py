@@ -15,7 +15,7 @@ class ZoneBinding:
     name: str
 
     def public(self, scrub_text=str):
-        return {"label": self.label, "zone_id": self.zone_id, "name": scrub_text(self.name)}
+        return {"label": self.label, "zone_id": scrub_text(self.zone_id), "name": scrub_text(self.name)}
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ class ZoneScope:
                 matches_label = False
             if not matches_label:
                 raise RowLookupError("The recorded row disagrees with the mask label.")
-        identity = (*visible_region, self.method, self.variant, binding.zone_id, modality)
+        identity = (*visible_region, self.method, self.variant, scrub_text(binding.zone_id), modality)
         status = row.get("zone_status") or "not recorded"
         return {
             "identity": dict(zip(ZONE_KEY, identity)),

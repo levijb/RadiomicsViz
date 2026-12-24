@@ -66,9 +66,10 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Completed the manifest viewer's lists. The QC list can show every row, a
   status filter alone finds its regions, the integrity check covers every file,
   and the cohort chart follows the selected region.
-- Replaced only whole identifiers in blind mode, so ordinary words and numbers
-  stay. Blind mode also no longer sends file names with the volumes. Both
-  viewers hide more kinds of path.
+- Replaced only whole identifiers in blind mode, also inside file names, so
+  ordinary words and measured numbers stay. Blind mode also no longer sends
+  file names with the volumes, checks the diagnostics of a region, and never
+  uses a recorded name as an alias. Both viewers hide more kinds of path.
 - Named the file in an error about a file that cannot be added.
 - Accepted positions on an image's edge in Go to RAS.
 - Rounded readouts of single-precision data to seven digits.

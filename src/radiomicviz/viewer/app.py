@@ -16,7 +16,7 @@ import re
 import secrets
 import threading
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file
 from flask.json.provider import DefaultJSONProvider
@@ -115,12 +115,15 @@ def build_app(
         return tables.get(path) if catalog.contained(path) else None
 
     # ------------------------------------------------------------------ privacy helpers
-    def scrub(text: object, rid: str | None = None) -> str:
-        """Remove machine paths and, in blind mode, identifiers from free text (about one region, given its rid)."""
+    def scrub(text: object, rid: str | None = None, column: str = "") -> str:
+        """Remove machine paths and, in blind mode, identifiers from free text.
+
+        ``rid`` names the region that the text is about, and ``column`` the table column that it comes from.
+        """
         if catalog is None:
             return str(text)
         _, hide_paths, hide_names = scan_names()
-        return hide_names(hide_paths(text), rid)
+        return hide_names(hide_paths(text), rid, column)
 
     named = None
 
@@ -129,21 +132,22 @@ def build_app(
         nonlocal named
         snapshot, known = catalog.snapshot, named
         if known is None or known[0] is not snapshot:
+            keys = {rid: region.key for rid, region in snapshot.regions.items()}
+            s, e, r = (_alias_prefix(letter, keys.values()) for letter in "SER")
             subjects: dict[str, str] = {}
             sessions: dict[str, dict[str, str]] = {}
             aliases: dict[str, tuple[str, str, str]] = {}
             for number, rid in enumerate(snapshot.order, start=1):
                 region = snapshot.regions[rid]
                 visits = sessions.setdefault(region.subject, {})
-                aliases[rid] = (subjects.setdefault(region.subject, f"S{len(subjects) + 1:03d}"),
-                                visits.setdefault(region.session, f"E{len(visits) + 1:02d}"), f"R{number:04d}")
+                aliases[rid] = (subjects.setdefault(region.subject, f"{s}{len(subjects) + 1:03d}"),
+                                visits.setdefault(region.session, f"{e}{len(visits) + 1:02d}"), f"{r}{number:04d}")
             roots = [(snapshot.output_root, "<output_root>")]
             if snapshot.data_root is not None:
                 # A source folder can hold identifiers that the manifest does not record.
                 roots.append((snapshot.data_root, None if blind else "<data_root>"))
-            keys = {rid: region.key for rid, region in snapshot.regions.items()}
-            hide_names = identifier_scrubber(keys, aliases) if blind else lambda text, rid=None: text
-            known = named = (snapshot, aliases, path_scrubber(roots), hide_names)
+            hide_names = identifier_scrubber(keys, aliases) if blind else lambda text, rid, column: text
+            known = named = (snapshot, aliases, path_scrubber(roots, blind), hide_names)
         return known[1:]
 
     def identity(region: layout.Region) -> dict[str, str]:
@@ -544,13 +548,14 @@ def build_app(
         habitat_rows = []
         if habitat_units and habitat_units[0].status in (layout.COMPLETE, layout.PARTIAL):
             habitat_rows = [{
-                key: row.get(key, "") for key in (
-                    "method", "zone_id", "zone_name", "n_voxels", "chosen_k",
+                "method": row.get("method", ""),  # The page compares it with the methods of the layers.
+                **{key: scrub(row.get(key, ""), region.rid, key) for key in (
+                    "zone_id", "zone_name", "n_voxels", "chosen_k",
                     "silhouette_score", "habitat_valid", "mask_label_value",
-                )
+                )},
             } for row in recorded_habitats(region)]
         checks = [
-            {key: scrub(check.get(key, ""), region.rid)
+            {key: scrub(check.get(key, ""), region.rid, key)
              for key in ("check_id", "status", "modality", "measured_value", "threshold", "message")}
             for check in region.checks
         ]
@@ -563,7 +568,7 @@ def build_app(
                 if row.get("unit_key") in keys and row.get("status") in {"WARN", "FAIL"}:
                     stage_checks.append({
                         "stage": stage,
-                        **{key: scrub(row.get(key, ""), region.rid)
+                        **{key: scrub(row.get(key, ""), region.rid, key)
                            for key in ("check_id", "status", "measured_value", "threshold", "message")},
                     })
         return jsonify({
@@ -716,9 +721,11 @@ def build_app(
         if blind:
             known = {**dict(zip(ZONE_KEY, identity(region).values())), "image_path": "hidden", "mask_path": "hidden"}
         grouped["identity"] = [
-            {"name": item["name"], "text": known.get(item["name"]) or scrub(item["text"], region.rid)}
+            {"name": item["name"], "text": known.get(item["name"]) or scrub(item["text"], region.rid, item["name"])}
             for item in grouped["identity"]
         ]
+        for item in grouped["diagnostics"]:
+            item["text"] = scrub(item["text"], region.rid, item["name"])
         return jsonify({
             "stage": "whole", "variant": catalog.variant, "modality": modality, "source": source,
             "error": scrub(row.get("error", ""), region.rid), "reference_status": row.get("reference_status", ""),
@@ -744,7 +751,7 @@ def build_app(
                 row = table.row(number)
                 grouped = group_row(row, table.fields)
                 zone = {
-                    key: scrub(row.get(key, ""), region.rid) for key in (
+                    key: scrub(row.get(key, ""), region.rid, key) for key in (
                         "zone_id", "zone_name", "zone_status", "error", "source_zone_voxels",
                         "habitat_grid_voxels", "zone_flagged_small", "mask_label_value", "reference_status",
                     )
@@ -851,8 +858,8 @@ def build_app(
                 "stage": stage, "kind": kind, "status": status, "rid": rid,
                 "code": scrub(row.get("check_id") or row.get("error_code") or "", rid),
                 "modality": row.get("modality", ""), "method": row.get("method", ""),
-                "measured_value": scrub(row.get("measured_value", ""), rid),
-                "threshold": scrub(row.get("threshold", ""), rid),
+                "measured_value": scrub(row.get("measured_value", ""), rid, "measured_value"),
+                "threshold": scrub(row.get("threshold", ""), rid, "threshold"),
                 "message": scrub(row.get("message", ""), rid),
             })
 
@@ -998,6 +1005,15 @@ class _HtmlSafeJSONProvider(DefaultJSONProvider):
             # Recorded values can be NaN or infinite, which JSON cannot hold and a browser refuses.
             text = super().dumps(_finite(obj), allow_nan=False, **kwargs)
         return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def _alias_prefix(letter: str, keys: Iterable[tuple[str, ...]]) -> str:
+    """The first letter of the aliases, or a longer start when a recorded name looks like such an alias."""
+    names = {name.casefold() for key in keys for name in key}
+    prefix = letter
+    while any(re.fullmatch(prefix.casefold() + r"\d+", name) for name in names):
+        prefix += "x"
+    return prefix
 
 
 def _finite(value: Any) -> Any:

@@ -414,7 +414,7 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
         rid: tuple("R-" + stable_id(*region.key[:i])[:6] for i in (1, 2, 3)) if blind else region.key
         for rid, region in index.regions.items()
     }
-    hide_paths = path_scrubber()
+    hide_paths = path_scrubber(blind=True)
     hide_names = identifier_scrubber({rid: region.key for rid, region in index.regions.items()}, visible_keys)
 
     def scrub_for(rid=None):
