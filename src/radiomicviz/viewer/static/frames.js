@@ -47,6 +47,13 @@ function setDisplayRange(volume, low, high) {
   volume.cal_max = volume.robust_max = high;
 }
 
+function setGradient(volume, name) {
+  // Changing the gradient recalculates NiiVue's display window, which does not depend on it.
+  const {cal_min, cal_max, robust_min, robust_max} = volume;
+  volume.setColormap(name);
+  Object.assign(volume, {cal_min, cal_max, robust_min, robust_max});
+}
+
 function measureRange(volume, wholeGrid, ignoreZeroVoxels = false) {
   // NiiVue measures only the central half of the grid along each axis, but a cropped map reaches its edges.
   // An infinite value would leave it without a range.

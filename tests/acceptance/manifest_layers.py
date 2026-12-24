@@ -208,10 +208,18 @@ def oblique(page, _manifest):
     page.get_by_role("button", name="Jump to region centroid").click()
     world(page, *OBLIQUE_CENTROID)
     expect(page.locator("#readout")).to_contain_text("region mask: 1")
-    warnings = page.locator("#layer-warnings")
+    warnings, background = page.locator("#layer-warnings"), page.locator("#c-background")
     expect(warnings).to_contain_text("image FLAIR: oblique orientation")
+    # Coming back before another image has loaded keeps what is said about the shown one.
+    rid = region_id(page, 2)
+    with hold_response(page, layer_path(rid, layers(page, rid)["T1"])):
+        background.select_option(label="T1")
+        wait_held(page)
+        background.select_option(label="FLAIR")
+        shown(page, "image FLAIR", "region mask", MEAN)
+        expect(warnings).to_contain_text("image FLAIR: oblique orientation")
     # The next image has another grid. The position in the world stays.
-    page.locator("#c-background").select_option(label="T1")
+    background.select_option(label="T1")
     shown(page, "image T1", "region mask", MEAN)
     world(page, *OBLIQUE_CENTROID)
     expect(warnings).not_to_contain_text("image FLAIR")
@@ -287,7 +295,11 @@ def map_range(page, _manifest):
     low.fill("20")
     low.press("Tab")
     expect(warnings).to_be_empty()
-    assert page.evaluate(window)[0] == 20
+    chosen = page.evaluate(window)
+    assert chosen[0] == 20
+    page.locator("#c-map-cmap").select_option("plasma")
+    assert page.evaluate("() => window.nativeAcceptanceViewer.volumes.at(-1).colormap") == "plasma"
+    assert page.evaluate(window) == chosen
 
     # Without a map there is no range to keep, so the next map brings it.
     modality.select_option("")
@@ -511,6 +523,31 @@ def rescan(page, manifest):
         checks.unlink()
 
 
+def vanished_region(page, manifest):
+    """A rescan can find that the selected region has gone."""
+    start(page)
+    tabs, meta, again = page.get_by_role("tab"), page.locator("#k-meta"), page.get_by_role("button", name="Rescan")
+    tabs.filter(has_text="Cohort").click()
+    page.locator("#k-feature").fill(MEAN)
+    page.locator("#k-go").click()
+    expect(meta).to_contain_text("Selected region percentile rank")
+    original = manifest.read_bytes()
+    edit_table(manifest, lambda rows: [item for item in rows if item["region_id"] != KEYS[0][2]])
+    try:
+        again.click()
+        expect(meta).not_to_contain_text("Selected region")
+        expect(meta).to_contain_text("median")
+        tabs.filter(has_text="Regions").click()
+        expect(page.locator("#region-empty")).to_have_text("Could not load: the region is no longer in the manifest")
+        expect(page.locator("#region-view")).to_be_hidden()
+        # The next region opens with its image, mask and map.
+        row(page, 0).click()
+        title(page, 1)
+        volume_count(page, 3)
+    finally:
+        manifest.write_bytes(original)
+
+
 def integrity(page, _manifest):
     """--verify-integrity says when a region is opened that its files have changed."""
     start(page)
@@ -541,10 +578,16 @@ def long_list(page, _manifest):
       return box.top >= frame.top - 1 && box.bottom <= frame.bottom + 1;
     }""")
     assert inside and page.evaluate("scrollY") == top
+    # More rows do not move the list away from the place where they are added.
+    listed = page.locator("#region-items")
+    place = listed.evaluate("list => list.scrollTop = list.scrollHeight - list.clientHeight")
+    page.get_by_role("button", name="Show more").click()
+    expect(listed.locator("li")).to_have_count(210)
+    assert abs(listed.evaluate("list => list.scrollTop") - place) < 1
 
 
 CHECKS = (layer_errors, region_masks, early_layout, oblique, choices_stay, map_range, map_colors, layer_switches,
-          region_list, qc_rows, cohort_chart, back_button, rescan)
+          region_list, qc_rows, cohort_chart, back_button, rescan, vanished_region)
 
 
 def main(exe, *selected):
@@ -553,7 +596,7 @@ def main(exe, *selected):
         manifest, _ = tree(work / "tree")
         changed, _ = build_tree(work / "changed")
         write_volume(work / "changed/data/T1.nii.gz", texture(8))
-        many = write_handmade_manifest(work / "many", [("sub-001", "ses-01", f"lesion_{i:03}") for i in range(40)],
+        many = write_handmade_manifest(work / "many", [("sub-001", "ses-01", f"lesion_{i:03}") for i in range(210)],
                                        modalities=("T1",))
         groups = ((manifest, [], CHECKS), (changed, ["--verify-integrity"], [integrity]), (many, [], [long_list]))
         assert set(selected) <= {check.__name__ for *_, checks in groups for check in checks}, selected

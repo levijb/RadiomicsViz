@@ -256,12 +256,7 @@ function applyColor(item, config, value) {
   const volume = item.volume;
   const info = item.classification;
   if (!info) {
-    if (volume.colormap !== value) {
-      // Changing the gradient recalculates Niivue's display window, which does not depend on it.
-      const {cal_min, cal_max, robust_min, robust_max} = volume;
-      volume.setColormap(value);
-      Object.assign(volume, {cal_min, cal_max, robust_min, robust_max});
-    }
+    if (volume.colormap !== value) setGradient(volume, value);
     return null;
   }
   const colors = info.overflow ? [option.colors[0]] : info.ordered.map((id, rank) => labelColor(info, option, id, rank));

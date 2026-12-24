@@ -180,6 +180,7 @@
         ...STAGES.map((stage) => el("td", null, statusChip(row.stages[stage].status, row.stages[stage].reason)))));
     }
     fillFilters(data.regions);
+    return data.regions;
   }
   function fillFilters(rows) {
     const subjects = [...new Set(rows.map((row) => row.subject))].sort();
@@ -201,7 +202,10 @@
     try {
       await api("/api/rescan", { method: "POST" });
       await loadProject();
-      await loadStatus();
+      const regions = await loadStatus();
+      if (state.rid && !regions.some((row) => row.rid === state.rid)) {
+        closeRegion(new ApiError("the region is no longer in the manifest", "unknown_region"));
+      }
       await loadRegions(true);
       loadCohortControls();
       // Opening one of these tabs reads its tables, so only the open one is out of date.
@@ -250,16 +254,17 @@
       item.addEventListener("click", () => openRegion(row.rid));
       list.append(item);
     }
-    markSelected();
+    markSelected(false);
     $("more-regions").hidden = state.regions.length >= state.total;
   }
-  function markSelected() {
+  function markSelected(reveal) {
     const list = $("region-items");
     for (const item of list.children) {
       const selected = item.dataset.rid === state.rid;
       item.classList.toggle("selected", selected);
       if (!selected) { item.removeAttribute("aria-current"); continue; }
       item.setAttribute("aria-current", "true");
+      if (!reveal) continue;
       // The j and k keys can move past the visible rows. Scroll only the list, not the page.
       const frame = list.getBoundingClientRect(), row = item.getBoundingClientRect();
       if (row.top < frame.top) list.scrollTop += row.top - frame.top;
@@ -322,7 +327,6 @@
   async function showLayer(role, layer, options, prepare, current = startLoad(role)) {
     const previous = state.volumes[role];
     if (layer && previous && previous.name === layer.name) return;
-    clear(messages[role]);
     try {
       if (!layer || !layer.available) {
         removeVolume(role);
@@ -361,7 +365,8 @@
       state.volumes[role] = null;
       delete state.readoutNames[volume.id];
     }
-    // These describe the shown layer.
+    // These describe the layer that was shown.
+    clear(messages[role]);
     if (role === "habitat") { zoneSelection.setLayer(null); clear($("habitat-legend")); }
     if (role === "feature") clear(messages.range);
   }
@@ -511,7 +516,7 @@
     zoneSelection.setLayer(null);
     state.rid = rid;
     if (!keepTab) { state.pendingRid = null; selectTab("regions"); }
-    markSelected();
+    markSelected(true);
     if (!regionsVisible()) { state.pendingRid = rid; return; }
     let detail;
     try { detail = await api("/api/region/" + rid); } catch (error) { if (current()) closeRegion(error); return; }
@@ -564,6 +569,8 @@
   }
   function closeRegion(error) {
     // Hide the view instead of emptying it: it holds the canvas and every control the next region needs.
+    requests.region(); // A response that is still on its way must not show it again.
+    state.pendingRid = null;
     state.detail = null;
     state.featureLayers = [];
     // The cohort tab marks the selected region, and a rescan can have removed it.
@@ -609,7 +616,7 @@
   $("c-map-feature").addEventListener("change", chooseFeature);
   function chooseFeature() { state.chosen.feature = selectedFeature().feature; loadFeature(); }
   for (const name of MAP_COLORMAPS) $("c-map-cmap").append(option(name));
-  $("c-map-cmap").addEventListener("change", () => { const volume = state.volumes.feature; if (volume) { state.nv.setColormap(volume.id, $("c-map-cmap").value); } });
+  $("c-map-cmap").addEventListener("change", () => { const volume = state.volumes.feature; if (volume) { setGradient(volume, $("c-map-cmap").value); state.nv.updateGLVolume(); } });
   for (const id of ["c-map-min", "c-map-max"]) $(id).addEventListener("change", () => {
     const volume = state.volumes.feature;
     const low = $("c-map-min").valueAsNumber, high = $("c-map-max").valueAsNumber;

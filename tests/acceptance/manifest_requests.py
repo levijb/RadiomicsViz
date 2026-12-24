@@ -299,7 +299,7 @@ def failed_region(page, manifest):
     try:
         page.get_by_role("button", name="Rescan").click()
         notice = page.locator("#region-empty")
-        expect(notice).to_have_text("Could not load: unknown region")
+        expect(notice).to_have_text("Could not load: the region is no longer in the manifest")
         expect(notice).to_be_visible()
         expect(page.locator("#region-view")).to_be_hidden()
         row(page, 1).click()
