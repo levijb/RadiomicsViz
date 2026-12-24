@@ -15,10 +15,10 @@
 </header>
 <div id="banners" aria-live="polite"></div>
 <nav class="tabs" role="tablist">
-  <button type="button" role="tab" data-tab="overview" class="active">Overview</button>
-  <button type="button" role="tab" data-tab="regions">Regions</button>
-  <button type="button" role="tab" data-tab="cohort">Cohort</button>
-  <button type="button" role="tab" data-tab="qc">QC and provenance</button>
+  <button type="button" role="tab" data-tab="overview" class="active" aria-selected="true">Overview</button>
+  <button type="button" role="tab" data-tab="regions" aria-selected="false">Regions</button>
+  <button type="button" role="tab" data-tab="cohort" aria-selected="false">Cohort</button>
+  <button type="button" role="tab" data-tab="qc" aria-selected="false">QC and provenance</button>
 </nav>
 <main>
   <section id="tab-overview" class="tab active">
@@ -28,6 +28,7 @@
     <p class="muted">Counts of regions by the worst status of their units in each stage.</p>
     <table id="stage-counts" class="grid"></table>
     <h2>Region by stage</h2>
+    <p id="matrix-note" class="muted"></p>
     <div class="scroll"><table id="status-matrix" class="grid"></table></div>
   </section>
 
@@ -72,6 +73,7 @@
             </fieldset>
             <fieldset>
               <legend>Voxelwise feature map</legend>
+              <label><input id="c-map" type="checkbox" checked> Show map</label>
               <label>Modality <select id="c-map-modality"><option value="">none</option></select></label>
               <label>Find <input id="c-map-search" type="search" placeholder="filter features"></label>
               <label>Feature <select id="c-map-feature"></select></label>
@@ -98,13 +100,13 @@
           <p class="keys muted">Keys: j / k next / previous region, n / p next / previous feature, o toggle feature overlay, r reset view.</p>
           <div id="readout" class="readout"></div>
           {% include "zone_selection.html" %}
-          <div id="layer-warnings"></div>
+          <div id="layer-warnings" aria-live="polite"></div>
           <details open><summary>Layers</summary><table id="layer-info" class="grid"></table><p id="grid-note" class="muted"></p></details>
           <nav class="subtabs">
-            <button type="button" data-sub="whole" class="active">Whole-region features</button>
-            <button type="button" data-sub="habitat">Habitat features</button>
-            <button type="button" data-sub="zones">Habitat zones</button>
-            <button type="button" data-sub="units">Stages and QC</button>
+            <button type="button" data-sub="whole" class="active" aria-pressed="true">Whole-region features</button>
+            <button type="button" data-sub="habitat" aria-pressed="false">Habitat features</button>
+            <button type="button" data-sub="zones" aria-pressed="false">Habitat zones</button>
+            <button type="button" data-sub="units" aria-pressed="false">Stages and QC</button>
           </nav>
           <div id="sub-whole" class="subtab active">
             <label>Modality <select id="t-whole-modality"></select></label>
@@ -162,6 +164,7 @@
     </div>
     <p id="q-count" class="muted"></p>
     <div class="scroll"><table id="q-table" class="grid"></table></div>
+    <button id="q-more" type="button" hidden>Show more</button>
     <h2>Software, presets and reference status</h2>
     <table id="q-software" class="grid"></table>
     <h2>Stage summaries</h2>

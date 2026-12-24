@@ -148,6 +148,7 @@ def check_installed_wheel(check):
                 run([controller, TESTS / "acceptance/categorical_colors.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/study_tabs.py", python], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/published_browser.py", exe], cwd=work, env=env)
+                run([controller, TESTS / "acceptance/manifest_layers.py", exe], cwd=work, env=env)
                 run([controller, TESTS / "acceptance/results_workspace.py", exe, work / "synthetic-results.png"],
                     cwd=work, env=env)
                 run([controller, TESTS / "acceptance/results_integrity.py", exe], cwd=work, env=env)

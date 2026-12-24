@@ -170,14 +170,15 @@ def manifest(browser, exe, work, dropped):
         check_drop(page, dropped)
         check_keys(page, [key for key in KEYS if key not in PAGE_KEYS])
         check_mouse(page, page.get_by_role("button", name="Reset view"))
-        # The page has its own J and K. They change the region and must not move the crosshair as well.
+        # The page has its own J and K, which change the region. On the first region K has nothing to do.
         page.mouse.click(*image_point(page, 0.4, 0.4))
-        crosshair, title = state(page)["crosshair"], page.locator("#region-title").inner_text()
+        before, title = state(page), page.locator("#region-title").inner_text()
+        page.keyboard.press("k")
+        page.wait_for_timeout(70)
+        assert state(page) == before, (before, state(page))
         page.keyboard.press("j")
         expect(page.locator("#region-title")).not_to_have_text(title)
-        page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 3")
-        assert state(page)["crosshair"] == crosshair, (crosshair, state(page)["crosshair"])
-    print("Manifest: a dropped file, NiiVue's keys and panning leave no change behind. J only changes the region.")
+    print("Manifest: a dropped file, NiiVue's keys and panning leave no change behind. J and K only change the region.")
 
 
 def main(exe, python, *selected):

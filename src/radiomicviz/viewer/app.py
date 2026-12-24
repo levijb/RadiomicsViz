@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import re
 import secrets
 import threading
@@ -189,6 +190,10 @@ def build_app(
     def api_error(error: ApiError):
         return _json_error(error.status, error.code, scrub(error.message))
 
+    @app.errorhandler(layout.CatalogError)
+    def catalog_error(error: layout.CatalogError):
+        return _json_error(422, "catalog", scrub(error))
+
     @app.errorhandler(VolumeError)
     def volume_error(error: VolumeError):
         status = 404 if error.code == "missing" else 422
@@ -325,16 +330,18 @@ def build_app(
         if region.unsafe:
             return layers
 
-        def add(kind: str, path: Path, **info: Any) -> None:
+        def add(kind: str, path: Path, **info: Any) -> str:
             lid = layout.stable_id(kind, str(path.name), *(str(value) for value in info.values()))
             layers[lid] = {"id": lid, "kind": kind, "path": path, **info}
+            return lid
 
-        masks_seen: set[str] = set()
+        masks: dict[tuple[str, int | None], str] = {}
         for modality, entry in sorted(region.entries.items()):
-            add("image", Path(entry.image_path), modality=modality, stage="input")
-            if entry.mask_path not in masks_seen:
-                masks_seen.add(entry.mask_path)
-                add("region_mask", Path(entry.mask_path), modality=modality, stage="input", label=entry.label)
+            image = add("image", Path(entry.image_path), modality=modality, stage="input")
+            mask = (entry.mask_path, entry.label)
+            if mask not in masks:
+                masks[mask] = add("region_mask", Path(entry.mask_path), modality=modality, stage="input", label=entry.label)
+            layers[image]["mask"] = masks[mask]
         for unit in region.units.get("voxelwise", []):
             if unit.status not in (layout.COMPLETE, layout.PARTIAL) or not isinstance(unit.completion, Mapping):
                 continue
@@ -423,7 +430,6 @@ def build_app(
             "manifest": {
                 "reference_status": manifest_meta.get("reference_status"),
                 "rows": sum(len(region.entries) for region in regions),
-                "warnings": manifest_meta.get("warnings"),
             },
             "counts": {
                 "subjects": len({region.subject for region in regions}),
@@ -472,7 +478,9 @@ def build_app(
                 continue
             if args.get("region_type") and row["region_type"] != args.get("region_type"):
                 continue
-            if stage in layout.STAGES and status and row["stages"][stage]["status"] != status:
+            # Without a stage, any stage with the status counts.
+            stages = [stage] if stage in layout.STAGES else layout.STAGES
+            if status and all(row["stages"][name]["status"] != status for name in stages):
                 continue
             if min_voxels is not None and (row["voxels"] is None or row["voxels"] < min_voxels):
                 continue
@@ -496,6 +504,14 @@ def build_app(
         region = region_or_404(rid)
         layers = region_layers(region)
         public = [public_layer(layer) for layer in layers.values()]
+        for layer in public:
+            if layer["kind"] == "region_mask":
+                layer["centroid_mm"] = None
+                try:
+                    if layer["available"]:
+                        layer["centroid_mm"] = volumes.centroid(layers[layer["id"]]["path"], layer["label"])
+                except VolumeError:
+                    pass  # The page reports the error when it opens the mask.
         feature_maps: dict[str, dict[str, list[dict[str, str]]]] = {}
         for layer in public:
             if layer["kind"] == "feature_map":
@@ -550,20 +566,8 @@ def build_app(
                         **{key: scrub(row.get(key, ""), region.rid)
                            for key in ("check_id", "status", "measured_value", "threshold", "message")},
                     })
-        provenance = []
-        if verify_integrity:
-            provenance = verify_region(region)
-        materialization = materialization_info(region)
-        centroid = None
-        mask_layer = next((layer for layer in layers.values() if layer["kind"] == "region_mask"), None)
-        if mask_layer is not None and mask_layer["path"].is_file() and catalog.inside_roots(mask_layer["path"]):
-            try:
-                centroid = volumes.centroid(mask_layer["path"], mask_layer.get("label"))
-            except VolumeError:
-                centroid = None
         return jsonify({
-            "centroid_mm": centroid,
-            "materialization": materialization,
+            "materialization": materialization_info(region),
             **region_summary(region),
             "layers": [layer for layer in public if layer["kind"] != "feature_map"],
             "feature_maps": feature_maps,
@@ -571,7 +575,7 @@ def build_app(
             "habitat_index": habitat_rows,
             "input_checks": checks,
             "stage_checks": stage_checks,
-            "integrity": provenance,
+            "integrity": verify_region(region) if verify_integrity else None,
             "grid_note": GRID_NOTE,
             "label_order_note": (
                 "Habitat labels are ordered from peripheral to central by mean distance from "
@@ -946,7 +950,7 @@ def build_app(
         snapshot = catalog.rescan()
         return jsonify({"regions_before": before, "regions": len(snapshot.order), "changed_since_scan": False})
 
-    def verify_region(region: layout.Region) -> list[dict[str, Any]]:
+    def verify_region(region: layout.Region) -> dict[str, Any]:
         results = []
         for entry in region.entries.values():
             for name, filename, size, digest in (
@@ -970,17 +974,14 @@ def build_app(
                         ok = fingerprint_matches(recorded, path)
                     results.append({"stage": stage, "modality": unit.modality, "method": unit.method,
                                     "file": label, "verified": bool(ok)})
-        return results
+        return {
+            "checked": len(results), "failed": sum(not item["verified"] for item in results), "results": results,
+            "method": "SHA-256 and size compared with the manifest and each completion record (path and mtime ignored).",
+        }
 
     @app.post("/api/region/<rid>/verify")
     def api_verify(rid: str):
-        region = region_or_404(rid)
-        results = verify_region(region)
-        return jsonify({
-            "rid": region.rid, "checked": len(results),
-            "failed": sum(not item["verified"] for item in results), "results": results,
-            "method": "SHA-256 and size compared with each completion record (path and mtime ignored)",
-        })
+        return jsonify(verify_region(region_or_404(rid)))
 
     return app
 
@@ -992,8 +993,20 @@ class _HtmlSafeJSONProvider(DefaultJSONProvider):
     sort_keys = False
 
     def dumps(self, obj: Any, **kwargs: Any) -> str:
-        text = super().dumps(obj, **kwargs)
+        try:
+            text = super().dumps(obj, allow_nan=False, **kwargs)
+        except ValueError:
+            # Recorded values can be NaN or infinite, which JSON cannot hold and a browser refuses.
+            text = super().dumps(_finite(obj), allow_nan=False, **kwargs)
         return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def _finite(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
 STREAM_CHUNK = 64 * 1024

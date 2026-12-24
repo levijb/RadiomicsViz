@@ -35,10 +35,9 @@ table.kv td:first-child { color: var(--muted); padding-right: 12px; }
 .scroll { max-height: 420px; overflow: auto; }
 .status { display: inline-block; padding: 0 6px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); }
 .status-complete { color: var(--ok); border-color: var(--ok); }
-.status-skipped { color: var(--info); }
+.status-complete-with-failures { color: var(--warn); border-color: var(--warn); }
+.status-skipped, .status-not-recorded { color: var(--info); }
 .status-failed, .status-blocked { color: var(--fail); border-color: var(--fail); }
-.status-missing, .status-not-applicable { color: var(--muted); }
-.status-in-progress { color: var(--warn); border-color: var(--warn); }
 .badge-nonref { color: var(--fail); font-weight: 600; }
 .regions-layout { display: flex; gap: 12px; align-items: flex-start; }
 .region-list { width: 320px; flex: none; }

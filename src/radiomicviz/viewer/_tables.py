@@ -82,7 +82,7 @@ class ColumnTable:
     def __init__(self, path: Path) -> None:
         if path.stat().st_size > _TABLE_LIMIT_BYTES:
             raise ValueError("table exceeds the viewer size limit")
-        with path.open(encoding="utf-8", newline="") as handle:
+        with path.open(encoding="utf-8-sig", newline="") as handle:
             reader = csv.reader(handle)
             try:
                 header = next(reader)

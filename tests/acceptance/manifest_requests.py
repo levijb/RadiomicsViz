@@ -157,7 +157,7 @@ def failed_background(page):
         title(page, 1)
         volume_count(page, 0)
         expect(page.locator("#readout")).to_be_empty()
-        expect(page.locator("#layer-warnings")).to_contain_text("Viewer: ")
+        expect(page.locator("#layer-warnings")).to_have_text("image FLAIR cannot be shown: unreadable")
     shown(page, "region mask", MEAN)
 
 
@@ -202,7 +202,7 @@ def centroid_waits(page):
     page.route(f"**/api/region/{rid}", lambda route: route.fulfill(json={**route.fetch().json(), "feature_maps": {}}))
     row(page, 2).click()
     title(page, 2)
-    expect(page.locator("#layer-warnings")).to_contain_text("Viewer: ")
+    expect(page.locator("#layer-warnings")).to_have_text("image FLAIR cannot be shown: unreadable")
     settled(page)
     volume_count(page, 0)
     expect(centroid).to_be_disabled()

@@ -256,6 +256,73 @@ def test_odd_identifiers_and_empty_manifest_open_without_errors(tmp_path):
     assert client.get("/").status_code == 200
 
 
+def test_status_filter_without_a_stage_matches_any_stage(tmp_path):
+    manifest = support.write_handmade_manifest(tmp_path, support.KEYS)
+    support.write_stages(manifest, ("whole",))
+    support.write_json(support.region_path(manifest, support.KEYS[1]) / "radiomics/whole/b32/T1/completion.json",
+                       {"status": "failed", "reason": "deliberate"})
+    client = _client(manifest)
+
+    def found(query):
+        return [row["region"] for row in client.get("/api/regions?" + query).get_json()["regions"]]
+
+    assert found("status=failed") == found("status=failed&stage=whole") == ["lesion_002"]
+    assert found("status=failed&stage=habitats") == found("status=skipped") == []
+    assert len(found("status=not recorded")) == 3
+
+
+def test_region_type_that_is_no_folder_name_has_no_materialization_record(tmp_path):
+    manifest, _ = support.build_combined_tree(tmp_path)
+    with manifest.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    support.write_csv(manifest, [{**row, "region_type": "tumor/core" if row["region_id"] == "lesion_002" else "lesion"}
+                                 for row in rows])
+    client = _client(manifest)
+    for region in client.get("/api/regions").get_json()["regions"]:
+        detail = client.get(f"/api/region/{region['rid']}")
+        assert detail.status_code == 200, region
+        assert (detail.get_json()["materialization"] is None) == (region["region"] == "lesion_002" or region["subject"] == "sub-002")
+    names = [item["name"] for item in client.get("/api/downloads").get_json()["files"]]
+    assert names.count("complete.json") == 1
+
+
+def test_values_that_json_cannot_hold_are_sent_as_null(tmp_path):
+    manifest, output_root = support.build_tree(tmp_path, stages=("whole",))
+    table = output_root / "tables/whole/b32/whole_region.csv"
+    with table.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    first = {name: rows[0][name] for name in ("subject_id", "session_id", "region_id", "modality")}
+    support.write_csv(table, [{**row, "original_firstorder_Mean": "nan" if number == 0 else row["original_firstorder_Mean"]}
+                              for number, row in enumerate(rows)])
+    unit = support.region_path(manifest, tuple(first.values())[:3]) / "radiomics/whole/b32" / first["modality"]
+    (unit / "completion.json").write_text('{"status": "complete", "mask_voxels": NaN}', encoding="utf-8")
+    client = _client(manifest)
+    rid = next(row["rid"] for row in client.get("/api/regions").get_json()["regions"]
+               if (row["subject"], row["session"], row["region"]) == tuple(first.values())[:3])
+
+    def strict(path):
+        response = client.get(path)
+        assert response.status_code == 200
+        return json.loads(response.data, parse_constant=lambda name: pytest.fail(name + " is not JSON"))
+
+    chart = strict(f"/api/cohort/distribution?stage=whole&modality={first['modality']}&feature=original_firstorder_Mean&rid={rid}")
+    assert chart["selected_value"] is None and chart["n"] == 2 and chart["n_nonfinite"] == 1
+    units = strict(f"/api/region/{rid}")["units"]
+    assert next(item for item in units if item["stage"] == "whole" and item["modality"] == first["modality"])["mask_voxels"] is None
+
+
+def test_rescan_says_why_a_manifest_cannot_be_read(tmp_path):
+    manifest, _ = support.build_tree(tmp_path, stages=("whole",))
+    client = _client(manifest)
+    original = manifest.read_bytes()
+    manifest.write_text("subject_id,session_id\n", encoding="utf-8")
+    response = client.post("/api/rescan")
+    assert response.status_code == 422 and "missing column(s): image_path" in response.get_json()["message"]
+    assert client.get("/api/regions").get_json()["total"] == 3
+    manifest.write_bytes(original)
+    assert client.post("/api/rescan").get_json()["regions"] == 3
+
+
 def feature_modality(detail, layer_id):
     for modality, groups in detail["feature_maps"].items():
         for items in groups.values():
