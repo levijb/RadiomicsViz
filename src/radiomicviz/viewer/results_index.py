@@ -549,7 +549,7 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
 
         if grid.series:
             return frames.response(path, lid, grid.series, frame,
-                                   discrete=artifact.role in {"mask", "labels"}, validate=validate,
+                                   kind=artifact.role, validate=validate,
                                    generation=requested_generation, client=request.environ.get("werkzeug.socket"))
         kind, payload, _ = volumes.layer(path, expected_geometry=grid.geometry, label_map=artifact.role == "labels",
                                          mask=artifact.role == "mask", generation=requested_generation)

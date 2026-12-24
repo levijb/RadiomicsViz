@@ -58,8 +58,9 @@ class ManualFiles:
                 if _inspect_source(layer.path)[1] != revision:
                     raise VolumeError("changed", "File geometry changed. Choose the file again.")
 
+            # The page may still be loading a frame of another sequence.
             self.frames.response(layer.path, layer.id, grid.series, 0,
-                                 discrete=labels, validate=validate_revision).close()
+                                 kind=layer.kind, validate=validate_revision, wait=30).close()
         else:
             self.volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=labels)
 

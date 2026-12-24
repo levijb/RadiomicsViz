@@ -257,9 +257,10 @@ function applyColor(item, config, value) {
   const info = item.classification;
   if (!info) {
     if (volume.colormap !== value) {
+      // Changing the gradient recalculates Niivue's display window, which does not depend on it.
+      const {cal_min, cal_max, robust_min, robust_max} = volume;
       volume.setColormap(value);
-      // Changing the gradient recalculates Niivue's display window.
-      if (item.kind === "map") keepFiniteMapMinimumVisible(volume);
+      Object.assign(volume, {cal_min, cal_max, robust_min, robust_max});
     }
     return null;
   }

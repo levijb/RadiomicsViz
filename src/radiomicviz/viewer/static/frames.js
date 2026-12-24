@@ -47,16 +47,28 @@ function setDisplayRange(volume, low, high) {
   volume.cal_max = volume.robust_max = high;
 }
 
+function measureRange(volume, wholeGrid, ignoreZeroVoxels = false) {
+  // NiiVue measures only the central half of the grid along each axis, but a cropped map reaches its edges.
+  // An infinite value would leave it without a range.
+  const measure = () => {
+    volume.ignoreZeroVoxels = ignoreZeroVoxels;
+    volume.calMinMax(undefined, !wholeGrid);
+  };
+  if (wholeGrid) measure();
+  if (Number.isFinite(volume.global_min) && Number.isFinite(volume.global_max)) return;
+  const values = volume.img;
+  volume.img = values.map(value => (Number.isFinite(value) ? value : NaN));
+  measure();
+  volume.img = values;
+}
+
 function keepFiniteMapMinimumVisible(volume) {
   // The scalar shader reserves the first palette texel for transparency.
   // Move the display minimum below finite data, leaving NaN and the space
   // outside the map transparent without changing measured voxels.
-  const minimum = volume.global_min;
-  if (!Number.isFinite(minimum)) return;
+  const minimum = Math.min(volume.global_min, volume.cal_min);
   const lower = Math.fround(minimum - Math.max(1, Math.abs(minimum)) * 1e-6);
-  if (Number.isFinite(lower) && lower < minimum) {
-    setDisplayRange(volume, Math.min(volume.cal_min, lower), volume.cal_max);
-  }
+  if (Number.isFinite(lower) && lower < minimum) setDisplayRange(volume, lower, volume.cal_max);
 }
 
 function createFrameNavigation(nv, onFrame, worldFor3D = false) {
@@ -118,6 +130,10 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       const time = driver?.time;
       const timing = time ? " · " + Number((time.origin + frame * time.step).toPrecision(8)) + " " + time.unit : "";
       position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + timing : "";
+      const {robust_min: low, robust_max: high} = nv.volumes[0] || {};
+      const derived = driver?.sequence && !driver.saved_range && ["image", "map"].includes(driver.role || driver.kind);
+      sliderControls.title = derived && low < high ? "Every frame uses the display range "
+        + [low, high].map(value => Number(value.toPrecision(4))).join(" to ") + " (viewer-derived)." : "";
       ready(Boolean(driver));
     },
     pending() {
@@ -222,6 +238,7 @@ function createFrameRenderer(nv, displayed, readout,
           const volume = await niivue.NVImage.loadFromUrl({url: bytes, name: "volume.nii",
             colormap: colors[role], opacity: background ? 0.65 : 1,
             colorbarVisible: false, ignoreZeroVoxels: discrete});
+          measureRange(volume, role !== "image", discrete);
           if (discrete) {
             setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
           } else if (role === "map") {
@@ -235,6 +252,12 @@ function createFrameRenderer(nv, displayed, readout,
         commit(layers, savedWorld = null, scope = "") {
           if (ticket !== generation) return false;
           const volume = layers[0]?.volume;
+          const [previous] = active.values();
+          if (volume && previous?.id === layers[0].id && previous.volume !== volume && !layers[0].classification) {
+            // A new frame of the same layer keeps the contrast that the right mouse button set.
+            const {cal_min, cal_max, robust_min, robust_max} = previous.volume;
+            if (cal_min !== robust_min || cal_max !== robust_max) Object.assign(volume, {cal_min, cal_max});
+          }
           const sameScope = reference?.scope === scope;
           if (volume && referenceChanged) {
             const grid = [...volume.dimsRAS.slice(1, 4), ...volume.matRAS];
