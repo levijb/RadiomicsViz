@@ -237,6 +237,8 @@ class ResultsIndex:
         try:
             _require(index.stat().st_size <= _MAX_RECORD, "index exceeds the size limit.")
             data = json.loads(index.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise ResultsIndexError("Results index: the folder has no results.json.") from None
         except (OSError, ValueError, RecursionError) as exc:
             if isinstance(exc, ResultsIndexError):
                 raise

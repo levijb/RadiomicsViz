@@ -52,6 +52,14 @@ def test_invalid_index_structure(tmp_path, case):
         ResultsIndex(index_file(tmp_path, document))
 
 
+def test_a_folder_without_an_index_is_named_as_such(tmp_path):
+    with pytest.raises(ResultsIndexError, match="the folder has no results.json"):
+        ResultsIndex(tmp_path)
+    (tmp_path / "results.json").write_text("{", encoding="utf-8")
+    with pytest.raises(ResultsIndexError, match="cannot read results.json as JSON"):
+        ResultsIndex(tmp_path)
+
+
 @pytest.mark.parametrize("path", ["../image.nii", "/image.nii", "C:image.nii", "https://invalid/image.nii", "img\\one.nii"])
 def test_index_rejects_unsafe_relative_paths(tmp_path, path):
     document = example()

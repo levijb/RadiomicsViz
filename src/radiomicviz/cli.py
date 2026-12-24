@@ -78,7 +78,7 @@ def main() -> None:
     "--variant",
     default="b32",
     show_default=True,
-    help="Protocol variant whose outputs are shown.",
+    help="With --manifest, the protocol variant whose outputs are shown.",
 )
 @click.option(
     "--cache-mb",
@@ -90,7 +90,8 @@ def main() -> None:
 @click.option(
     "--verify-integrity",
     is_flag=True,
-    help="Check the SHA-256 fingerprints of a region's files each time it is opened.",
+    help="With --manifest, check the SHA-256 fingerprints of a region's files each time it is opened. "
+         "--results always checks them.",
 )
 @click.option(
     "--blind",

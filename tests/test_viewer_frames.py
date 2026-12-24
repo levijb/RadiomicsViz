@@ -158,6 +158,20 @@ def test_a_sequence_can_be_added_while_a_frame_is_being_sent(viewer, tmp_path):
     assert manual.add("image", [other])[0].path == other
 
 
+def test_an_error_names_the_file_that_cannot_be_added(tmp_path):
+    good, bad = tmp_path / "zones.nii", tmp_path / "probability.nii"
+    nib.save(nib.Nifti1Image(np.ones((4, 4, 4), np.uint8), np.eye(4)), good)
+    nib.save(nib.Nifti1Image(np.full((4, 4, 4), 0.5, np.float32), np.eye(4)), bad)
+    manual = ManualFiles(64, False)
+    with pytest.raises(VolumeError, match=r"^probability\.nii: .*Quantitative map\.$"):
+        manual.add("labels", [bad])
+    with pytest.raises(VolumeError, match=r"^probability\.nii: .*Quantitative map\. None of the 2 files was added\.$"):
+        manual.add("labels", [good, bad])
+    assert not manual.layers
+    with pytest.raises(VolumeError, match="^labels 2: "):
+        ManualFiles(64, True).add("labels", [good, bad])
+
+
 def displayed_ranges(path, data, kind="image", frames=None, limits=None, **header):
     """The display range that the viewer sends with each frame of a sequence."""
     image = nib.Nifti1Image(data, np.eye(4))
