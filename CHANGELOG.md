@@ -42,6 +42,38 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Fixed the displayed orientation of images whose spacing has more than four
   decimals (0.9999 instead of 1). Geometry now shows six decimals.
 - An access token or cookie with non-ASCII characters gives 404 instead of 500.
+- Gave all frames of a 4D sequence one display range, so a color means the same
+  value in every frame. Without a saved range it is measured over the whole
+  sequence, and the frame slider's tooltip labels it viewer-derived. A contrast
+  set with the mouse now stays from frame to frame.
+- Measured a map over its whole grid. Its lowest values were drawn as missing
+  when they lay near the edge. A map without a background is empty where it has
+  no value.
+- Kept the frame when an overlay is inspected independently, and again when the
+  inspection ends.
+- Stopped files dropped on the page and NiiVue's hidden keys from changing the
+  picture. The right mouse button still sets the contrast, a double-click
+  restores it, and Reset zoom or Reset view undoes a pan.
+- Read all members of a gzip file. A NIfTI file whose sform and qform place it
+  differently, or whose compressed data are damaged, is refused with a message.
+- Fixed the manifest viewer's layers. A region opens at its centroid and shows
+  only its own mask label. The chosen images, maps and ranges stay from region
+  to region, layers keep their order, and a layer that cannot be shown says so
+  without holding up the others.
+- Drew the values at and below Min in the lowest color in the manifest viewer.
+  They were invisible. "Hide values below min" now only hides values. The
+  habitat legend lists only labels that exist.
+- Completed the manifest viewer's lists. The QC list can show every row, a
+  status filter alone finds its regions, the integrity check covers every file,
+  and the cohort chart follows the selected region.
+- Replaced only whole identifiers in blind mode, so ordinary words and numbers
+  stay. Blind mode also no longer sends file names with the volumes. Both
+  viewers hide more kinds of path.
+- Named the file in an error about a file that cannot be added.
+- Accepted positions on an image's edge in Go to RAS.
+- Rounded readouts of single-precision data to seven digits.
+- Reset the controls together with the picture after Back or a reload.
+- Gave the workspace's readout more room in windows up to 900 px wide.
 
 ## 0.4.0 development
 
