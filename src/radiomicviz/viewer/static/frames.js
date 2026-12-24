@@ -79,7 +79,8 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
   const go = document.getElementById("world-go");
   const status = document.getElementById("world-status");
   const coordinates = ["r", "a", "s"].map(axis => document.getElementById("world-" + axis));
-  let driver;
+  let driver, paused = null;
+  const same = (a, b) => a?.id === b?.id && a?.revision === b?.revision;
   slider.addEventListener("input", onFrame);
   function navigate() {
     if (go.disabled || !nv.volumes.length) return;
@@ -117,10 +118,23 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
     for (const input of coordinates) input.disabled = !enabled;
   }
   return {
-    choose(layer) {
-      if (driver?.id !== layer?.id || driver?.revision !== layer?.revision) slider.value = "0";
+    choose(layer, inspecting = false, mapping = null) {
+      let frame = Number(slider.value);
+      if (!same(driver, layer)) {
+        // Inspecting an overlay on its own starts at the frame it was shown with, and leaving it goes back to the
+        // background's frame. An overlay with the same order shares that number.
+        const shared = paused && !driver.same_order ? paused.frame : frame;
+        if (inspecting) {
+          frame = layer.same_order ? shared : mapping?.[shared] ?? 0;
+          paused = {layer: paused?.layer || driver, frame: shared};
+        } else {
+          frame = paused && same(paused.layer, layer) ? shared : 0;
+          paused = null;
+        }
+      }
       driver = layer;
       slider.max = String((driver?.frames || 1) - 1);
+      slider.value = String(frame);
       sliderControls.hidden = !driver?.sequence;
       ras.hidden = !driver?.sequence && !worldFor3D;
       return Number(slider.value);

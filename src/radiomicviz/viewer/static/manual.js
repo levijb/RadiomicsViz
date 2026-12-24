@@ -322,7 +322,7 @@
       nav.failed();
       return;
     }
-    nav.choose(displayedNavigation.layer);
+    nav.choose(displayedNavigation.layer, Boolean(shownSolo));
     nav.display(displayedNavigation.frame);
   }
 
@@ -354,7 +354,7 @@
         .map(file => file.kind === "map" ? {...file, title: mapTitle(file, groupId)} : file);
       const independent = selected.find(layer => layer.id === nextSolo);
       const driver = independent || base;
-      const frame = nav.choose(driver);
+      const frame = nav.choose(driver, Boolean(independent));
       nav.pending();
       const drawn = [await render.load(driver, chooseURL(driver, frame, Boolean(independent)), false)];
       if (!render.current()) return;

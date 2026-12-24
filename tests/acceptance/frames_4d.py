@@ -149,14 +149,24 @@ def direct(page):
     go_to_landmark(page)
     frame(page, 2)
     read(page, 9, direct=True, image="unmapped.nii")
+    frame(page, 1)
     page.locator("#independent-overlay").uncheck()
+    expect(position).to_have_text("3 / 3 · 6.25 sec")
     page.locator("#confirm-order").click()
     expect(page.locator("#readout")).to_contain_text("unmapped.nii")
     expect(page.locator("#relationship")).to_be_empty()
     go_to_landmark(page)
-    frame(page, 2)
     read(page, 30, "unmapped.nii  9", direct=True)
+    # In the same order, the two share the frame number.
+    page.locator("#independent-overlay").check()
+    expect(position).to_have_text("3 / 3")
+    read(page, 9, direct=True, image="unmapped.nii")
+    frame(page, 1)
+    page.locator("#independent-overlay").uncheck()
+    expect(position).to_have_text("2 / 3 · 3.75 sec")
+    read(page, 20, "unmapped.nii  2", direct=True)
     print("Direct equal lengths: independence until separate same-order confirmation, then paired 30 / 9.")
+    print("Inspecting an overlay on its own and coming back keeps the background's frame.")
 
 
 def indexed(page):
@@ -221,6 +231,17 @@ def indexed(page):
     read(page, 30, "Static ROI  |  Label: 1")
     assert canvas.screenshot() == only_roi[2]
     print("Static restriction [null, 0, null]: only middle frame displayed mask value 5 and changed pixels.")
+
+    # On its own, an overlay starts at the frame that was shown, and leaving it goes back to the background's.
+    chooser.select_option(label="Mapped labels")
+    read(page, 30, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 7")
+    page.locator("#independent-overlay").check()
+    expect(position).to_have_text("2 / 2")
+    frame(page, 0)
+    expect(position).to_have_text("1 / 2")
+    page.locator("#independent-overlay").uncheck()
+    expect(position).to_have_text("3 / 3 · 6.25 sec")
+    read(page, 30, "Static ROI  |  Label: 1", "Mapped labels  |  Label: 7")
 
     chooser.select_option(label="Unmapped labels")
     expect(message).to_contain_text("No declared frame correspondence.")

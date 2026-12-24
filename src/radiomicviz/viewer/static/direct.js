@@ -90,7 +90,7 @@
         message.textContent = "";
         message.classList.remove("warn-text");
         const driver = solo ? layer : currentBase;
-        frame = nav.choose(driver);
+        frame = nav.choose(driver, Boolean(solo));
         nav.pending();
         if (!solo && driver.error) throw new Error(driver.error);
         drawn.push(await render.load(driver, url(driver, frame, solo), false));
