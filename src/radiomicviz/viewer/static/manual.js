@@ -23,10 +23,14 @@
   });
   const nav = createFrameNavigation(nv, () => update(), true);
   const redrawStyles = scheduleLayerRedraw(nv);
-  let workspace, storage, prefs, selection, solo = null;
+  let workspace, storage, prefs, selection;
+  // The sequence to inspect on its own, and the one that is shown that way.
+  let solo = null, shownSolo = null;
   let state, visible = new Map(), initialWorld, displayedMap;
   let fileRequest = 0, shownFileRequest = 0;
-  let backgroundReady = false, displayedNavigation, positionNotice = "";
+  let backgroundReady = false, displayedNavigation;
+  // What the last change reported, such as a failure or a lost position. The next change removes it.
+  let positionNotice = "", changeNotice = "";
   // The map being loaded. Mask, frame and other changes made meanwhile must keep it.
   let pendingMap = null;
   const layerPanels = new Map();
@@ -39,6 +43,11 @@
 
   function save() {
     sessionStorage.setItem(storage, JSON.stringify(prefs));
+  }
+
+  function report(text, severity) {
+    changeNotice = text;
+    setViewerNotice(message, text, severity);
   }
 
   function describe(layer) {
@@ -155,12 +164,14 @@
   }
 
   async function confirmOrder(layer) {
+    let afterFailure = false;
     try {
       await request(chooseURL(layer) + "&same_order=1", {method: "POST"});
     } catch (error) {
-      setViewerNotice(message, error.message, "error");
+      report(error.message, "error");
+      afterFailure = true;
     }
-    await update();
+    await update({afterFailure});
   }
 
   function makeButton(name, action, attribute) {
@@ -315,7 +326,7 @@
     nav.display(displayedNavigation.frame);
   }
 
-  async function update({added = null, mapChoice, group} = {}) {
+  async function update({added = null, mapChoice, group, afterFailure = false} = {}) {
     const render = renderer.next();
     if (added?.kind === "labels") {
       selection.masks = [...new Set([...selection.masks, ...added.added])];
@@ -370,12 +381,12 @@
           if (item) next.set(item.volume.id, styleFor(layer.id));
         }
         if (selectingMap && layer.id === mapId && (issue || layer.error)) {
-          setViewerNotice(message, layer.title + " — " + (issue || layer.error) + ". Choose another map.", "error");
+          report(layer.title + " — " + (issue || layer.error) + ". Choose another map.", "error");
           // Draw the previous map with any mask or frame change that this choice had overtaken.
           pendingMap = null;
           // This attempt may have switched from an independently inspected sequence to the background.
           if (displayedNavigation && displayedNavigation.layer.id !== driver.id) restoreNavigation();
-          return await update();
+          return await update({afterFailure: true});
         }
         rows.push([base, layer, item, !independent, issue]);
       }
@@ -396,20 +407,21 @@
       displayedMap = drawn.find(layer => layer.kind === "map");
       listMaps();
       showPanels(rows);
-      const earlierNotice = positionNotice;
       positionNotice = "";
       if (render.commit(drawn, world)) {
+        shownSolo = independent?.id ?? null;
         backgroundReady = true;
         enableOverlays();
-        if (positionNotice) setViewerNotice(message, positionNotice, "warning");
-        else if (earlierNotice && message.textContent === earlierNotice) setViewerNotice(message, "");
+        if (positionNotice) report(positionNotice, "warning");
+        else if (!afterFailure && changeNotice && message.textContent === changeNotice) report("");
         displayedNavigation = {layer: driver, frame};
         nav.display(frame);
       }
     } catch (error) {
       if (!render.current()) return;
       pendingMap = null;
-      setViewerNotice(message, error.message, "error");
+      solo = shownSolo;
+      report(error.message, "error");
       restoreNavigation();
     } finally {
       if (render.current()) setViewerLoading(false);

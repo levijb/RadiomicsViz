@@ -3,9 +3,12 @@
 import json
 from pathlib import Path
 
+import nibabel as nib
+import numpy as np
 import pytest
 
 from radiomicviz.viewer._tables import ColumnTable, RowLookupError
+from radiomicviz.viewer.app import build_app
 from radiomicviz.viewer.results_index import ResultsIndex, ResultsIndexError
 
 
@@ -69,3 +72,26 @@ def test_csv_key_is_literal_and_unique(tmp_path):
     path.write_text("zone_id,modality,zone_id\n017,T1,017\n", encoding="utf-8")
     with pytest.raises(RowLookupError, match="repeated key column"):
         ColumnTable(path).exact_row(("modality", "zone_id"), ("T1", "017"))
+
+
+def test_layers_need_a_common_extent_but_not_declared_units(tmp_path):
+    def layer(name, role, units, offset=0):
+        affine = np.eye(4)
+        affine[0, 3] = offset
+        image = nib.Nifti1Image(np.ones((4, 5, 6), np.uint8), affine)
+        image.header.set_xyzt_units(units)
+        nib.save(image, tmp_path / f"{name}.nii")
+        return {"id": name, "role": role, "path": f"{name}.nii", "space": "native", "frames": 1}
+
+    document = example()
+    document["regions"] = [{"subject": "sub-1", "session": "ses-1", "roi": "roi-1", "artifacts": [
+        {**layer("image", "image", "unknown"), "modality": "T1"}, layer("mask", "mask", "mm"),
+        layer("distant", "mask", "mm", 50)]}]
+    client = build_app(None, results=index_file(tmp_path, document), access_token="test-token").test_client()
+    client.get("/?token=test-token")
+    region, = client.get("/api/results").get_json()["regions"]
+    image, mask, distant = (f"/api/results/{region['id']}/layer/{item['id']}?background={region['layers'][0]['id']}"
+                            for item in region["layers"])
+    assert client.get(mask).status_code == 200
+    refused = client.get(distant)
+    assert (refused.status_code, refused.get_json()["error"]) == (422, "space")

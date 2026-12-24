@@ -445,6 +445,24 @@ def independent_map_kept(page):
     expect(layer_panel(page, "Series.nii").get_by_role("button", name="Return to background")).to_be_visible()
 
 
+def failed_inspection(page):
+    """A sequence that cannot be read is not opened again by the next change."""
+    pick(page, "Open background image…")
+    ready(page, "T1.nii")
+    pick(page, "Add folder…")
+    page.locator("#manual-map").select_option(label="Series.nii")
+    panel = layer_panel(page, "Series.nii")
+    expect(panel).to_be_visible()
+    path = file_paths(page)["Series.nii"]
+    page.route(lambda url: path in url, lambda route: route.fulfill(status=422, json={"message": "Unreadable frame."}))
+    panel.get_by_role("button", name="Inspect independently").click()
+    expect(page.locator("#manual-message")).to_have_text("Unreadable frame.")
+    pick(page, "Add mask / segmentation…")
+    displayed(page, "Two.nii")
+    expect(page.locator("#manual-message")).to_be_empty()
+    expect(panel.get_by_role("button", name="Inspect independently")).to_be_visible()
+
+
 def quick_frames(page):
     for name in ("T1.nii", "Near.nii", "T1.nii", "Distant.nii", "Cine.nii.gz"):
         pick(page, "Open background image…")
@@ -465,7 +483,7 @@ def quick_frames(page):
 
 RESULTS = (crosshair_position, crosshair_other_subject, crosshair_after_failure, roi_stays_off, reconnect_elsewhere,
            reconnect_during_refresh, refresh_during_reconnect, reconnect_during_drawing, roi_returns)
-MANUAL = (pending_map, mask_after_failed_map, independent_map_kept, manual_position, quick_frames)
+MANUAL = (pending_map, mask_after_failed_map, independent_map_kept, failed_inspection, manual_position, quick_frames)
 DIRECT = (failed_pair,)
 
 

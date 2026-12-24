@@ -448,8 +448,8 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
         other, revision = paired_source(background, request.args.get("source_revision"))
         if (grid.series or other.series) and background.id not in artifact.sources:
             raise VolumeError("space", "The overlay has no declared source image for this sequence.")
-        if grid.units != other.units or not overlaps(grid, other):
-            raise VolumeError("space", "The layer has incompatible units or disjoint physical extents.")
+        if not overlaps(grid, other):
+            raise VolumeError("space", "The layer and this image have disjoint physical extents.")
         source_frame = frame_number(request.args.get("source_frame"), other.frames)
         mapping = artifact.fields.get("frame_map")
         frame = 0
