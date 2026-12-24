@@ -120,6 +120,62 @@ def test_bad_files_give_clean_errors(tmp_path):
     assert kind == "file" and payload == good and geometry.size == (12, 12, 12)
 
 
+@pytest.mark.parametrize("values", [support.texture(1), np.indices((20, 20, 20)).sum(axis=0).astype(np.int16)])
+def test_corrupt_compressed_data_give_a_clean_error(tmp_path, values):
+    """One volume fails its checksum, the other the decompression itself."""
+    data = bytearray(support.write_volume(tmp_path / "good.nii.gz", values).read_bytes())
+    data[len(data) // 2:len(data) // 2 + 64] = bytes(64)
+    path = tmp_path / "corrupt.nii.gz"
+    path.write_bytes(data)
+    for options in ({}, {"mask": True}, {"label_map": True}):
+        with pytest.raises(VolumeError) as error:
+            VolumeStore(16).layer(path, **options)
+        assert error.value.code == "unreadable"
+
+
+@pytest.mark.parametrize("sform, qform", [(2, 1), (1, 2), (0, 0)])
+def test_transforms_that_the_browser_reads_differently_are_refused(tmp_path, sform, qform):
+    """The browser and ITK prefer different transforms. Showing such a file would misplace it or its overlays."""
+    affine, moved = np.eye(4), np.eye(4)
+    moved[0, 3] = 40
+    image = nib.Nifti1Image(np.ones((4, 5, 6), dtype=np.uint8), affine)
+    image.set_sform(affine, sform)
+    image.set_qform(moved, qform)
+    path = tmp_path / "image.nii"
+    nib.save(image, path)
+    for options in ({}, {"mask": True}):
+        with pytest.raises(VolumeError) as error:
+            VolumeStore(16).layer(path, **options)
+        assert error.value.code == "geometry"
+    image.set_qform(affine, qform or 1)
+    nib.save(image, path)
+    assert VolumeStore(16).layer(path)[0] == "file"
+
+
+@pytest.mark.parametrize("shape", [(4, 5, 6, 1), (4, 5, 6, 1, 1)])
+def test_trailing_single_dimensions_are_ignored(tmp_path, shape):
+    path = tmp_path / "volume.nii.gz"
+    nib.save(nib.Nifti1Image(np.ones(shape, dtype=np.uint8), np.eye(4)), path)
+    for options in ({}, {"mask": True}, {"label_map": True}):
+        assert VolumeStore(16).layer(path, **options)[2].size == (4, 5, 6)
+
+
+def test_a_gzip_file_with_several_members_is_sent_decompressed(tmp_path):
+    """bgzip and some parallel compressors write several members. Browsers decompress only the first."""
+    plain = support.write_volume(tmp_path / "volume.nii", support.block_mask((4, 4, 4), 64)).read_bytes()
+    path = tmp_path / "volume.nii.gz"
+    path.write_bytes(b"".join(gzip.compress(plain[start:start + 700]) for start in range(0, len(plain), 700)))
+    for options in ({}, {"mask": True}):
+        kind, payload, geometry = VolumeStore(16).layer(path, **options)
+        assert (kind, payload, geometry.size) == ("bytes", plain, (12, 12, 12))
+    path.write_bytes(gzip.compress(plain) + bytes(512))
+    assert VolumeStore(16).layer(path)[:2] == ("bytes", plain)
+    path.write_bytes(gzip.compress(plain[:-1]) + gzip.compress(b""))
+    with pytest.raises(VolumeError) as error:
+        VolumeStore(16).layer(path)
+    assert error.value.code == "unreadable"
+
+
 def test_thin_and_border_regions_convert(tmp_path):
     values = np.full((6, 6, 6), np.nan)
     values[0, :, 2] = np.arange(6.0)  # one-voxel-thick region touching the border

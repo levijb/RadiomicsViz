@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import math
 import threading
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from fractions import Fraction
@@ -137,9 +138,38 @@ def nifti_bytes_from_array(array_xyz: np.ndarray, geometry: Geometry, dtype=np.f
     return image.to_bytes()
 
 
-def _nifti_payload(path: Path):
+def _expanded_size(path: Path) -> tuple[int, bool]:
+    """Decompressed size of a gzip file, and whether anything follows its first member."""
+    size, more = 0, False
+    decoder, pending = zlib.decompressobj(wbits=31), b""
+    with path.open("rb") as stream:
+        while pending := pending or stream.read(1024 * 1024):
+            if decoder.eof:
+                more = True
+                pending = pending.lstrip(b"\0")  # Padding.
+                if not pending:
+                    continue
+                decoder = zlib.decompressobj(wbits=31)
+            size += len(decoder.decompress(pending, 8 * 1024 * 1024))
+            pending = decoder.unused_data if decoder.eof else decoder.unconsumed_tail
+    if not decoder.eof:
+        raise EOFError
+    return size, more
+
+
+@dataclass(frozen=True)
+class _Payload:
+    geometry: Geometry
+    header: Any
+    start: int
+    dtype: np.dtype
+    # Browsers decompress only one gzip member and refuse a file that goes on after it.
+    more_members: bool = False
+
+
+def _nifti_payload(path: Path) -> _Payload:
     """Require the declared voxel payload before passing it to the decoder."""
-    from ._frames import nifti_header
+    from ._frames import nifti_affine, nifti_header
 
     geometry = read_geometry(path)
     header = nifti_header(path)
@@ -151,27 +181,23 @@ def _nifti_payload(path: Path):
         raise VolumeError("unreadable", "the volume data offset or type is invalid") from None
     if start != offset or start < len(header.binaryblock) + 4:
         raise VolumeError("unreadable", "the volume data offset is invalid")
-    if header.get_data_shape() != geometry.size or int(header["bitpix"]) != dtype.itemsize * 8:
+    shape = header.get_data_shape()
+    while len(shape) > 3 and shape[-1] == 1:
+        shape = shape[:-1]
+    if shape != geometry.size or int(header["bitpix"]) != dtype.itemsize * 8:
         raise VolumeError("unreadable", "the volume data do not match the header")
-    expected = start + geometry.voxels * dtype.itemsize
+    nifti_affine(header, geometry)
+    more_members = False
     if path.name.casefold().endswith(".gz"):
-        length = 0
         try:
-            with gzip.open(path, "rb") as handle:
-                while chunk := handle.read(8 * 1024 * 1024):
-                    length += len(chunk)
-        except (OSError, EOFError):
+            length, more_members = _expanded_size(path)
+        except (OSError, EOFError, zlib.error):
             raise VolumeError("unreadable", "the compressed volume is truncated or corrupt") from None
     else:
         length = signature(path)[2]
-    if length < expected:
+    if length < start + geometry.voxels * dtype.itemsize:
         raise VolumeError("unreadable", "the volume voxel data are truncated")
-    return geometry, header, start, dtype
-
-
-def _read_nifti_array(path: Path) -> tuple[np.ndarray, Geometry]:
-    _nifti_payload(path)
-    return read_array(path)
+    return _Payload(geometry, header, start, dtype, more_members)
 
 
 def _unsupported_labels() -> VolumeError:
@@ -198,10 +224,10 @@ def _scaled_labels(raw: np.ndarray, slope: Fraction, intercept: Fraction) -> np.
     return labels[positions]
 
 
-def _read_nifti_labels(path: Path, *, preserve_unscaled: bool = False) -> tuple[np.ndarray | None, Geometry]:
+def _read_nifti_labels(path: Path, payload: _Payload, *, preserve_unscaled: bool = False) -> np.ndarray | None:
     from nibabel.spatialimages import HeaderDataError
 
-    geometry, header, start, dtype = _nifti_payload(path)
+    geometry, header, dtype = payload.geometry, payload.header, payload.dtype
     if dtype.kind not in "iuf" or dtype.itemsize > 8:
         raise _unsupported_labels()
     try:
@@ -216,7 +242,7 @@ def _read_nifti_labels(path: Path, *, preserve_unscaled: bool = False) -> tuple[
     block = 64 * 1024
     try:
         with opener(path, "rb") as stream:
-            stream.seek(start)
+            stream.seek(payload.start)
             for offset in range(0, geometry.voxels, block):
                 count = min(block, geometry.voxels - offset) * dtype.itemsize
                 data = stream.read(count)
@@ -229,9 +255,9 @@ def _read_nifti_labels(path: Path, *, preserve_unscaled: bool = False) -> tuple[
                     _check_label_values(raw)
                 if labels is not None:
                     labels[offset:offset + raw.size] = raw
-    except (OSError, EOFError):
+    except (OSError, EOFError, zlib.error):
         raise VolumeError("unreadable", "the volume data cannot be read") from None
-    return (labels.reshape(geometry.size, order="F") if labels is not None else None), geometry
+    return labels.reshape(geometry.size, order="F") if labels is not None else None
 
 
 def _check_label_values(array: np.ndarray) -> None:
@@ -386,22 +412,28 @@ class VolumeStore:
             return "file", path, geometry
         if cached is not None:
             return "bytes", cached[0], cached[1]
-        if source_is_nifti and (label_map or mask):
-            array, geometry = _read_nifti_labels(path, preserve_unscaled=mask and not label_map)
-        elif source_is_nifti:
-            _, geometry = _read_nifti_array(path)
+        if source_is_nifti:
+            payload = _nifti_payload(path)
+            geometry = payload.geometry
             array = None
+            if label_map or mask:
+                array = _read_nifti_labels(path, payload, preserve_unscaled=mask and not label_map)
+            else:
+                read_array(path)
         else:
             array, geometry = read_array(path)
             if label_map:
                 _check_label_values(array)
         _require_geometry(geometry, expected_geometry)
-        if array is None:
+        if array is not None:
+            data = nifti_bytes_from_array(array, geometry)
+        elif payload.more_members:
+            data = gzip.decompress(path.read_bytes())
+        else:
             with self._lock:
                 if generation == self._generation:
                     self._validated[cache_key] = geometry
             return "file", path, geometry
-        data = nifti_bytes_from_array(array, geometry)
         with self._lock:
             if generation == self._generation:
                 self._cache.put(cache_key, (data, geometry), len(data))

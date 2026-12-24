@@ -11,7 +11,8 @@ from pathlib import Path
 import numpy as np
 from flask import Response, abort, jsonify, request, send_file, session
 
-from ._frames import FrameSeries, FrameStore, frame_metadata, frame_number, nifti_header, nifti_transform
+from ._frames import (FrameSeries, FrameStore, frame_metadata, frame_number, nifti_affine, nifti_header,
+                      nifti_transform)
 from ._volumes import Geometry, VolumeError, is_nifti, ras_affine, read_geometry, signature
 
 
@@ -46,9 +47,7 @@ def spatial_grid(path):
             geometry = series.geometry
         else:
             geometry = read_geometry(path)
-            affine, units = nifti_transform(header)
-            if not np.allclose(ras_affine(geometry), affine, atol=1e-4, rtol=1e-6):
-                raise VolumeError("geometry", "missing or inconsistent spatial transform")
+            affine, units = nifti_affine(header, geometry)
     else:
         geometry = read_geometry(path)
         affine = ras_affine(geometry)

@@ -15,7 +15,7 @@ import nibabel as nib
 import numpy as np
 from flask import Response
 
-from ._volumes import Geometry, MAX_INPUT_VOXELS, VolumeError, signature
+from ._volumes import Geometry, MAX_INPUT_VOXELS, VolumeError, ras_affine, signature
 
 
 MIB = 1024**2
@@ -39,7 +39,11 @@ class _Inflate:
 
     def read(self, count):
         result = bytearray()
-        while len(result) < count and not self.decoder.eof:
+        while len(result) < count:
+            if self.decoder.eof:
+                # Some compressors, such as bgzip, write several gzip members one after another.
+                self.pending = self.decoder.unused_data
+                self.decoder = zlib.decompressobj(wbits=31)
             if not self.pending:
                 if self.encoded_left == 0:
                     raise VolumeError("too_large", "compressed input exceeds the frame read limit")
@@ -114,6 +118,14 @@ def nifti_transform(header):
     if transform is None or not np.isfinite(transform).all():
         raise VolumeError("geometry", "missing or invalid NIfTI transform")
     return transform, units
+
+
+def nifti_affine(header, geometry):
+    """The transform that the browser reads from a 3D file, which must be the one that ITK read."""
+    affine, units = nifti_transform(header)
+    if not np.allclose(ras_affine(geometry), affine, atol=1e-4, rtol=1e-6):
+        raise VolumeError("geometry", "missing or inconsistent spatial transform")
+    return affine, units
 
 
 @dataclass(frozen=True)
