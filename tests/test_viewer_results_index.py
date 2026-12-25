@@ -1,7 +1,9 @@
 """The indexed reader rejects invalid metadata and keeps exact CSV keys."""
 
+import hashlib
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import nibabel as nib
 import numpy as np
@@ -29,6 +31,32 @@ def test_example_loads_with_missing_files(tmp_path):
     assert index.availability(region.artifacts["t1"]) == "missing"
     assert region.artifacts["zones"].bindings[0].zone_id == "017"
     assert region.selectors[0].key["zone_id"] == "017"
+
+
+def test_a_file_that_cannot_be_read_is_not_called_changed(tmp_path, monkeypatch):
+    document = example()
+    recorded = {"sha256": hashlib.sha256(b"recorded").hexdigest(), "size_bytes": 8}
+    image, second_image, labels = document["regions"][0]["artifacts"]
+    image["producer_fingerprint"] = second_image["export_fingerprint"] = labels["producer_fingerprint"] = recorded
+    paths = [tmp_path / artifact["path"] for artifact in (image, second_image, labels)]
+    for path in paths:
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"recorded")
+    index = ResultsIndex(index_file(tmp_path, document))
+    region, = index.regions.values()
+
+    def availability():
+        return [index.availability(artifact) for artifact in region.artifacts.values()]
+
+    assert availability() == ["present"] * 3
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", Mock(side_effect=PermissionError))  # Another program holds the files.
+        assert availability() == ["unreadable"] * 3
+        assert index.reconnect(region.artifacts["t1"], str(paths[0])) == "source unreadable"
+    for path in paths:
+        path.write_bytes(b"replaced")
+    assert availability() == ["source integrity mismatch", "export snapshot integrity mismatch",
+                              "producer integrity mismatch"]
 
 
 @pytest.mark.parametrize("case", ["version", "cross-region key", "dangling", "cycle", "duplicate region", "frame map"])

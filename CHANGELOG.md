@@ -64,6 +64,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Fixed tilted volumes that hold only a qform, as older ITK versions saved them.
   Many were drawn without the tilt and in another place, often with left and
   right swapped, while their masks were in the right place.
+- Listed a recorded file that cannot be read, for example because another
+  program holds it, as unreadable instead of as an integrity mismatch.
 - Fixed the manifest viewer's layers. A region opens at its centroid and shows
   only its own mask label. The chosen images, maps and ranges stay from region
   to region, layers keep their order, and a layer that cannot be shown says why

@@ -319,11 +319,15 @@ class ResultsIndex:
         if path is None or not path.is_file():
             return "missing"
         expected = artifact.fields.get("producer_fingerprint")
-        if isinstance(expected, dict) and not _matches_source(path, expected):
-            return "source integrity mismatch" if artifact.role == "image" else "producer integrity mismatch"
         snapshot = artifact.fields.get("export_fingerprint")
-        if not isinstance(expected, dict) and isinstance(snapshot, dict) and not _matches_source(path, snapshot):
-            return "export snapshot integrity mismatch"
+        try:
+            if isinstance(expected, dict):
+                if not _matches_source(path, expected):
+                    return "source integrity mismatch" if artifact.role == "image" else "producer integrity mismatch"
+            elif isinstance(snapshot, dict) and not _matches_source(path, snapshot):
+                return "export snapshot integrity mismatch"
+        except OSError:
+            return "unreadable"
         return "present"
 
     @staticmethod
@@ -359,16 +363,13 @@ class ResultsIndex:
 
 
 def _matches_source(path, expected):
-    try:
-        if "size_bytes" in expected and path.stat().st_size != expected["size_bytes"]:
-            return False
-        digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            for block in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(block)
-        return digest.hexdigest() == expected.get("sha256")
-    except OSError:
+    if "size_bytes" in expected and path.stat().st_size != expected["size_bytes"]:
         return False
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest() == expected.get("sha256")
 
 
 def _inspect_artifact(artifact, path):
