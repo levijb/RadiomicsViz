@@ -4,6 +4,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 
 ## 0.4.0.dev6 (unreleased) — viewer-only repository
 
+- Licensed RadiomicsViz under Apache 2.0. The package carries the license texts,
+  including those of the bundled NiiVue code, and its metadata names them all.
 - Moved the scientific producer, environments and extraction tests to the
   BrainMRIanalysis legacy archive. Only the viewer ships here.
 - Kept the CLI migration notices. Old computation commands identify the

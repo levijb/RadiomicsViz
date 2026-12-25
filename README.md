@@ -3,6 +3,7 @@
 [![CI](https://github.com/levijb/RadiomicsViz/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/levijb/RadiomicsViz/actions/workflows/ci.yml)
 [![Python 3.11–3.15](https://img.shields.io/badge/python-3.11%E2%80%933.15-blue)](pyproject.toml)
 [![Windows and Linux](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)](INSTALLATION_DETAILS.md)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 **See MRI scans, tumor masks, feature maps and radiomics results together in your browser.**
 
@@ -134,3 +135,9 @@ Made for these pictures: the subject name, the region measurements and entropy m
 and the 4D contrast series with its feature map (simulated on that scan).
 
 The slices and the 3D view are drawn by [NiiVue](https://github.com/niivue/niivue), which is included in the package.
+
+## License
+
+RadiomicsViz is licensed under the [Apache License 2.0](LICENSE) ([copyright notice](NOTICE)). NiiVue and the
+libraries inside it keep their own licenses: see the
+[third-party notices](src/radiomicviz/viewer/THIRD_PARTY_NOTICES).

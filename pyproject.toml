@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.18", "editables>=0.6,<0.7"]
+requires = ["hatchling>=1.27", "editables>=0.6,<0.7"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,6 +8,9 @@ version = "0.4.0.dev6"
 description = "Read-only local browser viewer for medical images and recorded radiomics results."
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
+# RadiomicsViz itself is Apache-2.0. The other licenses cover the bundled NiiVue code.
+license = "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT"
+license-files = ["LICENSE", "NOTICE", "src/radiomicviz/viewer/THIRD_PARTY_NOTICES"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: Science/Research",
