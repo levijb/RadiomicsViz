@@ -145,8 +145,8 @@
   {% include "ras_controls.html" %}
   <span class="viewer-disclaimer">{{ disclaimer }}</span>
 </footer>
-<script src="{{ url_for('static', filename='workspace.js') }}"></script>
 <script src="{{ url_for('static', filename='study.js') }}"></script>
+<script src="{{ url_for('static', filename='workspace.js') }}"></script>
 {% if desktop_study %}<script src="{{ url_for('static', filename='open.js') }}"></script>{% endif %}
 {% if source in ("manual", "results") %}
   <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>

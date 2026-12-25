@@ -62,6 +62,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Stopped layers from failing to load now and then with "Failed to fetch" on
   computers whose antivirus software inspects web traffic. The server now lets
   the browser close each connection, so the end of a large file is not lost.
+- Asked for a reload when one of the page's scripts did not load. The page used
+  to look right but did not react, for example to the File menu's buttons.
 - Opened 3D files on Windows whose path has letters such as "ü". A path that is
   not valid Unicode is refused with a message instead of ending the viewer.
 - Drew every NIfTI file, 3D or 4D, exactly where ITK places it. If its sform,

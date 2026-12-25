@@ -1,5 +1,17 @@
 "use strict";
 
+// Every page loads this script first: without one of the others it looks right but does not react.
+// Browser extensions and antivirus software may add scripts of their own, which the page refuses.
+addEventListener("error", event => {
+  const own = event.target.src?.startsWith(location.origin + "/static/");
+  if (!own || document.querySelector(".load-error")) return;
+  const notice = document.createElement("p");
+  notice.className = "load-error";
+  notice.setAttribute("role", "alert");
+  notice.textContent = "Part of the viewer did not load. Reload the page.";
+  document.body.append(notice);
+}, true);
+
 const viewerFetch = (() => {
   const study = document.body.dataset.study;
   if (!study) return (url, options) => fetch(url, options);

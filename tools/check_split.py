@@ -162,6 +162,7 @@ def check_installed_wheel(check):
                     ("viewer_accuracy", exe, python), ("display_ranges", exe, python),
                     ("results_refresh", exe, python), ("viewer_interactions", exe, python),
                     ("pane_navigation", exe, python), ("stray_input", exe, python),
+                    ("missing_script", exe),
                 )], cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)

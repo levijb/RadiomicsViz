@@ -42,11 +42,11 @@
   {% endif %}
 </main>
 <footer>{{ disclaimer }}</footer>
+<script src="{{ url_for('static', filename='study.js') }}"></script>
 {% if not published or published.image %}
 <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>
 <script src="{{ url_for('static', filename='frames.js') }}"></script>
 {% endif %}
-<script src="{{ url_for('static', filename='study.js') }}"></script>
 <script src="{{ url_for('static', filename='direct.js') }}"></script>
 </body>
 </html>
