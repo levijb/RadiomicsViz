@@ -74,8 +74,8 @@ voxel-center corners. It allows 0.005 mm for origin and corner comparisons,
 Unspecified units and overlapping grid differences show a warning and geometry
 details. Verify subject identity and anatomical alignment independently.
 Disjoint grids, unusable transforms, and unsupported units are blocked. So is a
-3D NIfTI file whose sform and qform disagree, if ITK and the browser would place
-it differently.
+NIfTI file whose sform, qform or voxel size disagree, if ITK and the browser
+would place it differently.
 Sequences have separate controls for temporal correspondence and independent
 inspection.
 
@@ -167,19 +167,24 @@ starts at the lowest one, so that no value is hidden.
 
 ### Frame limits
 
-The frame decoder defaults to 33,554,432 bytes of voxel data per frame and
-268,435,456 expanded bytes per decode. For gzip, the expanded count includes
-everything through the end of the requested frame, so the last frames of a long
-compressed sequence can be out of reach. An uncompressed copy (`.nii`) shows all
-frames, because uncompressed reads seek to the requested frame. Header probes
-expand at most 540 bytes each.
+A frame may hold up to 268,435,456 bytes (256 MiB) of voxel data, for example
+512 × 512 × 256 voxels in single precision. A compressed sequence may expand to
+8,589,934,592 bytes (8 GiB). This count includes everything through the end of
+the requested frame, so the last frames of a longer compressed sequence are out
+of reach. An uncompressed copy (`.nii`) shows all frames, because uncompressed
+reads seek to the requested frame. Header probes expand at most 540 bytes each.
 
-Live decoded frame storage is capped at 167,772,160 bytes. This includes retained
+At first, the viewer has to expand a compressed sequence from its start, which
+takes a few seconds per GiB. On the way it saves the decompressor's state every
+33,554,432 bytes, so that it can then show any frame without expanding all those
+before it. It keeps up to 1,024 of these states, each smaller than 70 kB.
+
+Live decoded frame storage is capped at 637,534,208 bytes. This includes retained
 frame packets, working buffers, and one response in flight through the server.
 The retained cache is capped at 100,663,296 bytes and respects smaller `--cache-mb`
-settings. These limits apply to the 4D server path. Browser, GPU, and legacy 3D
-allocations are outside their scope. Lower a limit for local testing with
-`RADIOMICVIZ_FRAME_FRAME_BYTES`, `RADIOMICVIZ_FRAME_EXPANDED_BYTES`,
+settings. These limits apply to the 4D server path. The saved states, the browser,
+the GPU, and legacy 3D allocations are outside their scope. Lower a limit for local
+testing with `RADIOMICVIZ_FRAME_FRAME_BYTES`, `RADIOMICVIZ_FRAME_EXPANDED_BYTES`,
 `RADIOMICVIZ_FRAME_LIVE_BYTES`, or `RADIOMICVIZ_FRAME_CACHE_BYTES`.
 
 ## Regions manifest
