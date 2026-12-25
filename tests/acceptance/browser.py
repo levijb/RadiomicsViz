@@ -57,8 +57,7 @@ def viewer_process(command, work, *, env=None):
                     yield match[0]
                     return
                 time.sleep(0.05)
-            log.seek(0)
-            raise RuntimeError("Viewer failed to start: " + log.read().decode(errors="replace"))
+            raise RuntimeError("Viewer failed to start")
         finally:
             if process.poll() is None:
                 if os.name == "nt":
@@ -73,12 +72,15 @@ def viewer_process(command, work, *, env=None):
                 else:
                     process.terminate()
                     process.wait(timeout=10)
+            if sys.exception():
+                log.seek(0)
+                print("The viewer reported:", log.read().decode(errors="replace")[-4000:] or "nothing", flush=True)
 
 
 @contextmanager
 def page_at(browser, url, *, device_scale_factor=1):
     origin = urlsplit(url).netloc
-    outside, errors = [], []
+    outside, errors, failed = [], [], []
     context = browser.new_context(viewport={"width": 1200, "height": 900}, service_workers="block",
                                   device_scale_factor=device_scale_factor)
 
@@ -92,10 +94,17 @@ def page_at(browser, url, *, device_scale_factor=1):
     context.route("**/*", local_only)
     page = context.new_page()
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("requestfailed", lambda request: failed.append((urlsplit(request.url).path, request.failure)))
+    page.on("response", lambda response: failed.append((urlsplit(response.url).path, response.status))
+            if response.status >= 400 else None)
     try:
         page.goto(url)
         yield page
         assert not outside and not errors, (outside, errors)
+    except BaseException:
+        # A check can fail far from the cause, such as a script that did not arrive.
+        print("Script errors:", errors, "Failed requests:", failed, flush=True)
+        raise
     finally:
         context.close()
 
