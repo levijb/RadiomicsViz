@@ -27,7 +27,7 @@ and [output formats](docs/output-formats.md) for compatible inputs.
 
 ```bash
 radiomicviz view --image T1.nii.gz --mask roi.nii.gz --labels zones.nii.gz --map mean.nrrd
-radiomicviz view --results bundle --verify-integrity
+radiomicviz view --results bundle
 radiomicviz view --dataset published
 radiomicviz view --manifest out/manifest/regions_manifest.csv
 ```
@@ -73,7 +73,8 @@ voxel-center corners. It allows 0.005 mm for origin and corner comparisons,
 
 Unspecified units and overlapping grid differences show a warning and geometry
 details. Verify subject identity and anatomical alignment independently.
-Disjoint grids, unusable transforms, and unsupported units are blocked.
+Disjoint grids, unusable or inconsistent transforms, and unsupported units are
+blocked.
 Sequences have separate controls for temporal correspondence and independent
 inspection.
 
@@ -95,13 +96,20 @@ Ordinary wheel scrolling restores the shared zoom before moving the slice.
 Changing the shared zoom or opening a different subject or reference grid
 clears the temporary zoom. **Reset zoom** also returns shared zoom to 1×.
 
+Drag a box on a slice with the right mouse button to set the background's
+contrast from the values inside the box. The contrast stays when you change the
+frame, and a double-click restores it. Drag with the middle button to move the
+slices, and use **Reset zoom** to move them back. The `--image`, `--dataset` and
+`--manifest` pages have **Reset view** instead, which restores the contrast,
+crosshair, position and zoom together.
+
 ## Results bundles
 
 Use `--results` or **File → Open Compute results…** to view a bundle containing
 `results.json` with recorded regions, measurements, and QC. The index describes
 verified file identity and the relationship between a measurement row and its
-habitat. `--verify-integrity` checks the SHA-256 fingerprints of a region's
-files when it is opened.
+habitat. Files with a recorded SHA-256 fingerprint are always checked. A file
+that no longer matches is reported and not shown.
 
 For a portable bundle with an external image, such as a FLAIR scan kept in the
 study folder, bind the name recorded in `results.json` to the relocated study
@@ -149,16 +157,21 @@ the header supplies temporal units. Indexed overlays follow their declared
 frame maps. Direct sequences can be inspected independently or paired in the
 same order after session confirmation.
 
-To compare a map's colors between frames, save its display range in the NIfTI
-header (`cal_min` and `cal_max`). Without a saved range, each frame gets its own
-automatic range, so the same color can mean different values in two frames.
+All frames of a layer share one display range, so a color means the same value in
+every frame. If the file has no saved range, the viewer measures one, using a
+sample of the voxels in a large file. The Frame slider's tooltip shows that range
+and labels it viewer-derived. To set the range yourself, save it in the NIfTI
+header (`cal_min` and `cal_max`). If a map has values below `cal_min`, its range
+starts at the lowest one, so that no value is hidden.
 
 ### Frame limits
 
 The frame decoder defaults to 33,554,432 bytes of voxel data per frame and
 268,435,456 expanded bytes per decode. For gzip, the expanded count includes
-everything through the end of the requested frame. Uncompressed reads seek to
-the requested frame. Header probes expand at most 540 bytes each.
+everything through the end of the requested frame, so the last frames of a long
+compressed sequence can be out of reach. An uncompressed copy (`.nii`) shows all
+frames, because uncompressed reads seek to the requested frame. Header probes
+expand at most 540 bytes each.
 
 Live decoded frame storage is capped at 167,772,160 bytes. This includes retained
 frame packets, working buffers, and one response in flight through the server.
@@ -175,16 +188,20 @@ read-only dashboard of an existing run.
 
 | Shown | Read from |
 | --- | --- |
-| Images and region masks | Manifest `image_path` and `mask_path` (served unchanged) |
+| Images and region masks | Manifest `image_path` and `mask_path`. Of a mask, only the selected region's label is shown |
 | Voxelwise maps | `<unit>/radiomics/voxelwise/b32/<modality>/*.nrrd`, converted in memory to NIfTI |
 | Habitat masks | `<unit>/habitats/<method>/[b32/]mask.nii.gz` and `mask_source_grid.nii.gz` |
 | Status and provenance | Completion records, `qc/*_qc.csv`, `qc/*_errors.csv`, run metadata |
 | Feature tables | `whole_region.csv` and `habitat_features.csv` (tidy tables only) |
 | Summaries | Reports already saved by each compute stage's `--summarize` |
 
-Voxelwise maps and cropped habitat masks share a crop of the input-image grid. Source-grid masks, images, and region masks use the full
-input grid. Display windows (2nd to 98th percentile of finite voxels), cohort percentiles,
-and zone differences are computed by the viewer and labelled as such.
+Voxelwise maps and cropped habitat masks share a crop of the input-image grid.
+Source-grid masks, images, and region masks use the full input grid. Display
+windows (2nd to 98th percentile of finite voxels), cohort percentiles, and zone
+differences are computed by the viewer and labelled as such.
+
+Add `--verify-integrity` to check the SHA-256 fingerprints of a region's files
+each time you open it.
 
 ## Privacy and remote access
 

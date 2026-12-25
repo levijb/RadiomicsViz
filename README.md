@@ -109,7 +109,7 @@ place in the brain, so you can follow one spot over time.
   rest of the brain fades. Simulated data.</sub>
 </p>
 
-See [4D frames](REFERENCE.md#4d-frames) for pairing layers, frame times and color scales.
+See [4D frames](REFERENCE.md#4d-frames) for pairing layers, frame times, color ranges and size limits.
 
 ## Documentation
 
