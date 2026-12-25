@@ -490,6 +490,8 @@ def check(python):
                 pick(page, "Clear workspace")
                 expect(page.locator("#manual-background option")).to_have_count(1)
                 expect(page.locator("#readout")).to_be_empty()
+                # The new page does not react to a click before its scripts are there.
+                page.wait_for_load_state()
                 pick(page, "Open background image…")
                 ready(page, "Cine.nii")
                 expect(page.locator("#manual-mask-options input")).to_have_count(0)
