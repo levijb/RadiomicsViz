@@ -54,6 +54,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Stopped files dropped on the page and NiiVue's hidden keys from changing the
   picture. The right mouse button still sets the contrast, a double-click
   restores it, and Reset zoom or Reset view undoes a pan.
+- Opened 3D files on Windows whose path has letters such as "ü". A path that is
+  not valid Unicode is refused with a message instead of ending the viewer.
 - Read all members of a gzip file. A NIfTI file whose sform and qform place it
   differently, or whose compressed data are damaged, is refused with a message.
 - Fixed the manifest viewer's layers. A region opens at its centroid and shows

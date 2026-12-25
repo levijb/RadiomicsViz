@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import math
+from pathlib import Path
 
 import nibabel as nib
 import numpy as np
@@ -75,6 +76,25 @@ def test_cropped_map_keeps_its_own_origin_and_lies_on_the_region(tmp_path):
     assert np.allclose(map_world.mean(axis=0), mask_world.mean(axis=0), atol=1e-4)
     low, high = mask_world.min(axis=0) - 1e-4, mask_world.max(axis=0) + 1e-4
     assert np.all(map_world >= low) and np.all(map_world <= high)
+
+
+@pytest.mark.parametrize("name", ["Größe.nii.gz", "Größe.nrrd"])
+def test_a_path_may_have_any_letters(tmp_path, name):
+    folder = tmp_path / "Müller 患者"
+    folder.mkdir()
+    path = support.write_volume(tmp_path / ("volume" + "".join(Path(name).suffixes)), support.texture(1))
+    array, geometry = read_array(path)
+    path = path.rename(folder / name)
+    assert read_geometry(path) == geometry
+    assert np.array_equal(read_array(path)[0], array)
+    assert VolumeStore(16).layer(path)[2] == geometry
+
+
+def test_a_path_that_is_not_valid_unicode_is_refused(tmp_path):
+    """SimpleITK would end the process. On Linux, such a name comes from another encoding, for example Latin-1."""
+    path = support.write_volume(tmp_path / "volume.nii", support.texture(1)).rename(tmp_path / "M\udcfcller.nii")
+    with pytest.raises(VolumeError, match="not valid Unicode"):
+        VolumeStore(16).layer(path)
 
 
 def test_display_windows_are_robust():

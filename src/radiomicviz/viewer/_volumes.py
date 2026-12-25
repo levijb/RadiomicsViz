@@ -9,10 +9,13 @@ keeps its own origin. Display windows are computed from finite voxels and are vi
 from __future__ import annotations
 
 import gzip
+import locale
 import math
+import os
 import threading
 import zlib
 from collections import OrderedDict
+from contextlib import suppress
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -25,6 +28,12 @@ LOWER_PERCENTILE = 2.0
 UPPER_PERCENTILE = 98.0
 _NIFTI_SUFFIXES = (".nii", ".nii.gz")
 _MAX_EXACT_LABEL = 2**24  # Last integer in the contiguous exact range of float32.
+
+if os.name == "nt":
+    # ITK passes a path on as UTF-8, and only in such a locale does Windows' C library find a file with, say, an "ü" in
+    # its path. Text files and the console keep their encoding. Windows before 2018 has no such locale.
+    with suppress(locale.Error):
+        locale.setlocale(locale.LC_CTYPE, ".UTF8")
 
 
 class VolumeError(Exception):
@@ -74,8 +83,13 @@ def read_geometry(path: Path) -> Geometry:
     """Read only the header; refuse non-scalar, non-3-D or oversized volumes."""
     import SimpleITK as sitk
 
+    name = str(path)
+    try:
+        name.encode()
+    except UnicodeEncodeError:  # SimpleITK would crash.
+        raise VolumeError("unreadable", "ITK cannot read the file's path, because it is not valid Unicode") from None
     reader = sitk.ImageFileReader()
-    reader.SetFileName(str(path))
+    reader.SetFileName(name)
     try:
         reader.ReadImageInformation()
     except RuntimeError:
