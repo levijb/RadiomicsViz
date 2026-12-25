@@ -16,7 +16,7 @@
   });
   let setPaneReference;
   const renderer = createFrameRenderer(nv, null, null, {
-    loadStarted: layer => { if (layer.kind === "image") setViewerLoading(true); },
+    loadStarted: layer => { if (layer.kind === "image" || layer.sequence) setViewerLoading(true); },
     displayLayers: readout.setLayers,
     referenceChanged: volume => setPaneReference(volume),
     positionLost: text => { positionNotice = text; },

@@ -427,7 +427,14 @@ def independent_map_kept(page):
     pick(page, "Add folder…")
     chooser = page.locator("#manual-map")
     expect(chooser.locator("option")).to_have_count(5)
-    chooser.select_option(label="Series.nii")
+    status = page.locator("#canvas-status")
+    with hold_response(page, file_paths(page)["Series.nii"]):
+        chooser.select_option(label="Series.nii")
+        wait_held(page)
+        # A large sequence takes a while.
+        expect(status).to_be_visible()
+        expect(status).to_have_text("Loading…")
+    expect(status).to_be_hidden()
     layer_panel(page, "Series.nii").get_by_role("button", name="Inspect independently").click()
     slider, shown = page.locator("#frame-index"), page.locator("#frame-position")
     expect(shown).to_have_text("1 / 5")

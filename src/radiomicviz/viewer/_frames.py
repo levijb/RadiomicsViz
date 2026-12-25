@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import os
 from pathlib import Path
@@ -20,17 +20,22 @@ from ._volumes import Geometry, MAX_INPUT_VOXELS, VolumeError, signature
 
 
 MIB = 1024**2
-BLOCK = 4096
+BLOCK = 16 * 1024
 # A zlib window plus space for compressed input, output slices and header buffers.
 SCRATCH = 64 * 1024
+# How many expanded bytes lie between two states of the decompressor that are saved, and how many are kept. Each takes
+# about 70 kB. Together they have to cover all files that are shown at once.
+STATE_STEP = 32 * MIB
+SAVED_STATES = 1024
 RENDER_DTYPES = {"u1", "i2", "u2", "i4", "f4", "f8"}
 LABEL_DTYPES = {"u1", "i2", "u2"}
 # Expanded blocks between checks that the browser still wants the frame.
-CLIENT_CHECK_BLOCKS = 64
-# For the display range of a sequence: frames that are measured, bytes that are read of an uncompressed image (it can
-# be far larger than one frame, and lie on a slow drive), and ranges that are remembered.
+CLIENT_CHECK_BLOCKS = 16
+# For the display range of a sequence: frames that are measured, bytes that are read of an uncompressed file (it can be
+# far larger than one frame, and lie on a slow drive), the fewest samples, and ranges that are remembered.
 MEASURED_FRAMES = 4096
-SAMPLED_BYTES = 16 * MIB
+SAMPLED_BYTES = {"image": 16 * MIB, "map": 256 * MIB}
+FEWEST_SAMPLES = 4096
 REMEMBERED_RANGES = 64
 # NiiVue takes the lowest and highest of fewer values than this.
 FEWEST_VALUES = 25
@@ -43,12 +48,20 @@ MAX_BROWSER_FRAME_COUNT = 2**53 - 1
 
 
 class _Inflate:
-    def __init__(self, stream, expanded_bound):
+    """Read a gzip file as if it were not compressed.
+
+    ``states`` is a list. While this reads, it saves the decompressor's state there from time to time. The next reader
+    of the file goes on from the last one before ``start``, instead of expanding everything up to there again.
+    """
+
+    def __init__(self, stream, expanded_bound, states=None, start=0):
         self.stream = stream
-        self.decoder = zlib.decompressobj(wbits=31)
-        self.pending = b""
-        self.expanded = 0
-        self.encoded_left = expanded_bound + max(SCRATCH, expanded_bound // 16)
+        self.states = states
+        self.expanded, encoded, self.pending, decoder = next(
+            (state for state in reversed(states or ()) if state[0] <= start), (0, 0, b"", None))
+        self.decoder = decoder.copy() if decoder else zlib.decompressobj(wbits=31)
+        self.encoded_left = expanded_bound + max(SCRATCH, expanded_bound // 16) - encoded
+        stream.seek(encoded)
 
     def read(self, count):
         result = bytearray()
@@ -58,7 +71,7 @@ class _Inflate:
                 self.pending = self.decoder.unused_data
                 self.decoder = zlib.decompressobj(wbits=31)
             if not self.pending:
-                if self.encoded_left == 0:
+                if self.encoded_left <= 0:
                     raise VolumeError("too_large", "compressed input exceeds the frame read limit")
                 self.pending = self.stream.read(min(BLOCK, self.encoded_left))
                 if not self.pending:
@@ -68,7 +81,13 @@ class _Inflate:
             self.pending = self.decoder.unconsumed_tail
             self.expanded += len(data)
             result.extend(data)
+        if self.states is not None and self.expanded >= (self.states[-1][0] if self.states else 0) + STATE_STEP:
+            self.states.append((self.expanded, self.stream.tell(), self.pending, self.decoder.copy()))
         return result
+
+
+def _is_gzip(path):
+    return path.name.lower().endswith(".gz")
 
 
 def _require_client(client):
@@ -116,7 +135,7 @@ def nifti_header(path):
     """Probe only the fixed header, including in a gzip file."""
     try:
         with path.open("rb") as stream:
-            reader = _Inflate(stream, 540) if path.name.lower().endswith(".gz") else stream
+            reader = _Inflate(stream, 540) if _is_gzip(path) else stream
             prefix = _read_exact(reader, 4)
             sizes = {348: nib.Nifti1Header, 540: nib.Nifti2Header}
             size = next((int.from_bytes(prefix, order) for order in ("little", "big")
@@ -259,7 +278,7 @@ class FrameLimits:
 
     @classmethod
     def configured(cls, cache_mb):
-        defaults = cls(32 * MIB, 256 * MIB, 160 * MIB, min(cache_mb, 96) * MIB)
+        defaults = cls(256 * MIB, 8192 * MIB, 608 * MIB, min(cache_mb, 96) * MIB)
         values = {}
         for key, default in vars(defaults).items():
             limit = int(os.environ.get("RADIOMICVIZ_FRAME_" + key.upper() + "_BYTES", default))
@@ -283,16 +302,30 @@ def frame_metadata(series):
             "saved_range": bool(series and series.saved_range())}
 
 
-def _measured_range(path, series, kind, limit, client):
+@dataclass
+class _Sample:
+    """Some stored values of a sequence, the lowest and highest one of all that were read, and the frames they are from."""
+
+    values: list = field(default_factory=list)
+    lowest: float = math.inf
+    highest: float = -math.inf
+    frames: set = field(default_factory=set)
+
+
+def _measured_range(path, series, kind, limit, client, states, parts):
     """One display range for every frame, or None when the measured values are all the same, and whether it is final.
 
     A color then means the same value in all frames. As the browser does for a 3D volume, this takes the 2nd and
     98th percentile, of the central half of an image, or of all of it if its center is uniform, and of a whole map.
+
+    ``parts`` is a dict that keeps what was read. After an interruption, the next call with it goes on from there.
     """
     final = True
     for central in (True, False) if kind == "image" else (False,):
-        samples, lowest, highest, complete = _sample(path, series, kind, central, limit, client)
+        sample = parts.setdefault(central, _Sample())
+        complete = _read_sample(sample, path, series, kind, central, limit, client, states)
         final = final and complete
+        samples, lowest, highest = np.concatenate([[], *sample.values]), sample.lowest, sample.highest
         if not (samples.size or complete):
             return None, False
         finite = samples[np.isfinite(samples)]
@@ -325,14 +358,14 @@ def _differ(values, other):
     return np.abs(values - other) > 4 * float(np.finfo(np.float32).eps) * np.maximum(np.abs(values), np.abs(other))
 
 
-def _sample(path, series, kind, central, limit, client):
-    """Some stored values of a sequence, the lowest and highest one of all that were read, and whether that was all.
+def _read_sample(sample, path, series, kind, central, limit, client, states):
+    """Read the frames that the sample still lacks. Return False if trying again later may add more.
 
-    This reads all frames that a gzip file can show within the expansion limit, and as many evenly spaced ones of an
-    uncompressed map. For an uncompressed image, a few slices of each frame have to do. A drive that fails once may
-    answer again, so the next frame is tried before giving up.
+    This reads all frames that a gzip file can show within the expansion limit. Of a large uncompressed file, some
+    slices of each frame have to do. A drive that fails once may answer again, so the next frame is tried before giving
+    up.
     """
-    compressed = path.name.lower().endswith(".gz")
+    compressed = _is_gzip(path)
     size, dtype = series.geometry.size, series.header.get_data_dtype()
     columns, rows, slices = (slice(n // 4, n - n // 4) if central else slice(0, n) for n in size)
     depth = available = slices.stop - slices.start
@@ -340,29 +373,29 @@ def _sample(path, series, kind, central, limit, client):
     viewable = series.count
     if compressed:
         viewable = affordable = max(1, min(series.count, (limit - series.offset) // series.frame_bytes))
-    elif kind == "map":
-        affordable = max(1, limit // series.frame_bytes)
     else:
-        affordable = max(2, SAMPLED_BYTES // slice_bytes)
+        affordable = max(2, SAMPLED_BYTES[kind] // slice_bytes)
     frames = np.unique(np.linspace(0, viewable - 1, min(viewable, affordable, MEASURED_FRAMES)).astype(np.int64))
-    if not compressed and kind == "image":
-        depth = min(available, max(1, SAMPLED_BYTES // (slice_bytes * len(frames))))
+    if not compressed:
+        depth = min(available, max(1, SAMPLED_BYTES[kind] // (slice_bytes * len(frames))))
+    left = [(number, frame) for number, frame in enumerate(map(int, frames)) if frame not in sample.frames]
+    if not left:
+        return True
 
     buffer = memoryview(bytearray(depth * slice_bytes))
     data = np.frombuffer(buffer, dtype).reshape((*size[:2], depth), order="F")[columns, rows]
     # The samples stay well below the size of the frame packet that follows. A step without a common factor visits
     # every row and column.
-    step = math.ceil(data.size * len(frames) / (series.frame_bytes // 32 + BLOCK))
+    step = math.ceil(data.size * len(frames) / (series.frame_bytes // 32 + FEWEST_SAMPLES))
     while math.gcd(step, data.size) > 1:
         step += 1
-    samples = np.empty(len(frames) * math.ceil(data.size / step))
-    sampled, lowest, highest, final = 0, np.inf, -np.inf, True
+    failed = False
     limits = (np.inf, -np.inf) if dtype.kind == "f" else (np.iinfo(dtype).max, np.iinfo(dtype).min)
     try:
         with path.open("rb") as stream:
-            reader = _Inflate(stream, limit) if compressed else stream
-            position = 0
-            for number, frame in enumerate(map(int, frames)):
+            next_byte = series.offset + left[0][1] * series.frame_bytes
+            reader = _Inflate(stream, limit, states, next_byte) if compressed else stream
+            for number, frame in left:
                 if depth == available:
                     runs = [(slices.start, buffer)]
                 else:
@@ -374,29 +407,27 @@ def _sample(path, series, kind, central, limit, client):
                     for first, target in runs:
                         start = series.offset + frame * series.frame_bytes + first * slice_bytes
                         if compressed:
-                            _skip(reader, start - position, client)
+                            _skip(reader, start - reader.expanded, client)
                         else:
                             stream.seek(start)
                         _read_into(target, reader, client)
-                        position = start + len(target)
                 except OSError:
-                    if compressed or not final:
+                    if compressed or failed:
                         raise
-                    final = False
+                    failed = True
                     continue
-                part = data.ravel(order="F")[frame % step::step]
-                samples[sampled:sampled + part.size] = part
-                sampled += part.size
+                sample.values.append(data.ravel(order="F")[frame % step::step].copy())
                 finite = np.isfinite(data) if dtype.kind == "f" else np.True_
-                lowest = min(lowest, float(data.min(initial=limits[0], where=finite)))
-                highest = max(highest, float(data.max(initial=limits[1], where=finite)))
+                sample.lowest = min(sample.lowest, float(data.min(initial=limits[0], where=finite)))
+                sample.highest = max(sample.highest, float(data.max(initial=limits[1], where=finite)))
+                sample.frames.add(frame)
     except OSError:
-        final = False
+        return False
     except (zlib.error, VolumeError) as error:
         if getattr(error, "code", "") == "cancelled":
             raise
-    # The frames before a damaged part can still be shown.
-    return samples[:sampled], lowest, highest, final
+        # The frames before a damaged part can still be shown.
+    return not failed
 
 
 class FrameStore:
@@ -406,6 +437,9 @@ class FrameStore:
         self.limits = FrameLimits.configured(cache_mb)
         self._slot = threading.Lock()
         self._ranges = OrderedDict()
+        # The file whose range could not be measured to the end, and what was read of it.
+        self._unfinished = None, {}
+        self._states = OrderedDict()
         self._cache = OrderedDict()
         self._bytes = 0
         self._cache_lock = threading.Lock()
@@ -422,7 +456,15 @@ class FrameStore:
         while self._cache and self._bytes > target:
             self._bytes -= len(self._cache.popitem(last=False)[1])
 
-    def _display_range(self, path, series, kind, client, generation, reserve):
+    def _saved_states(self, path, generation):
+        """The list of the decompressor's states for this file. Those of the files used last are kept."""
+        key = generation, signature(path)
+        states = self._states[key] = self._states.pop(key, [])
+        while sum(map(len, self._states.values())) > max(SAVED_STATES, len(states)):
+            self._states.popitem(last=False)
+        return states
+
+    def _display_range(self, path, series, kind, client, generation, reserve, states):
         """The range to write into a frame's header, or None to keep what the file recorded."""
         saved = series.saved_range()
         if kind in {"mask", "labels"} or (kind == "image" and saved):
@@ -432,7 +474,11 @@ class FrameStore:
         if time.monotonic() >= expires:
             with self._cache_lock:
                 self._trim(self.limits.live - reserve)
-            found, final = _measured_range(path, series, kind, self.limits.expanded, client)
+            if self._unfinished[0] != key:
+                self._unfinished = key, {}
+            found, final = _measured_range(path, series, kind, self.limits.expanded, client, states, self._unfinished[1])
+            if final:
+                self._unfinished = None, {}
             measured = found or measured
             expires = math.inf if final else time.monotonic() + (RETRY_SECONDS if measured else RETRY_SOON_SECONDS)
             self._ranges[key] = measured, expires
@@ -442,9 +488,11 @@ class FrameStore:
             measured = min(measured[0], saved[0]), saved[1]
         return measured
 
-    def response(self, path: Path, layer, series: FrameSeries, frame, *, kind, validate, generation=None,
-                 client=None, wait=0):
-        """Send one frame. ``wait`` is how many seconds the frame being sent may take to finish first."""
+    def _plan(self, path, series, frame, kind):
+        """Refuse a frame that cannot be shown.
+
+        Return the header to send with it, where it starts in the file, and how much memory it takes.
+        """
         header = series.header.copy()
         if kind in {"mask", "labels"} and (header.get_data_dtype().str[1:] not in LABEL_DTYPES
                          or header.get_slope_inter() not in {(None, None), (1.0, 0.0)}):
@@ -453,11 +501,9 @@ class FrameStore:
         header.set_data_shape(series.geometry.size)
         start = len(header.binaryblock) + 4
         header.set_data_offset(start)
-        size = start + series.frame_bytes
-        compressed = path.name.lower().endswith(".gz")
         offset = series.offset + frame * series.frame_bytes
-        expanded = offset + series.frame_bytes if compressed else series.frame_bytes
-        reserve = 2 * size + SCRATCH
+        expanded = offset + series.frame_bytes if _is_gzip(path) else series.frame_bytes
+        reserve = 2 * (start + series.frame_bytes) + SCRATCH
         if series.frame_bytes > self.limits.frame:
             raise VolumeError("too_large", f"A frame of this sequence is too large to show ({series.frame_bytes:,} bytes "
                               f"of voxel data, the limit is {self.limits.frame:,}).")
@@ -466,11 +512,26 @@ class FrameStore:
                               f"expanded, the limit is {self.limits.expanded:,}). An uncompressed copy (.nii) shows all frames.")
         if reserve > self.limits.live:
             raise VolumeError("too_large", f"frame requires {reserve} live bytes; limit is {self.limits.live}")
-        if not self._slot.acquire(timeout=wait):
+        return header, offset, reserve
+
+    def check(self, path, series, kind):
+        """Refuse a sequence whose first frame cannot be shown. This does not wait for a frame that is being sent."""
+        _, offset, _ = self._plan(path, series, 0, kind)
+        try:
+            with path.open("rb") as stream:
+                end = offset + series.frame_bytes
+                _skip(_Inflate(stream, end) if _is_gzip(path) else stream, end, None)
+        except (OSError, zlib.error):
+            raise VolumeError("unreadable", "the NIfTI frame cannot be read") from None
+
+    def response(self, path: Path, layer, series: FrameSeries, frame, *, kind, validate, generation=None, client=None):
+        header, offset, reserve = self._plan(path, series, frame, kind)
+        if not self._slot.acquire(blocking=False):
             raise VolumeError("frame_busy", "another frame is being sent; retry this frame")
         try:
             generation = self._generation if generation is None else generation
-            shown = self._display_range(path, series, kind, client, generation, reserve)
+            states = self._saved_states(path, generation) if _is_gzip(path) else None
+            shown = self._display_range(path, series, kind, client, generation, reserve, states)
             key = (signature(path), layer, series.header.binaryblock, frame, shown)
             with self._cache_lock:
                 payload = self._cache.get(key) if generation == self._generation else None
@@ -490,7 +551,7 @@ class FrameStore:
                     if kind == "map":
                         # Its lowest value must stay inside the range after rounding.
                         header["cal_min"] = np.nextafter(header["cal_min"], header["cal_min"].dtype.type(-np.inf))
-                payload, expanded = self._decode(path, header, offset, size, compressed, client)
+                payload, expanded = self._decode(path, header, offset, series.frame_bytes, client, states)
             validate()
             with self._cache_lock:
                 if not hit and generation == self._generation and len(payload) <= self.limits.cache:
@@ -524,21 +585,23 @@ class FrameStore:
             raise
 
     @staticmethod
-    def _decode(path, header, offset, size, compressed, client=None):
+    def _decode(path, header, offset, count, client, states):
         start = header.get_data_offset()
-        packet = bytearray(size)
+        packet = bytearray(start + count)
         packet[:start - 4] = header.binaryblock
+        expanded = count
         try:
             with path.open("rb") as stream:
-                reader = _Inflate(stream, offset + size - start) if compressed else stream
-                if compressed:
-                    _skip(reader, offset, client)
-                else:
-                    if os.fstat(stream.fileno()).st_size < offset + size - start:
+                if states is None:
+                    if os.fstat(stream.fileno()).st_size < offset + count:
                         raise VolumeError("unreadable", "the NIfTI data are truncated")
+                    reader = stream
                     stream.seek(offset)
+                else:
+                    reader = _Inflate(stream, offset + count, states, offset)
+                    expanded += offset - reader.expanded
+                    _skip(reader, offset - reader.expanded, client)
                 _read_into(memoryview(packet)[start:], reader, client)
-                expanded = reader.expanded if compressed else size - start
         except (OSError, zlib.error):
             raise VolumeError("unreadable", "the NIfTI frame cannot be read") from None
         return bytes(packet), expanded

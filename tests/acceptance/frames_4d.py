@@ -1,5 +1,6 @@
 """Verify frame placement, correspondence, and scrubbing in real Chromium."""
 
+import gzip
 import json
 import math
 import os
@@ -565,6 +566,22 @@ def budgets(exe, browser, work, root):
         expect(position).to_have_text("Frame 12 unavailable")
         expect(readout).to_be_empty()
         print("Valid compressed frame 11 refused before expansion (6688 required, 4096 allowed).")
+
+    large, shape = root / "large.nii.gz", (256, 256, 60)
+    header = nib.Nifti1Image(np.zeros((1, 1, 1, 1), np.float32), np.eye(4)).header
+    header.set_data_shape((*shape, 20))
+    header.set_xyzt_units("mm", "sec")
+    header["vox_offset"] = 352
+    with large.open("wb") as stream:
+        stream.write(gzip.compress(header.binaryblock + bytes(4)))
+        for value in range(1, 21):
+            stream.write(gzip.compress(np.full(shape, value, np.float32).tobytes(), 1))
+    with server(exe, ["--image", large], work) as url, page_at(browser, url) as page:
+        expect(page.locator("#frame-position")).to_contain_text("1 / 20")
+        frame(page, 19)
+        expect(page.locator("#frame-position")).to_contain_text("20 / 20")
+        expect(page.locator("#readout")).to_contain_text("large.nii.gz  20")
+        print("Without lower limits, the last frame of a compressed file is shown that expands to 300 MiB.")
 
 
 def main(exe):

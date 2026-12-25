@@ -220,8 +220,8 @@ function crosshairMoved(world, name, otherSpace = false) {
     : point + " is outside " + name + ".") + " The crosshair is now at the center of this image.";
 }
 
-// Keep retrying a busy server for this long: another tab can be decoding a large frame.
-const FRAME_BUSY_LIMIT_MS = 20000;
+// Keep retrying a busy server for this long: another tab can be reading a large sequence.
+const FRAME_BUSY_LIMIT_MS = 120000;
 
 function createFrameRenderer(nv, displayed, readout,
     {loadStarted, displayLayers, referenceChanged, positionLost} = {}) {

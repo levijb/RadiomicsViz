@@ -29,7 +29,7 @@ TOKEN = "synthetic-frame-disconnect"
 def viewer(tmp_path, request):
     # An uncompressed frame is large enough that an unread response cannot fit in the socket buffers.
     path = tmp_path / request.param
-    shape = (96, 96, 96, 4) if path.suffix == ".gz" else (160, 160, 80, 4)
+    shape = (96, 96, 96, 4) if path.suffix == ".gz" else (256, 256, 128, 2)
     image = nib.Nifti1Image(np.random.default_rng(1).integers(0, 4000, shape).astype(np.int16), np.eye(4))
     image.header.set_xyzt_units("mm")
     image.to_filename(path)
@@ -178,11 +178,23 @@ def test_a_sequence_can_be_added_while_a_frame_is_being_sent(viewer, tmp_path):
     manual = ManualFiles(64, False)
     layer, = manual.add("image", [tmp_path / "frames.nii"])
     grid = spatial_grid(layer.path)
-    sending = manual.frames.response(layer.path, layer.id, grid.series, 1, kind="image", validate=lambda: None)
-    threading.Timer(0.5, sending.close).start()
     other = tmp_path / "other.nii"
     nib.save(nib.Nifti1Image(np.ones((4, 4, 4, 3), dtype=np.int16), np.eye(4)), other)
-    assert manual.add("image", [other])[0].path == other
+    with manual.frames.response(layer.path, layer.id, grid.series, 1, kind="image", validate=lambda: None):
+        assert manual.add("image", [other])[0].path == other
+
+
+@pytest.mark.parametrize("name", ["series.nii", "series.nii.gz"])
+def test_adding_a_sequence_reads_only_its_first_frame(tmp_path, read, name):
+    """A large file takes long to read, and the page shows that it is loading only after the file was added."""
+    path = tmp_path / name
+    end = 352 + write_series(path, growing([1, 2, 3])).frame_bytes
+    assert ManualFiles(64, False).add("image", [path])[0].path == path
+    assert end <= sum(read) < 1.1 * end
+    content = path.read_bytes()
+    path.write_bytes(content[:len(content) // 4])
+    with pytest.raises(VolumeError, match=f"^{name}: the NIfTI data are truncated$"):
+        ManualFiles(64, False).add("image", [path])
 
 
 def test_an_error_names_the_file_that_cannot_be_added(tmp_path):
@@ -325,34 +337,122 @@ def test_display_ranges_of_unusual_sequences(tmp_path):
         assert set(displayed_ranges(tmp_path / "constant.nii", np.full((4, 4, 4, 2), value, np.float32), "map")) == {(0, 0)}
 
 
-def test_a_display_range_reads_only_as_much_as_a_frame_may(tmp_path, monkeypatch):
-    data = growing([1, 2, 3, 4, 5, 6, 7, 80])
-    size = data[..., 0].nbytes
-    read = []
+@pytest.fixture
+def read(monkeypatch):
+    """The number of bytes in each read."""
+    counts = []
     monkeypatch.setattr(_frames, "_read_exact", lambda reader, count, exact=_frames._read_exact:
-                        read.append(count) or exact(reader, count))
-    for name, frames, expected in (("series.nii", [0, 7], 80), ("series.nii.gz", [0, 2], 3)):
-        read.clear()
-        limits = dict(expanded=3 * size + 352)
-        (_, high), = set(displayed_ranges(tmp_path / name, data, "map", frames, limits))
-        assert high == pytest.approx(expected, rel=0.1)
-        # Both requested frames, and the frames that were measured.
-        assert sum(read) <= 348 + 2 * (3 * size + 352) + 3 * size + 352
+                        counts.append(count) or exact(reader, count))
+    return counts
 
 
-def test_a_large_uncompressed_image_is_measured_in_part(tmp_path, monkeypatch):
+def test_a_gzip_file_is_measured_as_far_as_its_frames_can_be_shown(tmp_path, read):
+    data = growing([1, 2, 3, 4, 5, 6, 7, 80])
+    end = 352 + 3 * data[..., 0].nbytes
+    (_, high), = set(displayed_ranges(tmp_path / "series.nii.gz", data, "map", [0, 2], dict(expanded=end)))
+    assert high == pytest.approx(3, rel=0.1)
+    # The header, the measurement and both frames.
+    assert sum(read) <= 348 + 3 * end
+
+
+@pytest.mark.parametrize("kind", ["image", "map"])
+def test_a_large_uncompressed_sequence_is_measured_in_part(tmp_path, monkeypatch, read, kind):
     """A slow drive would otherwise need long to show the first frame."""
     data = growing([1, 2, 3, 4, 5, 6, 7, 80])
     slice_bytes = data[:, :, 0, 0].nbytes
-    read = []
-    monkeypatch.setattr(_frames, "_read_exact", lambda reader, count, exact=_frames._read_exact:
-                        read.append(count) or exact(reader, count))
     for budget in (16, 8, 3):
         read.clear()
-        monkeypatch.setattr(_frames, "SAMPLED_BYTES", budget * slice_bytes)
-        (_, high), = set(displayed_ranges(tmp_path / "series.nii", data, frames=[0, 7]))
+        monkeypatch.setitem(_frames.SAMPLED_BYTES, kind, budget * slice_bytes)
+        (_, high), = set(displayed_ranges(tmp_path / "series.nii", data, kind, frames=[0, 7]))
         assert high > 60
         assert sum(read) <= 348 + budget * slice_bytes + 2 * data[..., 0].nbytes
+
+
+def test_every_frame_of_a_large_sequence_can_be_shown(tmp_path):
+    """Frames of 40 MiB, the last of which ends 320 MiB into the expanded file."""
+    path, shape = tmp_path / "large.nii.gz", (256, 256, 160)
+    series = write_series(path, np.zeros((1, 1, 1, 1), np.float32))
+    header = series.header.copy()
+    header.set_data_shape((*shape, 8))
+    path.write_bytes(gzip.compress(header.binaryblock + bytes(4)) + b"".join(
+        gzip.compress(np.full(shape, value, np.float32).tobytes(), 1) for value in range(1, 9)))
+    with FrameStore(64).response(path, "layer", spatial_grid(path).series, 7, kind="map", validate=lambda: None) as response:
+        packet = nib.Nifti1Image.from_bytes(response.get_data())
+    assert packet.shape == shape and set(np.unique(packet.dataobj)) == {8}
+    assert packet.header["cal_min"] < 1 and packet.header["cal_max"] > 7
+
+
+class GzipSeries:
+    """A sequence in several gzip members, as some programs write them. Its frames are not kept after they were sent."""
+
+    def __init__(self, path, store=None):
+        self.path = path
+        self.store = store or FrameStore(64)
+        self.store.limits = replace(self.store.limits, cache=0)
+
+    def write(self, peaks):
+        self.data = growing(peaks, (24, 24, 24), np.int16)
+        write_series(self.path, self.data)
+        raw = gzip.decompress(self.path.read_bytes())
+        self.path.write_bytes(b"".join(gzip.compress(raw[at:at + 100_000], 1) for at in range(0, len(raw), 100_000)))
+        self.series = spatial_grid(self.path).series
+        return self
+
+    def expanded(self, frame, kind="labels"):
+        """Check a frame, and return how much of the file was expanded to find it."""
+        with self.store.response(self.path, "layer", self.series, frame, kind=kind, validate=lambda: None) as response:
+            packet = nib.Nifti1Image.from_bytes(response.get_data())
+        assert np.array_equal(packet.dataobj.get_unscaled(), self.data[..., frame])
+        return int(response.headers["X-Frame-Expanded"])
+
+
+@pytest.mark.parametrize("kind", ["map", "labels"])
+def test_a_late_frame_does_not_expand_the_whole_file_again(tmp_path, monkeypatch, kind):
+    monkeypatch.setattr(_frames, "STATE_STEP", 3 * _frames.BLOCK)
+    file = GzipSeries(tmp_path / "series.nii.gz").write(range(100, 1300, 100))
+    nearby = file.series.frame_bytes + 4 * _frames.BLOCK
+    whole = 352 + file.data.nbytes
+    first = file.expanded(11, kind)
+    if kind == "map":
+        # Its display range was measured before, and that reads the whole file.
+        assert first <= nearby < whole
+    else:
+        assert first == whole
+    assert all(file.expanded(frame, kind) <= nearby for frame in (11, 0, 6, 5, 10))
+
+
+def test_the_limit_for_compressed_input_holds_for_a_late_frame(tmp_path, monkeypatch, read):
+    """A file can hold any number of empty gzip members."""
+    monkeypatch.setattr(_frames, "STATE_STEP", _frames.BLOCK)
+    file = GzipSeries(tmp_path / "series.nii.gz").write([30_000] * 3)
+    file.path.write_bytes(gzip.compress(b"") * 20_000 + file.path.read_bytes())
+    for kind in ("labels", "map"):  # Without and with places that were saved while the range was measured.
+        with pytest.raises(VolumeError, match="compressed input exceeds"):
+            file.expanded(2, kind)
+
+
+def test_refresh_forgets_the_places_in_a_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(_frames, "STATE_STEP", _frames.BLOCK)
+    file = GzipSeries(tmp_path / "series.nii.gz").write(range(1000, 2200, 100))
+    assert file.expanded(11) > file.expanded(9)
+    # Another file with the same size and time takes its place.
+    before = file.path.stat()
+    file.write(range(100, 1300, 100))
+    file.path.write_bytes(file.path.read_bytes().ljust(before.st_size, b"\0"))
+    os.utime(file.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert file.path.stat().st_size == before.st_size
+    file.store.invalidate(2)
+    assert file.expanded(9) > file.expanded(8)
+
+
+def test_only_the_files_used_last_keep_their_places(tmp_path, monkeypatch):
+    monkeypatch.setattr(_frames, "STATE_STEP", _frames.BLOCK)
+    monkeypatch.setattr(_frames, "SAVED_STATES", 8)
+    store = FrameStore(64)
+    files = {name: GzipSeries(tmp_path / (name + ".nii.gz"), store).write([9, 9, 9]) for name in "abc"}
+    # Each file has four places.
+    started_over = [files[name].expanded(2) == 352 + files[name].data.nbytes for name in "abcacb"]
+    assert started_over == [True, True, True, False, False, True]
 
 
 def test_a_measurement_stops_when_the_browser_has_gone(tmp_path, monkeypatch):
@@ -372,6 +472,60 @@ def test_a_measurement_stops_when_the_browser_has_gone(tmp_path, monkeypatch):
     with pytest.raises(VolumeError, match="cancelled"):
         FrameStore(64).response(path, "layer", series, 0, kind="map", validate=lambda: None)
     assert sum(read) < 6 * data[..., 0].nbytes
+
+
+@pytest.mark.parametrize("name", ["series.nii", "series.nii.gz"])
+@pytest.mark.parametrize("kind", ["image", "map"])
+def test_a_cancelled_measurement_goes_on_where_it_stopped(tmp_path, monkeypatch, read, name, kind):
+    """Each move of the frame slider cancels a request. A large file would never be read to its end."""
+    monkeypatch.setattr(_frames, "STATE_STEP", _frames.BLOCK)
+    path, data = tmp_path / name, growing(range(1, 13))
+    expected = displayed_ranges(path, data, kind, [11])
+    series, store, checks = spatial_grid(path).series, FrameStore(64), []
+
+    def impatient(_client):
+        checks.append(1)
+        if len(checks) % 7 == 0:
+            raise VolumeError("cancelled", "the browser cancelled this frame")
+
+    monkeypatch.setattr(_frames, "_require_client", impatient)
+    # The measurement of another file, which was not finished either, has no part in this one.
+    other = write_series(tmp_path / ("other " + name), growing([900] * 12))
+    with pytest.raises(VolumeError, match="cancelled"):
+        store.response(tmp_path / ("other " + name), "layer", other, 0, kind=kind, validate=lambda: None)
+    read.clear()
+    for attempt in range(12):
+        try:
+            response = store.response(path, "layer", series, 11, kind=kind, validate=lambda: None)
+            break
+        except VolumeError as error:
+            assert error.code == "cancelled"
+    with response:
+        header = nib.Nifti1Image.from_bytes(response.get_data()).header
+    assert attempt > 0 and [(header["cal_min"], header["cal_max"])] == expected
+    assert sum(read) < (2 if name.endswith(".gz") else 1.2) * data.nbytes
+
+
+def test_a_new_attempt_reads_only_what_is_missing(tmp_path, monkeypatch, read):
+    monkeypatch.setattr(_frames, "STATE_STEP", _frames.BLOCK)
+    now = [0]
+    monkeypatch.setattr(_frames, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    file = GzipSeries(tmp_path / "series.nii.gz").write(range(100, 1300, 100))
+    exact = _frames._read_exact
+
+    def damaged(reader, count):
+        if reader.expanded >= file.series.offset + 10 * file.series.frame_bytes:
+            raise OSError("the network path was not found")
+        return exact(reader, count)
+
+    monkeypatch.setattr(_frames, "_read_exact", damaged)
+    file.expanded(0, "map")
+    monkeypatch.setattr(_frames, "_read_exact", exact)
+    now[0] += _frames.RETRY_SECONDS
+    read.clear()
+    file.expanded(11, "map")
+    # Two frames for the range, the last of them again to show it, and what lies between them and the places before.
+    assert sum(read) < 3 * file.series.frame_bytes + 2 * 3 * _frames.BLOCK
 
 
 def test_a_display_range_is_not_remembered_when_it_may_be_wrong(tmp_path, monkeypatch):

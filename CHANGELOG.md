@@ -27,6 +27,10 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Fixed quick frame changes in large 4D sequences ending in "another frame is
   being sent". The page cancels frames it no longer needs, and the server
   stops decoding when the browser disconnects.
+- Raised the limits for 4D sequences. A frame may hold 256 MiB instead of
+  32 MiB, and a compressed file may expand to 8 GiB instead of 256 MiB. The
+  viewer reads a compressed sequence once when it opens, which takes a few
+  seconds per GiB. It then shows any frame without expanding all those before it.
 - Kept the crosshair's RAS position when the background changes within one
   subject and session, if both images declare the same coordinate space.
   Otherwise the crosshair moves to the image center and a message says why.

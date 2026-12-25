@@ -65,13 +65,9 @@ class ManualFiles:
         with _named(layer):
             grid, revision = _inspect_source(layer.path)
             if grid.series:
-                def validate_revision():
-                    if _inspect_source(layer.path)[1] != revision:
-                        raise VolumeError("changed", "File geometry changed. Choose the file again.")
-
-                # The page may still be loading a frame of another sequence.
-                self.frames.response(layer.path, layer.id, grid.series, 0,
-                                     kind=layer.kind, validate=validate_revision, wait=30).close()
+                self.frames.check(layer.path, grid.series, layer.kind)
+                if _inspect_source(layer.path)[1] != revision:
+                    raise VolumeError("changed", "File geometry changed. Choose the file again.")
             else:
                 if background is not None:
                     check_space(base, grid)
