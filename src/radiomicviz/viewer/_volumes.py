@@ -79,8 +79,8 @@ def is_nifti(path: Path) -> bool:
 MAX_INPUT_VOXELS = 256_000_000
 
 
-def read_geometry(path: Path) -> Geometry:
-    """Read only the header; refuse non-scalar, non-3-D or oversized volumes."""
+def read_geometry(path: Path, *, series: bool = False) -> Geometry:
+    """Read only the header; refuse non-scalar, non-3-D or oversized volumes. ``series`` allows a fourth dimension."""
     import SimpleITK as sitk
 
     name = str(path)
@@ -94,22 +94,22 @@ def read_geometry(path: Path) -> Geometry:
         reader.ReadImageInformation()
     except RuntimeError:
         raise VolumeError("unreadable", "the volume header cannot be read") from None
-    if reader.GetDimension() != 3:
+    dimension = reader.GetDimension()
+    if dimension != 3 and not (series and dimension == 4):
         raise VolumeError("unsupported", "only three-dimensional volumes can be displayed")
     if reader.GetNumberOfComponents() != 1:
         raise VolumeError("unsupported", "only scalar volumes can be displayed")
-    size = tuple(int(value) for value in reader.GetSize())
+    size = tuple(int(value) for value in reader.GetSize()[:3])
     if math.prod(size) > MAX_INPUT_VOXELS:
         raise VolumeError("too_large", "the volume header exceeds the package safety limit")
-    direction = tuple(float(value) for value in reader.GetDirection())
-    matrix = np.asarray(direction, dtype=np.float64).reshape(3, 3)
+    matrix = np.reshape(reader.GetDirection(), (dimension, dimension))[:3, :3]
     sheared = not np.allclose(matrix @ matrix.T, np.eye(3), atol=1e-4)
     oblique = not sheared and not np.allclose(np.abs(matrix), np.round(np.abs(matrix)), atol=1e-6)
     return Geometry(
         size=size,  # type: ignore[arg-type]
-        spacing=tuple(float(value) for value in reader.GetSpacing()),  # type: ignore[arg-type]
-        origin=tuple(float(value) for value in reader.GetOrigin()),  # type: ignore[arg-type]
-        direction=direction,
+        spacing=tuple(float(value) for value in reader.GetSpacing()[:3]),  # type: ignore[arg-type]
+        origin=tuple(float(value) for value in reader.GetOrigin()[:3]),  # type: ignore[arg-type]
+        direction=tuple(matrix.ravel().tolist()),
         pixel_type=sitk.GetPixelIDValueAsString(reader.GetPixelID()),
         oblique=bool(oblique),
         sheared=bool(sheared),
@@ -179,13 +179,16 @@ class _Payload:
     header: Any
     start: int
     dtype: np.dtype
-    # Browsers decompress only one gzip member and refuse a file that goes on after it.
-    more_members: bool = False
+    rewritten: bool  # The browser would not read the file correctly as it is.
+
+
+def _open_volume(path: Path):
+    return (gzip.open if path.name.casefold().endswith(".gz") else open)(path, "rb")
 
 
 def _nifti_payload(path: Path) -> _Payload:
     """Require the declared voxel payload before passing it to the decoder."""
-    from ._frames import nifti_affine, nifti_header
+    from ._frames import browser_header, nifti_affine, nifti_header
 
     geometry = read_geometry(path)
     header = nifti_header(path)
@@ -202,7 +205,8 @@ def _nifti_payload(path: Path) -> _Payload:
         shape = shape[:-1]
     if shape != geometry.size or int(header["bitpix"]) != dtype.itemsize * 8:
         raise VolumeError("unreadable", "the volume data do not match the header")
-    nifti_affine(header, geometry)
+    affine, _ = nifti_affine(header, ras_affine(geometry))
+    sent = browser_header(header, affine)
     more_members = False
     if path.name.casefold().endswith(".gz"):
         try:
@@ -213,7 +217,8 @@ def _nifti_payload(path: Path) -> _Payload:
         length = signature(path)[2]
     if length < start + geometry.voxels * dtype.itemsize:
         raise VolumeError("unreadable", "the volume voxel data are truncated")
-    return _Payload(geometry, header, start, dtype, more_members)
+    # Browsers decompress only one gzip member and refuse a file that goes on after it.
+    return _Payload(geometry, sent, start, dtype, more_members or sent is not header)
 
 
 def _unsupported_labels() -> VolumeError:
@@ -254,10 +259,9 @@ def _read_nifti_labels(path: Path, payload: _Payload, *, preserve_unscaled: bool
     if scaled:
         slope, intercept = Fraction(slope), Fraction(intercept)
     labels = np.empty(geometry.voxels, dtype=np.float32) if scaled or not preserve_unscaled else None
-    opener = gzip.open if path.name.casefold().endswith(".gz") else open
     block = 64 * 1024
     try:
-        with opener(path, "rb") as stream:
+        with _open_volume(path) as stream:
             stream.seek(payload.start)
             for offset in range(0, geometry.voxels, block):
                 count = min(block, geometry.voxels - offset) * dtype.itemsize
@@ -451,10 +455,12 @@ class VolumeStore:
         _require_geometry(geometry, expected_geometry)
         if array is not None:
             data = nifti_bytes_from_array(array, geometry)
-        elif payload.more_members:
+        elif payload.rewritten:
+            data = payload.header.binaryblock
             # gzip.decompress() would copy the rest of the file for each of the many members that bgzip writes.
-            with gzip.open(path, "rb") as stream:
-                data = stream.read(payload.start + geometry.voxels * payload.dtype.itemsize)
+            with _open_volume(path) as stream:
+                stream.seek(len(data))
+                data += stream.read(payload.start + geometry.voxels * payload.dtype.itemsize - len(data))
         else:
             with self._lock:
                 if generation == self._generation:

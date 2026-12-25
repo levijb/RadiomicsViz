@@ -645,7 +645,7 @@ def build_app(
             "id": layer["id"], "kind": layer["kind"], "stage": layer["stage"],
             "modality": layer.get("modality"), "method": layer.get("method"), "feature": layer.get("feature"),
             "variant": catalog.variant, "stats": stats, "warnings": warnings,
-            "served_as": "source NIfTI, unchanged" if is_nifti(layer["path"]) else "converted in memory to float32 NIfTI",
+            "served_as": "source NIfTI, same values and position" if is_nifti(layer["path"]) else "converted in memory to float32 NIfTI",
         })
 
     # ------------------------------------------------------------------ API: tables

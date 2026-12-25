@@ -16,7 +16,7 @@ import nibabel as nib
 import numpy as np
 from flask import Response
 
-from ._volumes import Geometry, MAX_INPUT_VOXELS, VolumeError, ras_affine, signature
+from ._volumes import Geometry, MAX_INPUT_VOXELS, VolumeError, signature
 
 
 MIB = 1024**2
@@ -149,12 +149,51 @@ def nifti_transform(header):
     return transform, units
 
 
-def nifti_affine(header, geometry):
-    """The transform that the browser reads from a 3D file, which must be the one that ITK read."""
+def _recorded_transforms(header):
+    """The sform and the qform, if the file has them, with the recorded voxel size."""
+    for transform, code in (header.get_sform(coded=True), header.get_qform(coded=True)):
+        if code:
+            with np.errstate(divide="ignore", invalid="ignore"):  # An empty transform agrees with nothing.
+                transform[:3, :3] *= header.get_zooms()[:3] / np.linalg.norm(transform[:3, :3], axis=0)
+            yield transform
+
+
+def nifti_affine(header, itk=None):
+    """Where ITK places a volume, if the browser would place it there too.
+
+    If ITK cannot read the file, ``itk`` is None, and all that the file records about its position has to agree.
+    """
     affine, units = nifti_transform(header)
-    if not np.allclose(ras_affine(geometry), affine, atol=1e-4, rtol=1e-6):
-        raise VolumeError("geometry", "missing or inconsistent spatial transform")
-    return affine, units
+    size = np.linalg.norm(affine[:3, :3], axis=0)
+    # Together, the steps along an axis may differ by a tenth of a voxel.
+    limit = size.min() / 10
+    step = limit / np.maximum(np.array(header.get_data_shape()[:3]) - 1, 1)
+    turn = 0
+    if header["qform_code"] and sum(float(header["quatern_" + axis]) ** 2 for axis in "bcd") > 1 - 1e-5:
+        # A qform holds three of a quaternion's four parts. These leave almost nothing for the fourth, so their rounding
+        # can turn the volume by up to 0.08 degrees.
+        turn = 1.4e-3 * size
+    for other in _recorded_transforms(header) if itk is None else [itk]:
+        difference = np.abs(other - affine)
+        if not ((np.abs(np.linalg.norm(other[:3, :3], axis=0) - size) <= step).all()
+                and (difference[:3, :3] <= step + turn).all() and (difference[:3, 3] <= limit).all()):
+            raise VolumeError("geometry", "ITK and the browser would place this file differently, "
+                              "because its sform, qform or voxel size (pixdim) disagree")
+    return affine if itk is None else itk, units
+
+
+def browser_header(header, affine):
+    """The header to send: a copy with this transform as its sform, unless the browser reads the same one anyway.
+
+    A qform is always replaced. NiiVue takes the root of what its quaternion leaves of 1, and if rounding makes that
+    negative, it draws the volume straight and at the origin.
+    """
+    if header["qform_code"] <= header["sform_code"] and np.allclose(header.get_sform(), affine, rtol=0, atol=1e-5):
+        return header
+    header = header.copy()
+    header["sform_code"] = max(header["sform_code"], header["qform_code"])
+    header["srow_x"], header["srow_y"], header["srow_z"] = affine[:3]
+    return header
 
 
 @dataclass(frozen=True)

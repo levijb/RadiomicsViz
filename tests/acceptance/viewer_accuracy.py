@@ -9,6 +9,7 @@ from urllib.parse import urljoin
 
 import nibabel as nib
 import numpy as np
+from nibabel.eulerangles import euler2mat
 from playwright.sync_api import expect, sync_playwright
 
 from browser import click_world, installed, observe_renderer, page_at, server, viewer_process
@@ -232,6 +233,27 @@ def image_edges(browser, work, python):
     print("Go to RAS accepted three faces of the image, and a reload kept the crosshair on each.")
 
 
+def tilted_qforms(browser, work, exe):
+    """Older ITK programs save only a qform. Rounding can make its quaternion longer than 1, which NiiVue cannot read."""
+    affine = nib.affines.from_matvec(euler2mat(x=np.radians(5)) @ np.diag([-2, -2, 3.5]), [30, 20, -45])
+    voxel = (20, 6, 9)
+    world = [round(float(value), 3) for value in nib.affines.apply_affine(affine, voxel)]
+    values = np.arange(np.prod(SHAPE), dtype=np.int16).reshape(SHAPE)
+    for name, data in (("Tilted.nii.gz", values), ("Tilted series.nii.gz", np.stack([values, values + 1], axis=3))):
+        path = work / "loose" / name
+        image = nib.Nifti1Image(data, None)
+        image.header.set_xyzt_units("mm")
+        image.header.set_qform(affine, 1)
+        assert sum(float(image.header["quatern_" + axis])**2 for axis in "bcd") > 1
+        nib.save(image, path)
+        with server(exe, ["--image", path], work) as url, page_at(browser, url) as page:
+            observe_renderer(page)
+            page.wait_for_function("() => Boolean(window.nativeAcceptanceViewer)")
+            go(page, world, direct=True)
+            expect(page.locator("#readout")).to_contain_text(f"{name}  {values[voxel]}")
+    print("A tilted volume and a tilted sequence with only a rounded qform were drawn where the qform places them.")
+
+
 def main(exe, python):
     with tempfile.TemporaryDirectory(prefix="rvz-review-accuracy-") as tmp, sync_playwright() as pw:
         work = Path(tmp)
@@ -260,6 +282,7 @@ def main(exe, python):
 
                 check_crops(page, segmentation, scalar, select_direct, direct=True)
         image_edges(browser, work, python)
+        tilted_qforms(browser, work, exe)
         indexed_crops(browser, work, exe)
         scaled_labels(browser, work, exe, base)
         browser.close()

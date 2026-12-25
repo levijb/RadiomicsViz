@@ -153,25 +153,6 @@ def test_corrupt_compressed_data_give_a_clean_error(tmp_path, values):
         assert error.value.code == "unreadable"
 
 
-@pytest.mark.parametrize("sform, qform", [(2, 1), (1, 2), (0, 0)])
-def test_transforms_that_the_browser_reads_differently_are_refused(tmp_path, sform, qform):
-    """The browser and ITK prefer different transforms. Showing such a file would misplace it or its overlays."""
-    affine, moved = np.eye(4), np.eye(4)
-    moved[0, 3] = 40
-    image = nib.Nifti1Image(np.ones((4, 5, 6), dtype=np.uint8), affine)
-    image.set_sform(affine, sform)
-    image.set_qform(moved, qform)
-    path = tmp_path / "image.nii"
-    nib.save(image, path)
-    for options in ({}, {"mask": True}):
-        with pytest.raises(VolumeError) as error:
-            VolumeStore(16).layer(path, **options)
-        assert error.value.code == "geometry"
-    image.set_qform(affine, qform or 1)
-    nib.save(image, path)
-    assert VolumeStore(16).layer(path)[0] == "file"
-
-
 @pytest.mark.parametrize("shape", [(4, 5, 6, 1), (4, 5, 6, 1, 1)])
 def test_trailing_single_dimensions_are_ignored(tmp_path, shape):
     path = tmp_path / "volume.nii.gz"

@@ -54,10 +54,16 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Stopped files dropped on the page and NiiVue's hidden keys from changing the
   picture. The right mouse button still sets the contrast, a double-click
   restores it, and Reset zoom or Reset view undoes a pan.
+- Read all members of a gzip file, and refused one whose data are damaged.
 - Opened 3D files on Windows whose path has letters such as "ü". A path that is
   not valid Unicode is refused with a message instead of ending the viewer.
-- Read all members of a gzip file. A NIfTI file whose sform and qform place it
-  differently, or whose compressed data are damaged, is refused with a message.
+- Drew every NIfTI file, 3D or 4D, exactly where ITK places it. If its sform,
+  qform and voxel size would put it elsewhere in the browser, it is refused with
+  a message. Differences below a tenth of a voxel, and those that the rounding
+  of the qform explains, are accepted.
+- Fixed tilted volumes that hold only a qform, as older ITK versions saved them.
+  Many were drawn without the tilt and in another place, often with left and
+  right swapped, while their masks were in the right place.
 - Fixed the manifest viewer's layers. A region opens at its centroid and shows
   only its own mask label. The chosen images, maps and ranges stay from region
   to region, layers keep their order, and a layer that cannot be shown says why
