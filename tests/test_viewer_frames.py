@@ -14,9 +14,8 @@ from urllib.parse import urlsplit
 import nibabel as nib
 import numpy as np
 import pytest
-from werkzeug.serving import make_server
 
-from radiomicviz.viewer import _frames
+from radiomicviz.viewer import _frames, server as viewer_server
 from radiomicviz.viewer._frames import FrameStore
 from radiomicviz.viewer._volumes import VolumeError
 from radiomicviz.viewer.app import build_app
@@ -38,7 +37,7 @@ def viewer(tmp_path, request):
     client = app.test_client()
     client.get("/?token=" + TOKEN)
     layer, = client.get("/api/files").json
-    server = make_server("127.0.0.1", 0, app, threaded=True)
+    server = viewer_server.create_server("127.0.0.1", 0, app)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     host = f"127.0.0.1:{server.server_port}"
@@ -127,6 +126,32 @@ def test_disconnect_frees_the_slot_of_an_unread_response(viewer):
     assert status(host, cookie, url(0)) == 422
     client.close()
     wait_for(lambda: status(host, cookie, url(0)) == 200, 3)
+
+
+@pytest.mark.parametrize("viewer", ["frames.nii"], indirect=True)
+def test_the_browser_closes_a_connection_first(viewer, monkeypatch):
+    """Antivirus software can lose the end of a large answer when the server closes first."""
+    host, cookie, url = viewer
+
+    def answered():
+        client = ask(host, cookie, url(1))
+        response = http.client.HTTPResponse(client)
+        response.begin()
+        assert response.status == 200 and len(response.read()) > 4_000_000
+        return client
+
+    with answered() as client:
+        client.settimeout(0.5)
+        with pytest.raises(TimeoutError):
+            client.recv(1)
+        assert status(host, cookie, url(0)) == 200, "the open connection kept the frame slot"
+        client.settimeout(5)
+        client.shutdown(socket.SHUT_WR)
+        assert client.recv(1) == b""
+    monkeypatch.setattr(viewer_server, "CLOSE_WAIT_SECONDS", 0.1)
+    with answered() as client:
+        client.settimeout(5)
+        assert client.recv(1) == b"", "the server waited too long for a client that never closes"
 
 
 @pytest.mark.parametrize("viewer", ["frames.nii.gz"], indirect=True)

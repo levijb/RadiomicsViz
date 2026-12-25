@@ -181,13 +181,6 @@ def build_app(
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers.pop("Access-Control-Allow-Origin", None)
-        if not response.is_streamed and not response.direct_passthrough:
-            # Large in-memory bodies go out in pieces: a single large write followed by the
-            # dev server closing the connection lost its tail on the Windows test host.
-            body = response.get_data()
-            if len(body) > STREAM_CHUNK:
-                response.response = _chunks(body)
-                response.headers["Content-Length"] = str(len(body))
         return response
 
     @app.errorhandler(ApiError)
@@ -1024,14 +1017,6 @@ def _finite(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_finite(item) for item in value]
     return None if isinstance(value, float) and not math.isfinite(value) else value
-
-
-STREAM_CHUNK = 64 * 1024
-
-
-def _chunks(body: bytes):
-    for start in range(0, len(body), STREAM_CHUNK):
-        yield body[start:start + STREAM_CHUNK]
 
 
 def _summarize_reference_deviations(values: Any, *, limit: int = 20) -> list[str]:
