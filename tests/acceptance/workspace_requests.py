@@ -310,15 +310,10 @@ def failed_pair(page):
     chooser.select_option(label="map · Overlay.nii")
     overlay = chooser.input_value()
     page.locator("#confirm-order").click()
-    expect(page.locator("#confirm-order")).to_be_hidden()
-    expect(page.locator("#world-go")).to_be_enabled()
+    expect(message).to_have_text("Image and quantitative map grids differ. Check alignment visually.")
     page.locator("#independent-overlay").check()
-    expect(message).to_contain_text("independently")
-    expect(page.locator("#world-go")).to_be_enabled()
-    for axis, value in zip("ras", (30, 0, 0)):
-        page.locator("#world-" + axis).fill(str(value))
-    page.locator("#world-go").click()
-    position(page, 30, 0, 0)
+    expect(message).to_contain_text("Inspecting Overlay.nii independently")
+    go(page, 30, 0, 0)
     page.route(lambda url: "/api/files/" + overlay in url and "independent=1" not in url,
                lambda route: route.fulfill(status=422, json={"error": "unreadable", "message": "Unreadable overlay."}))
     page.locator("#independent-overlay").uncheck()

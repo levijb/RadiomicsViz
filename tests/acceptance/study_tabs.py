@@ -38,6 +38,7 @@ def open_bundle(page, name, fixture):
     background = page.locator("#results-image")
     background.select_option(label="None")
     expect(background).to_have_value("")
+    expect(page.locator("#zone-selection")).to_be_visible()  # It is hidden while the labels load.
     expect(page.locator("#results-legend")).to_contain_text("2 central_habitat")
 
 

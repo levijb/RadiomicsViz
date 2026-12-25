@@ -302,6 +302,7 @@ def failed_region(page, manifest):
         expect(notice).to_have_text("Could not load: the region is no longer in the manifest")
         expect(notice).to_be_visible()
         expect(page.locator("#region-view")).to_be_hidden()
+        expect(row(page, 0)).to_contain_text(names(KEYS)[1])  # The new list arrives after the notice.
         row(page, 1).click()
         title(page, 2)
         expect(notice).to_be_hidden()

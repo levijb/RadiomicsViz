@@ -81,11 +81,15 @@ def label_extremes(browser, exe, work, files):
             expect(chooser).to_be_enabled()
             chooser.select_option(value="")
             page.wait_for_function("() => window.nativeAcceptanceViewer?.volumes.length === 1")
-            page.evaluate("() => { window.nativeAcceptanceViewer.opts.crosshairWidth = 0; }")
+            page.evaluate("""() => {
+              const viewer = window.nativeAcceptanceViewer;
+              viewer.opts.crosshairWidth = 0;
+              viewer.drawScene();
+            }""")
             plain = sample(page, [MISSING])[0]
             for path, kind in ((rim, "map"), (segmentation, "labels")):
                 chooser.select_option(label=f"{kind} · {path.name}")
-                page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 2")
+                expect(page.locator("#readout")).to_contain_text(path.name)
                 assert visible(page, [LOW, MIDDLE, MISSING], plain) == [True, True, False], path.name
                 low, middle = sample(page, [LOW, MIDDLE])
                 assert max(abs(a - b) for a, b in zip(low, middle)) > 30, (path.name, low, middle)
