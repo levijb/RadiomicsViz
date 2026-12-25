@@ -73,8 +73,9 @@ voxel-center corners. It allows 0.005 mm for origin and corner comparisons,
 
 Unspecified units and overlapping grid differences show a warning and geometry
 details. Verify subject identity and anatomical alignment independently.
-Disjoint grids, unusable or inconsistent transforms, and unsupported units are
-blocked.
+Disjoint grids, unusable transforms, and unsupported units are blocked. So is a
+3D NIfTI file whose sform and qform disagree, if ITK and the browser would place
+it differently.
 Sequences have separate controls for temporal correspondence and independent
 inspection.
 
