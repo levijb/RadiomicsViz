@@ -5,14 +5,16 @@ from __future__ import annotations
 import hashlib
 import secrets
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import product
 from pathlib import Path
 
 import numpy as np
-from flask import Response, abort, jsonify, request, send_file, session
+from flask import Response, abort, jsonify, request, session
 
-from ._frames import FrameSeries, FrameStore, frame_metadata, frame_number, nifti_header, nifti_transform
-from ._volumes import Geometry, VolumeError, is_nifti, ras_affine, read_geometry, signature
+from ._frames import (FrameSeries, FrameStore, browser_header, frame_metadata, frame_number, nifti_affine,
+                      nifti_header)
+from ._volumes import Geometry, VolumeError, is_nifti, ras_affine, read_geometry, signature, volume_response
 
 
 @dataclass(frozen=True)
@@ -25,6 +27,12 @@ class SpatialGrid:
     @property
     def frames(self):
         return self.series.count if self.series else 1
+
+
+@lru_cache(maxsize=64)
+def _series_geometry(path, _header):
+    """ITK's reading of a sequence with this header. Every frame needs it, and ITK takes some milliseconds."""
+    return read_geometry(path, series=True)
 
 
 def spatial_grid(path):
@@ -41,14 +49,16 @@ def spatial_grid(path):
     if is_nifti(path):
         header = nifti_header(path)
         if int(header["dim"][0]) == 4:
-            affine, units = nifti_transform(header)
-            series = FrameSeries.from_header(header, affine)
+            try:
+                itk = ras_affine(_series_geometry(path, header.binaryblock))
+            except VolumeError:
+                itk = None  # NIfTI-2, or a path that is not valid Unicode.
+            affine, units = nifti_affine(header, itk)
+            series = FrameSeries.from_header(browser_header(header, affine), affine)
             geometry = series.geometry
         else:
             geometry = read_geometry(path)
-            affine, units = nifti_transform(header)
-            if not np.allclose(ras_affine(geometry), affine, atol=1e-4, rtol=1e-6):
-                raise VolumeError("geometry", "missing or inconsistent spatial transform")
+            affine, units = nifti_affine(header, ras_affine(geometry))
     else:
         geometry = read_geometry(path)
         affine = ras_affine(geometry)
@@ -280,11 +290,9 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
 
         if grid.series:
             return frames.response(layer.path, lid, grid.series, frame,
-                                   discrete=layer.kind in {"mask", "labels"}, validate=validate,
+                                   kind=layer.kind, validate=validate,
                                    client=request.environ.get("werkzeug.socket"))
         kind, payload, _ = volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels",
                                          mask=layer.kind == "mask")
         validate()
-        if kind == "file":
-            return send_file(payload, mimetype="application/octet-stream", conditional=False, max_age=0)
-        return Response(payload, mimetype="application/octet-stream")
+        return volume_response(kind, payload)

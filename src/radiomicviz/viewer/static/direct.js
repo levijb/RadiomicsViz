@@ -12,10 +12,16 @@
       }
       window.location.search = query.toString();
     }));
+    // After the Back button, a browser can show the choice that left this page instead of the image it holds.
+    window.addEventListener("pageshow", () => {
+      for (const field of fields) {
+        const select = get("dataset-" + field);
+        select.value = select.querySelector("option[selected]")?.value ?? "";
+      }
+    });
     if (!dataset.dataset.image) return;
   }
   const chooser = get("overlay"), message = get("relationship");
-  const workspace = document.body.classList.contains("loose-viewer");
   const order = get("confirm-order"), independent = get("independent-overlay");
   async function checked(url, options) {
     const response = await viewerFetch(url, options);
@@ -36,20 +42,19 @@
     const entries = await files();
     const [base, ...overlays] = entries;
     get("image-name").textContent = base.title;
-    const nv = new niivue.Niivue({
+    const nv = createNiivue({
       isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
       isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
     });
     await nv.attachToCanvas(get("gl"));
-    if (workspace) bindWorkspaceControls(nv);
-    else nv.setSliceType(nv.sliceTypeAxial);
+    nv.setSliceType(nv.sliceTypeAxial);
     const displayed = new Map();
     nv.onLocationChange = (location) => {
       const mm = Array.from(location.mm).slice(0, 3).map(n => Number(n.toFixed(3)));
       const rows = ["Position (RAS mm)  " + mm.join(", ")];
       for (const sample of location.values) {
         const layer = displayed.get(sample.id);
-        if (layer && voxelInLayer(layer.volume, sample.vox)) rows.push(layer.name + "  " + sample.value);
+        if (layer && voxelInLayer(layer.volume, sample.vox)) rows.push(layer.name + "  " + formatValue(sample.value, layer.volume));
       }
       get("readout").textContent = rows.join("\n");
     };
@@ -64,14 +69,11 @@
       }
       return committed;
     }
-    const nav = createFrameNavigation(nv, () => select(), Boolean(dataset) || workspace);
+    const nav = createFrameNavigation(nv, () => select(), Boolean(dataset));
     const url = (layer, frame = 0, solo = false) => "/api/files/" + layer.id + "?revision="
       + (solo ? layer.standalone_revision : layer.revision) + "&frame=" + frame + (solo ? "&independent=1" : "");
     let offeredRevision = null;
-    function addOptions(layers) {
-      for (const layer of layers) chooser.add(new Option(layer.kind + " · " + layer.title, layer.id));
-    }
-    addOptions(overlays);
+    for (const layer of overlays) chooser.add(new Option(layer.kind + " · " + layer.title, layer.id));
     async function select(confirmOrder, initialEntries) {
       const render = renderer.next();
       const confirmedRevision = confirmOrder ? offeredRevision : null;
@@ -90,7 +92,7 @@
         message.textContent = "";
         message.classList.remove("warn-text");
         const driver = solo ? layer : currentBase;
-        frame = nav.choose(driver);
+        frame = nav.choose(driver, Boolean(solo));
         nav.pending();
         if (!solo && driver.error) throw new Error(driver.error);
         drawn.push(await render.load(driver, url(driver, frame, solo), false));
@@ -130,22 +132,15 @@
         else nav.failed();
       }
     }
-    function changeOverlay() {
+    chooser.addEventListener("change", () => {
       independent.checked = false;
       select();
-    }
-    chooser.addEventListener("change", changeOverlay);
+    });
     independent.addEventListener("change", () => select());
     order.addEventListener("click", () => select(true));
+    get("reset-view").addEventListener("click", () => resetView(nv));
     await select(null, entries);
     chooser.disabled = false;
-    document.addEventListener("viewer-layers-added", event => {
-      const layers = event.detail;
-      addOptions(layers);
-      chooser.value = layers[0].id;
-      changeOverlay();
-    });
-    for (const action of document.querySelectorAll("[data-overlay]")) setControlAvailable(action, true);
   } catch (error) {
     message.textContent = error.message;
   }

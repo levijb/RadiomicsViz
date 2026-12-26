@@ -11,11 +11,12 @@ from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-from flask import Response, jsonify, request, send_file
+from flask import jsonify, request
 
 from ._frames import FrameStore, frame_metadata, frame_number
+from ._privacy import identifier_scrubber, path_scrubber
 from ._tables import RowLookupError
-from ._volumes import VolumeError
+from ._volumes import VolumeError, volume_response
 from .catalog import CatalogError, stable_id
 from .inputs import _inspect_source, overlaps
 from .zones import ZONE_KEY, ZoneBinding, ZoneScope
@@ -236,6 +237,8 @@ class ResultsIndex:
         try:
             _require(index.stat().st_size <= _MAX_RECORD, "index exceeds the size limit.")
             data = json.loads(index.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise ResultsIndexError("Results index: the folder has no results.json.") from None
         except (OSError, ValueError, RecursionError) as exc:
             if isinstance(exc, ResultsIndexError):
                 raise
@@ -316,11 +319,15 @@ class ResultsIndex:
         if path is None or not path.is_file():
             return "missing"
         expected = artifact.fields.get("producer_fingerprint")
-        if isinstance(expected, dict) and not _matches_source(path, expected):
-            return "source integrity mismatch" if artifact.role == "image" else "producer integrity mismatch"
         snapshot = artifact.fields.get("export_fingerprint")
-        if not isinstance(expected, dict) and isinstance(snapshot, dict) and not _matches_source(path, snapshot):
-            return "export snapshot integrity mismatch"
+        try:
+            if isinstance(expected, dict):
+                if not _matches_source(path, expected):
+                    return "source integrity mismatch" if artifact.role == "image" else "producer integrity mismatch"
+            elif isinstance(snapshot, dict) and not _matches_source(path, snapshot):
+                return "export snapshot integrity mismatch"
+        except OSError:
+            return "unreadable"
         return "present"
 
     @staticmethod
@@ -356,16 +363,13 @@ class ResultsIndex:
 
 
 def _matches_source(path, expected):
-    try:
-        if "size_bytes" in expected and path.stat().st_size != expected["size_bytes"]:
-            return False
-        digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            for block in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(block)
-        return digest.hexdigest() == expected.get("sha256")
-    except OSError:
+    if "size_bytes" in expected and path.stat().st_size != expected["size_bytes"]:
         return False
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest() == expected.get("sha256")
 
 
 def _inspect_artifact(artifact, path):
@@ -398,63 +402,6 @@ def _public_integrity(artifact, scrub):
     return result
 
 
-def _indexed_text_scrubber(regions, visible_keys):
-    """Build a scrubber for free text containing recorded region identifiers."""
-    role_index = {"subject": 0, "session": 1, "roi": 2, "region": 2}
-    scoped_aliases = {region.key: visible_keys[rid] for rid, region in regions.items()}
-    replacements = {}
-    aliases_by_role = ({}, {}, {})
-    for rid in sorted(regions):
-        for slot, (original, alias) in enumerate(zip(regions[rid].key, visible_keys[rid])):
-            replacements.setdefault(original, alias)
-            aliases_by_role[slot].setdefault(original, alias)
-
-    # Consider letters and digits part of a token. Allow separators such as
-    # underscores in paths, while keeping T1 and 017 intact when the ID is 1.
-    start, end = r"(?<![^\W_])", r"(?![^\W_])"
-    identifiers = "|".join(map(re.escape, sorted(replacements, key=len, reverse=True)))
-    token = re.compile(rf"{start}(?:{identifiers}){end}")
-    scope = re.compile(start + r"[ \t]*/[ \t]*".join([f"({identifiers})"] * 3) + end)
-    tagged = re.compile(
-        rf"{start}(?i:(subject|session|roi|region)(?:[ _]id)?)"
-        rf"(?:[ \t]*[:=#][ \t]*|[ \t]+)[\"']?({identifiers})(?![^\W_]|\.\d)"
-    )
-
-    def scrub_for(rid=None):
-        key = regions[rid].key if rid is not None else None
-        aliases = visible_keys[rid] if rid is not None else ()
-        local = dict(zip(key, aliases)) if key is not None else {}
-
-        def scrub(value):
-            text = str(value)
-            # A bare number is ambiguous in prose. Replace it only in a
-            # recorded subject/session/ROI path or after an explicit ID label.
-            references = {}
-            for match in tagged.finditer(text):
-                role, identifier = match.groups()
-                slot = role_index[role.lower()]
-                alias = aliases[slot] if key and key[slot] == identifier else aliases_by_role[slot].get(identifier)
-                if alias is not None:
-                    references[match.span(2)] = alias
-            for match in scope.finditer(text):
-                region_aliases = scoped_aliases.get(match.groups())
-                if region_aliases is not None:
-                    for group, alias in enumerate(region_aliases, start=1):
-                        references[match.span(group)] = alias
-
-            def replace(match):
-                identifier = match[0]
-                if match.span() in references:
-                    return references[match.span()]
-                return identifier if identifier.isdecimal() else local.get(identifier, replacements[identifier])
-
-            return token.sub(replace, text)
-
-        return scrub
-
-    return scrub_for
-
-
 def register_results(app, index, volumes, tables, *, blind, cache_mb):
     """Expose only declared, region-scoped artifact IDs through the shared server."""
     frames = FrameStore(cache_mb)
@@ -468,7 +415,11 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
         rid: tuple("R-" + stable_id(*region.key[:i])[:6] for i in (1, 2, 3)) if blind else region.key
         for rid, region in index.regions.items()
     }
-    scrub_for = _indexed_text_scrubber(index.regions, visible_keys) if blind and index.regions else lambda _rid=None: str
+    hide_paths = path_scrubber(blind=True)
+    hide_names = identifier_scrubber({rid: region.key for rid, region in index.regions.items()}, visible_keys)
+
+    def scrub_for(rid=None):
+        return (lambda text: hide_names(hide_paths(text), rid)) if blind else str
 
     region_layers = {
         rid: {stable_id(rid, artifact.id): artifact for artifact in region.artifacts.values()}
@@ -500,8 +451,8 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
         other, revision = paired_source(background, request.args.get("source_revision"))
         if (grid.series or other.series) and background.id not in artifact.sources:
             raise VolumeError("space", "The overlay has no declared source image for this sequence.")
-        if grid.units != other.units or not overlaps(grid, other):
-            raise VolumeError("space", "The layer has incompatible units or disjoint physical extents.")
+        if not overlaps(grid, other):
+            raise VolumeError("space", "The layer and this image have disjoint physical extents.")
         source_frame = frame_number(request.args.get("source_frame"), other.frames)
         mapping = artifact.fields.get("frame_map")
         frame = 0
@@ -601,14 +552,12 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
 
         if grid.series:
             return frames.response(path, lid, grid.series, frame,
-                                   discrete=artifact.role in {"mask", "labels"}, validate=validate,
+                                   kind=artifact.role, validate=validate,
                                    generation=requested_generation, client=request.environ.get("werkzeug.socket"))
         kind, payload, _ = volumes.layer(path, expected_geometry=grid.geometry, label_map=artifact.role == "labels",
                                          mask=artifact.role == "mask", generation=requested_generation)
         validate()
-        return send_file(payload, mimetype="application/octet-stream", conditional=False) if kind == "file" else (
-            Response(payload, mimetype="application/octet-stream")
-        )
+        return volume_response(kind, payload)
 
     @app.post("/api/results/<rid>/layer/<lid>/reconnect")
     def reconnect(rid, lid):

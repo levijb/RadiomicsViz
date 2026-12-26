@@ -1,5 +1,37 @@
 "use strict";
 
+function createNiivue(options) {
+  // NiiVue would open a dropped file itself, and its hidden keys change the view, the crosshair, the clip plane and
+  // what the mouse does, behind the page's own controls and keys.
+  const viewer = new niivue.Niivue({...options, dragAndDropEnabled: false});
+  viewer.keyDownListener = viewer.keyUpListener = () => {};
+  return viewer;
+}
+
+// The browser would leave the viewer to open a file dropped elsewhere on the page.
+for (const type of ["dragover", "drop"]) {
+  window.addEventListener(type, event => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "none";
+  }, true);
+}
+
+function resetView(nv) {
+  // The mouse also sets the contrast, pans, and turns and zooms the 3D view. This undoes all of it.
+  if (!nv?.volumes.length) return;
+  const [background] = nv.volumes;
+  background.cal_min = background.robust_min;
+  background.cal_max = background.robust_max;
+  nv.scene.crosshairPos = [0.5, 0.5, 0.5];
+  nv.scene.pan2Dxyzmm = [0, 0, 0, 1];
+  nv.scene.volScaleMultiplier = 1;
+  nv.setRenderAzimuthElevation(110, 10); // NiiVue's starting camera
+  nv.updateGLVolume();
+  nv.createOnLocationChange();
+}
+
 function latestRequest() {
   // Each call supersedes the previous one. A late response must check its ticket before changing the page.
   let latest = 0;
@@ -9,14 +41,41 @@ function latestRequest() {
   };
 }
 
+function setDisplayRange(volume, low, high) {
+  // The right mouse button changes only the cal range. A double-click and Reset view return to the robust one.
+  volume.cal_min = volume.robust_min = low;
+  volume.cal_max = volume.robust_max = high;
+}
+
+function setGradient(volume, name) {
+  // Changing the gradient recalculates NiiVue's display window, which does not depend on it.
+  const {cal_min, cal_max, robust_min, robust_max} = volume;
+  volume.setColormap(name);
+  Object.assign(volume, {cal_min, cal_max, robust_min, robust_max});
+}
+
+function measureRange(volume, wholeGrid, ignoreZeroVoxels = false) {
+  // NiiVue measures only the central half of the grid along each axis, but a cropped map reaches its edges.
+  // An infinite value would leave it without a range.
+  const measure = () => {
+    volume.ignoreZeroVoxels = ignoreZeroVoxels;
+    volume.calMinMax(undefined, !wholeGrid);
+  };
+  if (wholeGrid) measure();
+  if (Number.isFinite(volume.global_min) && Number.isFinite(volume.global_max)) return;
+  const values = volume.img;
+  volume.img = values.map(value => (Number.isFinite(value) ? value : NaN));
+  measure();
+  volume.img = values;
+}
+
 function keepFiniteMapMinimumVisible(volume) {
   // The scalar shader reserves the first palette texel for transparency.
   // Move the display minimum below finite data, leaving NaN and the space
   // outside the map transparent without changing measured voxels.
-  const minimum = volume.global_min;
-  if (!Number.isFinite(minimum)) return;
+  const minimum = Math.min(volume.global_min, volume.cal_min);
   const lower = Math.fround(minimum - Math.max(1, Math.abs(minimum)) * 1e-6);
-  if (Number.isFinite(lower) && lower < minimum) volume.cal_min = Math.min(volume.cal_min, lower);
+  if (Number.isFinite(lower) && lower < minimum) setDisplayRange(volume, lower, volume.cal_max);
 }
 
 function createFrameNavigation(nv, onFrame, worldFor3D = false) {
@@ -27,7 +86,8 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
   const go = document.getElementById("world-go");
   const status = document.getElementById("world-status");
   const coordinates = ["r", "a", "s"].map(axis => document.getElementById("world-" + axis));
-  let driver;
+  let driver, paused = null;
+  const same = (a, b) => a?.id === b?.id && a?.revision === b?.revision;
   slider.addEventListener("input", onFrame);
   function navigate() {
     if (go.disabled || !nv.volumes.length) return;
@@ -40,8 +100,8 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       status.textContent = "Enter all three coordinates in mm. Use 0 for an axis you haven't changed.";
       return;
     }
-    const location = nv.mm2frac(coordinates.map(input => input.valueAsNumber), 0, true);
-    if (!insideVolume(location)) {
+    const location = positionInVolume(nv.mm2frac(coordinates.map(input => input.valueAsNumber), 0, true));
+    if (!location) {
       status.textContent = "That RAS location is outside the displayed volume.";
       return;
     }
@@ -65,10 +125,23 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
     for (const input of coordinates) input.disabled = !enabled;
   }
   return {
-    choose(layer) {
-      if (driver?.id !== layer?.id || driver?.revision !== layer?.revision) slider.value = "0";
+    choose(layer, inspecting = false, mapping = null) {
+      let frame = Number(slider.value);
+      if (!same(driver, layer)) {
+        // Inspecting an overlay on its own starts at the frame it was shown with, and leaving it goes back to the
+        // background's frame. An overlay with the same order shares that number.
+        const shared = paused && !driver.same_order ? paused.frame : frame;
+        if (inspecting) {
+          frame = layer.same_order ? shared : mapping?.[shared] ?? 0;
+          paused = {layer: paused?.layer || driver, frame: shared};
+        } else {
+          frame = paused && same(paused.layer, layer) ? shared : 0;
+          paused = null;
+        }
+      }
       driver = layer;
       slider.max = String((driver?.frames || 1) - 1);
+      slider.value = String(frame);
       sliderControls.hidden = !driver?.sequence;
       ras.hidden = !driver?.sequence && !worldFor3D;
       return Number(slider.value);
@@ -78,6 +151,7 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       const time = driver?.time;
       const timing = time ? " · " + Number((time.origin + frame * time.step).toPrecision(8)) + " " + time.unit : "";
       position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + timing : "";
+      sliderControls.title = nv.volumes.map(sharedRange).filter(Boolean).join("\n");
       ready(Boolean(driver));
     },
     pending() {
@@ -85,13 +159,32 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       ready(false);
     },
     failed() {
+      sliderControls.title = "";
       position.textContent = "Frame " + (Number(slider.value) + 1) + " unavailable";
     },
   };
 }
 
-function insideVolume(fraction) {
-  return Array.from(fraction).slice(0, 3).every(value => value >= 0 && value <= 1);
+function sharedRange({rangeSharedBy, hdr, robust_min: low, robust_max: high}) {
+  // The server writes the range into every frame's header, unless it found no two different values.
+  if (!rangeSharedBy || !(hdr?.cal_min < hdr?.cal_max && low < high)) return "";
+  // Round to a fraction of the range, because a map's range starts just below its lowest value.
+  const decimals = Math.min(100, Math.max(0, 3 - Math.floor(Math.log10(high - low))));
+  return "Every frame of " + rangeSharedBy + " uses the display range "
+    + [low, high].map(value => Number(value.toFixed(decimals))).join(" to ") + " (viewer-derived).";
+}
+
+function formatValue(value, volume) {
+  // Single-precision data holds about seven digits. More would show the storage error of 0.1, not a measurement.
+  const digits = volume.img instanceof Float64Array ? 15 : 7;
+  return String(Number.isInteger(value) ? value : Number(value.toPrecision(digits)));
+}
+
+function positionInVolume(fraction) {
+  // Rounding can put a position on the image's edge just outside it.
+  const position = Array.from(fraction).slice(0, 3);
+  const inside = position.every(value => value > -1e-4 && value < 1 + 1e-4);
+  return inside ? position.map(value => Math.min(1, Math.max(0, value))) : null;
 }
 
 function voxelInLayer(volume, voxel) {
@@ -127,8 +220,8 @@ function crosshairMoved(world, name, otherSpace = false) {
     : point + " is outside " + name + ".") + " The crosshair is now at the center of this image.";
 }
 
-// Keep retrying a busy server for this long: another tab can be decoding a large frame.
-const FRAME_BUSY_LIMIT_MS = 20000;
+// Keep retrying a busy server for this long: another tab can be reading a large sequence.
+const FRAME_BUSY_LIMIT_MS = 120000;
 
 function createFrameRenderer(nv, displayed, readout,
     {loadStarted, displayLayers, referenceChanged, positionLost} = {}) {
@@ -179,9 +272,10 @@ function createFrameRenderer(nv, displayed, readout,
           const volume = await niivue.NVImage.loadFromUrl({url: bytes, name: "volume.nii",
             colormap: colors[role], opacity: background ? 0.65 : 1,
             colorbarVisible: false, ignoreZeroVoxels: discrete});
+          measureRange(volume, role !== "image", discrete);
+          if (layer.sequence && !layer.saved_range && !discrete) volume.rangeSharedBy = layer.title || layer.name;
           if (discrete) {
-            volume.cal_min = 0.5;
-            volume.cal_max = Math.max(1, volume.global_max);
+            setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
           } else if (role === "map") {
             keepFiniteMapMinimumVisible(volume);
           }
@@ -193,6 +287,12 @@ function createFrameRenderer(nv, displayed, readout,
         commit(layers, savedWorld = null, scope = "") {
           if (ticket !== generation) return false;
           const volume = layers[0]?.volume;
+          const [previous] = active.values();
+          if (volume && previous?.id === layers[0].id && previous.volume !== volume && !layers[0].classification) {
+            // A new frame of the same layer keeps the contrast that the right mouse button set.
+            const {cal_min, cal_max, robust_min, robust_max} = previous.volume;
+            if (cal_min !== robust_min || cal_max !== robust_max) Object.assign(volume, {cal_min, cal_max});
+          }
           const sameScope = reference?.scope === scope;
           if (volume && referenceChanged) {
             const grid = [...volume.dimsRAS.slice(1, 4), ...volume.matRAS];
@@ -220,18 +320,15 @@ function createFrameRenderer(nv, displayed, readout,
             for (const layer of layers) displayed.set(layer.volume.id, layer);
           }
           displayLayers?.(layers);
+          // NiiVue paints the first layer everywhere. A map on its own must stay empty where it has no value.
+          nv.isAlphaClipDark = layers[0]?.kind === "map";
           for (const layer of layers.slice(nv.volumes.length)) nv.addVolume(layer.volume);
           const kept = savedWorld ? {...shown, world: savedWorld} : position;
           if (volume && kept?.scope === scope) {
-            const fraction = Array.from(nv.mm2frac(kept.world, 0, true)).slice(0, 3);
             const otherSpace = kept.space !== shown.space;
-            // Allow for rounding at the image's edge, where the position came from the same grid.
-            if (!otherSpace && fraction.every(value => value > -1e-4 && value < 1 + 1e-4)) {
-              nv.scene.crosshairPos = fraction.map(value => Math.min(1, Math.max(0, value)));
-            } else {
-              nv.scene.crosshairPos = [0.5, 0.5, 0.5];
-              positionLost?.(crosshairMoved(kept.world, layers[0].name, otherSpace));
-            }
+            const location = otherSpace ? null : positionInVolume(nv.mm2frac(kept.world, 0, true));
+            nv.scene.crosshairPos = location || [0.5, 0.5, 0.5];
+            if (!location) positionLost?.(crosshairMoved(kept.world, layers[0].name, otherSpace));
           }
           nv.drawScene();
           if (layers.length) nv.createOnLocationChange();

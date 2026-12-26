@@ -118,3 +118,17 @@ def test_empty_manifest_and_unreadable_manifest(tmp_path):
     with pytest.raises(layout.CatalogError) as error:
         Catalog(other)
     assert str(tmp_path) not in str(error.value)
+
+
+def test_records_that_are_incomplete_or_edited_elsewhere_are_read(tmp_path):
+    manifest = support.write_handmade_manifest(tmp_path, support.KEYS[:1])
+    # Spreadsheet programs add a byte order mark. A stage that was stopped can leave half a row.
+    manifest.write_bytes(b"\xef\xbb\xbf" + manifest.read_bytes())
+    unit = "__".join((*support.KEYS[0], "T1"))
+    errors = layout.stage_report_paths(manifest.parent.parent, "whole", "b32")["errors"]
+    errors.parent.mkdir()
+    errors.write_text(f"unit_key,error_code,message\n{unit}\n{unit},input_blocked,first,second\n", encoding="utf-8")
+    for metadata in ([1], "text", 3, None):
+        support.write_json(manifest.with_name("run_metadata.json"), metadata)
+        region, = Catalog(manifest).snapshot.regions.values()
+        assert region.stage_status("whole") == (layout.BLOCKED, ": ; input_blocked: first")

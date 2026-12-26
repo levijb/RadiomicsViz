@@ -29,8 +29,8 @@ from radiomicviz.cli import main
 from radiomicviz.viewer._frames import FrameStore
 work = Path(os.environ["RVZ_TEST_FRAME_DELAY"])
 original = FrameStore._decode
-def decode(path, header, offset, size, compressed, client=None):
-    packet = original(path, header, offset, size, compressed, client)
+def decode(path, *args):
+    packet = original(path, *args)
     if path.name == "unfingerprinted.nii" and (work / "delay").exists():
         (work / "delay").unlink()
         (work / "decoded").touch()

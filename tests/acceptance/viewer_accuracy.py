@@ -9,6 +9,7 @@ from urllib.parse import urljoin
 
 import nibabel as nib
 import numpy as np
+from nibabel.eulerangles import euler2mat
 from playwright.sync_api import expect, sync_playwright
 
 from browser import click_world, installed, observe_renderer, page_at, server, viewer_process
@@ -208,6 +209,51 @@ def scaled_labels(browser, work, exe, base):
     print("Scaled .nii and .nii.gz rejected 16,777,217 before serving, preserved exact IDs through both signed bounds, and retained continuous map values.")
 
 
+def image_edges(browser, work, python):
+    """Rounding puts a position on the image's edge just outside it. The edge still belongs to the image."""
+    affine = np.diag([0.9, 0.9, 0.9, 1])
+    affine[:3, 3] = -10.43
+    path = work / "loose/Edges.nii"
+    image = nib.Nifti1Image(np.indices(SHAPE).sum(axis=0).astype(np.int16), affine)
+    image.header.set_xyzt_units("mm")
+    nib.save(image, path)
+    choices = work / "edge-choices.json"
+    choices.write_text(json.dumps({"image": [[path]]}, default=str), encoding="utf-8")
+    with viewer_process([python, "-I", "-c", PICKER_DRIVER, choices, work / "edge-calls"], work) as url:
+        with page_at(browser, url) as page:
+            pick(page, "Open background image…")
+            ready(page, path.name)
+            for world in ((-10.88, 0.37, 0.37), (0.37, 0.37, -10.88), (0.37, 11.62, 0.37)):
+                go(page, world)
+                page.reload()
+                ready(page, path.name)
+                expect(page.locator("#readout")).to_contain_text(
+                    "Position (RAS mm)  " + ", ".join(f"{value:g}" for value in world))
+                expect(page.locator("#manual-message")).to_be_empty()
+    print("Go to RAS accepted three faces of the image, and a reload kept the crosshair on each.")
+
+
+def tilted_qforms(browser, work, exe):
+    """Older ITK programs save only a qform. Rounding can make its quaternion longer than 1, which NiiVue cannot read."""
+    affine = nib.affines.from_matvec(euler2mat(x=np.radians(5)) @ np.diag([-2, -2, 3.5]), [30, 20, -45])
+    voxel = (20, 6, 9)
+    world = [round(float(value), 3) for value in nib.affines.apply_affine(affine, voxel)]
+    values = np.arange(np.prod(SHAPE), dtype=np.int16).reshape(SHAPE)
+    for name, data in (("Tilted.nii.gz", values), ("Tilted series.nii.gz", np.stack([values, values + 1], axis=3))):
+        path = work / "loose" / name
+        image = nib.Nifti1Image(data, None)
+        image.header.set_xyzt_units("mm")
+        image.header.set_qform(affine, 1)
+        assert sum(float(image.header["quatern_" + axis])**2 for axis in "bcd") > 1
+        nib.save(image, path)
+        with server(exe, ["--image", path], work) as url, page_at(browser, url) as page:
+            observe_renderer(page)
+            page.wait_for_function("() => Boolean(window.nativeAcceptanceViewer)")
+            go(page, world, direct=True)
+            expect(page.locator("#readout")).to_contain_text(f"{name}  {values[voxel]}")
+    print("A tilted volume and a tilted sequence with only a rounded qform were drawn where the qform places them.")
+
+
 def main(exe, python):
     with tempfile.TemporaryDirectory(prefix="rvz-review-accuracy-") as tmp, sync_playwright() as pw:
         work = Path(tmp)
@@ -235,6 +281,8 @@ def main(exe, python):
                     page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 2")
 
                 check_crops(page, segmentation, scalar, select_direct, direct=True)
+        image_edges(browser, work, python)
+        tilted_qforms(browser, work, exe)
         indexed_crops(browser, work, exe)
         scaled_labels(browser, work, exe, base)
         browser.close()

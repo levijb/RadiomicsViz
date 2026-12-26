@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import math
+from pathlib import Path
 
 import nibabel as nib
 import numpy as np
@@ -77,6 +78,25 @@ def test_cropped_map_keeps_its_own_origin_and_lies_on_the_region(tmp_path):
     assert np.all(map_world >= low) and np.all(map_world <= high)
 
 
+@pytest.mark.parametrize("name", ["Größe.nii.gz", "Größe.nrrd"])
+def test_a_path_may_have_any_letters(tmp_path, name):
+    folder = tmp_path / "Müller 患者"
+    folder.mkdir()
+    path = support.write_volume(tmp_path / ("volume" + "".join(Path(name).suffixes)), support.texture(1))
+    array, geometry = read_array(path)
+    path = path.rename(folder / name)
+    assert read_geometry(path) == geometry
+    assert np.array_equal(read_array(path)[0], array)
+    assert VolumeStore(16).layer(path)[2] == geometry
+
+
+def test_a_path_that_is_not_valid_unicode_is_refused(tmp_path):
+    """SimpleITK would end the process. On Linux, such a name comes from another encoding, for example Latin-1."""
+    path = support.write_volume(tmp_path / "volume.nii", support.texture(1)).rename(tmp_path / "M\udcfcller.nii")
+    with pytest.raises(VolumeError, match="not valid Unicode"):
+        VolumeStore(16).layer(path)
+
+
 def test_display_windows_are_robust():
     constant = display_window(np.full((3, 3, 3), 4.0), kind="map")
     assert constant["constant"] and constant["cal_min"] < 4.0 < constant["cal_max"]
@@ -118,6 +138,45 @@ def test_bad_files_give_clean_errors(tmp_path):
     assert large.value.code == "too_large"
     kind, payload, geometry = store.layer(good)
     assert kind == "file" and payload == good and geometry.size == (12, 12, 12)
+
+
+@pytest.mark.parametrize("values", [support.texture(1), np.indices((20, 20, 20)).sum(axis=0).astype(np.int16)])
+def test_corrupt_compressed_data_give_a_clean_error(tmp_path, values):
+    """One volume fails its checksum, the other the decompression itself."""
+    data = bytearray(support.write_volume(tmp_path / "good.nii.gz", values).read_bytes())
+    data[len(data) // 2:len(data) // 2 + 64] = bytes(64)
+    path = tmp_path / "corrupt.nii.gz"
+    path.write_bytes(data)
+    for options in ({}, {"mask": True}, {"label_map": True}):
+        with pytest.raises(VolumeError) as error:
+            VolumeStore(16).layer(path, **options)
+        assert error.value.code == "unreadable"
+
+
+@pytest.mark.parametrize("shape", [(4, 5, 6, 1), (4, 5, 6, 1, 1)])
+def test_trailing_single_dimensions_are_ignored(tmp_path, shape):
+    path = tmp_path / "volume.nii.gz"
+    nib.save(nib.Nifti1Image(np.ones(shape, dtype=np.uint8), np.eye(4)), path)
+    for options in ({}, {"mask": True}, {"label_map": True}):
+        assert VolumeStore(16).layer(path, **options)[2].size == (4, 5, 6)
+
+
+def test_a_gzip_file_with_several_members_is_sent_decompressed(tmp_path):
+    """bgzip and some parallel compressors write several members. Browsers decompress only the first."""
+    plain = support.write_volume(tmp_path / "volume.nii", support.block_mask((4, 4, 4), 64)).read_bytes()
+    path = tmp_path / "volume.nii.gz"
+    path.write_bytes(b"".join(gzip.compress(plain[start:start + 700]) for start in range(0, len(plain), 700)))
+    for options in ({}, {"mask": True}):
+        kind, payload, geometry = VolumeStore(16).layer(path, **options)
+        assert (kind, payload, geometry.size) == ("bytes", plain, (12, 12, 12))
+    # Padding and data after the volume are left out.
+    for rest in (bytes(512), gzip.compress(b"rest" * 1000)):
+        path.write_bytes(gzip.compress(plain) + rest)
+        assert VolumeStore(16).layer(path)[:2] == ("bytes", plain)
+    path.write_bytes(gzip.compress(plain[:-1]) + gzip.compress(b""))
+    with pytest.raises(VolumeError) as error:
+        VolumeStore(16).layer(path)
+    assert error.value.code == "unreadable"
 
 
 def test_thin_and_border_regions_convert(tmp_path):

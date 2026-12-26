@@ -125,6 +125,13 @@ def browse(browser, exe, work, root, *, bids):
         expect(page.locator("#frame-position")).to_contain_text("2 / 2")
         sample(page, "DWI", 33)
         choose(page, "visit", re.compile(rf"^{LATER_VISIT}$"))
+        # Back returns to the last image, and the choosers name it again.
+        page.go_back()
+        sample(page, "DWI", 20)
+        expect(page.locator("#dataset-visit option:checked")).to_have_text(VISIT)
+        expect(page.locator("#dataset-image option:checked")).to_contain_text("acq-b_run-02")
+        page.go_forward()
+        expect(page.locator("#dataset-visit option:checked")).to_have_text(LATER_VISIT)
         expect(choices.filter(has_text=re.compile(r"^T1 ·"))).to_have_count(0)
         expect(page.locator("#dataset-status")).to_contain_text("T1 has no available selected image")
         expect(page.locator("#gl")).to_have_count(0)

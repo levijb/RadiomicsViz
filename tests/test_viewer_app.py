@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 
 import numpy as np
@@ -142,45 +143,46 @@ def test_explicit_remote_mode_accepts_the_reachable_host_name(tree):
     assert client.get("/api/project", headers=headers).status_code == 200
 
 
-def test_link_escape_out_of_the_roots_is_refused(tmp_path):
-    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise", "habitats"))
-    region = next(r for r in layout.Catalog(manifest).snapshot.regions.values() if r.region == "lesion_002")
-    method_dir = layout.habitat_mask_path(output_root, region.key, "fixed_k2", "b32", source_grid=False).parent
-    outside = tmp_path / "outside"
-    shutil.copytree(method_dir, outside)
-    shutil.rmtree(method_dir)
+def _move_behind_link(folder, target):
+    shutil.copytree(folder, target)
+    shutil.rmtree(folder)
     try:
         if os.name == "nt":
             import _winapi
 
-            _winapi.CreateJunction(str(outside), str(method_dir))
+            _winapi.CreateJunction(str(target), str(folder))
         else:
-            os.symlink(outside, method_dir, target_is_directory=True)
+            os.symlink(target, folder, target_is_directory=True)
     except (OSError, ImportError, AttributeError) as exc:  # pragma: no cover - platform without links
         pytest.skip(f"cannot create a link here: {exc}")
+
+
+def test_link_escape_out_of_the_roots_is_refused(tmp_path):
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole", "voxelwise", "habitats"))
+    region = next(r for r in layout.Catalog(manifest).snapshot.regions.values() if r.region == "lesion_002")
+    method_dir = layout.habitat_mask_path(output_root, region.key, "fixed_k2", "b32", source_grid=False).parent
+    _move_behind_link(method_dir, tmp_path / "outside")
     client = _client(manifest)
     detail = client.get(f"/api/region/{region.rid}").get_json()
     layer = next(item for item in detail["layers"] if item["kind"] == "habitat_mask_cropped" and item["method"] == "fixed_k2")
-    assert layer["available"] is False
+    assert layer["available"] is False and layer["outside"] is True
     response = client.get(f"/api/region/{region.rid}/layer/{layer['id']}")
     assert response.status_code == 403 and response.get_json()["error"] == "outside_roots"
+
+
+def test_maps_behind_a_linked_folder_are_not_called_missing(tmp_path):
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("voxelwise",))
+    _move_behind_link(output_root / "subjects", tmp_path / "outside")
+    client = _client(manifest)
+    classes = client.get(f"/api/region/{_first_region(client)}").get_json()["feature_maps"].values()
+    maps = [item for features in classes for items in features.values() for item in items]
+    assert maps and all(item["outside"] and not item["available"] for item in maps)
 
 
 def test_cohort_table_link_escape_is_not_read(tmp_path):
     manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole",))
     table = layout.stage_table_paths(output_root, "whole", "b32")["whole_region"]
-    outside = tmp_path / "outside-table"
-    shutil.copytree(table.parent, outside)
-    shutil.rmtree(table.parent)
-    try:
-        if os.name == "nt":
-            import _winapi
-
-            _winapi.CreateJunction(str(outside), str(table.parent))
-        else:
-            os.symlink(outside, table.parent, target_is_directory=True)
-    except (OSError, ImportError, AttributeError) as exc:  # pragma: no cover - platform without links
-        pytest.skip(f"cannot create a link here: {exc}")
+    _move_behind_link(table.parent, tmp_path / "outside-table")
     client = _client(manifest)
     rid = _first_region(client)
     response = client.get(f"/api/region/{rid}/features/whole?modality=T1")
@@ -226,12 +228,26 @@ def test_missing_data_root_degrades_to_output_layers(tmp_path):
     rid = _first_region(client)
     detail = client.get(f"/api/region/{rid}").get_json()
     images = [layer for layer in detail["layers"] if layer["kind"] == "image"]
-    assert images and not any(layer["available"] for layer in images)
+    assert images and not any(layer["available"] or layer["outside"] for layer in images)
     response = client.get(f"/api/region/{rid}/layer/{images[0]['id']}")
     assert response.status_code == 404 and response.get_json()["error"] == "input_not_found"
     feature = next(iter(next(iter(detail["feature_maps"].values())).values()))[0]
     assert client.get(f"/api/region/{rid}/layer/{feature['id']}").status_code == 200
     assert client.get("/api/status").status_code == 200
+
+
+@pytest.mark.parametrize("blind", [False, True])
+def test_no_input_is_read_when_the_study_records_no_data_folder(tmp_path, blind):
+    manifest, output_root = support.build_tree(tmp_path / "t", stages=("whole",))
+    manifest.with_name("run_metadata.json").unlink()
+    client = _client(manifest, blind=blind)
+    assert client.get("/api/project").get_json()["roots"] == {
+        "output_root": "hidden" if blind else output_root.name, "data_root": "not recorded"}
+    rid = _first_region(client)
+    layers = client.get(f"/api/region/{rid}").get_json()["layers"]
+    assert layers and all(layer["outside"] and not layer["available"] for layer in layers)
+    response = client.get(f"/api/region/{rid}/layer/{layers[0]['id']}")
+    assert response.status_code == 403 and response.get_json()["error"] == "outside_roots"
 
 
 def test_odd_identifiers_and_empty_manifest_open_without_errors(tmp_path):
@@ -254,6 +270,73 @@ def test_odd_identifiers_and_empty_manifest_open_without_errors(tmp_path):
     client = _client(empty)
     assert client.get("/api/status").get_json()["regions"] == []
     assert client.get("/").status_code == 200
+
+
+def test_status_filter_without_a_stage_matches_any_stage(tmp_path):
+    manifest = support.write_handmade_manifest(tmp_path, support.KEYS)
+    support.write_stages(manifest, ("whole",))
+    support.write_json(support.region_path(manifest, support.KEYS[1]) / "radiomics/whole/b32/T1/completion.json",
+                       {"status": "failed", "reason": "deliberate"})
+    client = _client(manifest)
+
+    def found(query):
+        return [row["region"] for row in client.get("/api/regions?" + query).get_json()["regions"]]
+
+    assert found("status=failed") == found("status=failed&stage=whole") == ["lesion_002"]
+    assert found("status=failed&stage=habitats") == found("status=skipped") == []
+    assert len(found("status=not recorded")) == 3
+
+
+def test_region_type_that_is_no_folder_name_has_no_materialization_record(tmp_path):
+    manifest, _ = support.build_combined_tree(tmp_path)
+    with manifest.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    support.write_csv(manifest, [{**row, "region_type": "tumor/core" if row["region_id"] == "lesion_002" else "lesion"}
+                                 for row in rows])
+    client = _client(manifest)
+    for region in client.get("/api/regions").get_json()["regions"]:
+        detail = client.get(f"/api/region/{region['rid']}")
+        assert detail.status_code == 200, region
+        assert (detail.get_json()["materialization"] is None) == (region["region"] == "lesion_002" or region["subject"] == "sub-002")
+    names = [item["name"] for item in client.get("/api/downloads").get_json()["files"]]
+    assert names.count("complete.json") == 1
+
+
+def test_values_that_json_cannot_hold_are_sent_as_null(tmp_path):
+    manifest, output_root = support.build_tree(tmp_path, stages=("whole",))
+    table = output_root / "tables/whole/b32/whole_region.csv"
+    with table.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    first = {name: rows[0][name] for name in ("subject_id", "session_id", "region_id", "modality")}
+    support.write_csv(table, [{**row, "original_firstorder_Mean": "nan" if number == 0 else row["original_firstorder_Mean"]}
+                              for number, row in enumerate(rows)])
+    unit = support.region_path(manifest, tuple(first.values())[:3]) / "radiomics/whole/b32" / first["modality"]
+    (unit / "completion.json").write_text('{"status": "complete", "mask_voxels": NaN}', encoding="utf-8")
+    client = _client(manifest)
+    rid = next(row["rid"] for row in client.get("/api/regions").get_json()["regions"]
+               if (row["subject"], row["session"], row["region"]) == tuple(first.values())[:3])
+
+    def strict(path):
+        response = client.get(path)
+        assert response.status_code == 200
+        return json.loads(response.data, parse_constant=lambda name: pytest.fail(name + " is not JSON"))
+
+    chart = strict(f"/api/cohort/distribution?stage=whole&modality={first['modality']}&feature=original_firstorder_Mean&rid={rid}")
+    assert chart["selected_value"] is None and chart["n"] == 2 and chart["n_nonfinite"] == 1
+    units = strict(f"/api/region/{rid}")["units"]
+    assert next(item for item in units if item["stage"] == "whole" and item["modality"] == first["modality"])["mask_voxels"] is None
+
+
+def test_rescan_says_why_a_manifest_cannot_be_read(tmp_path):
+    manifest, _ = support.build_tree(tmp_path, stages=("whole",))
+    client = _client(manifest)
+    original = manifest.read_bytes()
+    manifest.write_text("subject_id,session_id\n", encoding="utf-8")
+    response = client.post("/api/rescan")
+    assert response.status_code == 422 and "missing column(s): image_path" in response.get_json()["message"]
+    assert client.get("/api/regions").get_json()["total"] == 3
+    manifest.write_bytes(original)
+    assert client.post("/api/rescan").get_json()["regions"] == 3
 
 
 def feature_modality(detail, layer_id):
@@ -297,6 +380,33 @@ def test_tables_distributions_and_downloads_match_the_files(tree):
         assert hashlib.sha256(body).hexdigest() == hashlib.sha256((output_root / item["relative_path"]).read_bytes()).hexdigest()
 
 
+def test_a_chart_that_cannot_be_drawn_says_why(tmp_path):
+    client = _client(support.build_tree(tmp_path, stages=("whole",))[0])
+
+    def message(stage, feature):
+        response = client.get(f"/api/cohort/distribution?stage={stage}&modality=T1&feature={feature}")
+        assert response.status_code in (400, 404)
+        return response.get_json()["message"]
+
+    assert message("whole", "") == "enter a feature column, such as original_firstorder_Mean"
+    assert message("whole", "original_firstorder_Men") == "the whole_region table has no column original_firstorder_Men"
+    assert message("habitat_features", "original_firstorder_Mean") == "the habitat_features table is not on disk"
+
+
+def test_browsers_do_not_fill_in_the_controls_of_an_earlier_visit():
+    """After Back or a reload the picture starts afresh, so every control has to as well."""
+    class Controls(HTMLParser):
+        def handle_starttag(self, tag, attributes):
+            attributes = dict(attributes)
+            if tag in {"input", "select"} or (tag == "button" and "disabled" in attributes):
+                found.append((attributes.get("id"), attributes.get("autocomplete")))
+
+    found = []
+    for page in (Path(layout.__file__).parent / "templates").glob("*.html"):
+        Controls().feed(page.read_text(encoding="utf-8"))
+    assert len(found) > 70 and {autocomplete for _, autocomplete in found} == {"off"}, found
+
+
 def test_materialization_provenance_is_shown_and_downloadable(tmp_path):
     manifest, output_root = support.build_combined_tree(tmp_path)
     client = _client(manifest)
@@ -316,6 +426,10 @@ def test_blind_mode_hides_identifiers_and_disables_downloads(tree):
     rid = client.get("/api/regions").get_json()["regions"][0]["rid"]
     texts += [client.get(f"/api/region/{rid}").get_data(as_text=True),
               client.get(f"/api/region/{rid}/features/whole?modality=T1").get_data(as_text=True)]
+    for layer in client.get(f"/api/region/{rid}").get_json()["layers"]:
+        with client.get(f"/api/region/{rid}/layer/{layer['id']}") as response:
+            assert response.status_code == 200
+            texts.append(str(response.headers))
     for text in texts:
         for secret in ("sub-001", "sub-002", "lesion_001", str(output_root), str(data_root)):
             assert secret not in text

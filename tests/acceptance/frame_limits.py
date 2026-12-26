@@ -41,9 +41,11 @@ def check(root):
         return f"/api/files/{layer['id']}?revision={layer['revision']}&frame={frame}"
 
     for path, limits, reason in (
-        (source, {"frame": 1023}, "frame exceeds the 1023-byte frame limit"),
+        (source, {"frame": 1023},
+         "A frame of this sequence is too large to show (1,024 bytes of voxel data, the limit is 1,023)."),
         (source, {"live": 68000}, "frame requires 68288 live bytes; limit is 68000"),
-        (source, {"expanded": 4096}, "frame requires 12640 expanded bytes; limit is 4096"),
+        (source, {"expanded": 4096}, "Frame 12 lies too far into this compressed file (12,640 bytes expanded, "
+         "the limit is 4,096). An uncompressed copy (.nii) shows all frames."),
     ):
         viewer, layer = client(path, **limits)
         with patch.object(FrameStore, "_decode", side_effect=AssertionError("a refused request entered the decoder")):

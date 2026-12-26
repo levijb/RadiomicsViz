@@ -368,10 +368,10 @@ function createWorkspaceReadout(isVisible = () => true) {
         const layer = displayed.get(sample.id);
         // Niivue reports the nearest voxel before getValue clamps it to the image bounds.
         if (!layer || !voxelInLayer(layer.volume, sample.vox)) continue;
-        if (layer === background) value = sample.value;
+        if (layer === background) value = formatValue(sample.value, layer.volume);
         else if (isVisible(layer, sample.id)) {
           const quantity = layer.kind === "mask" || layer.kind === "labels" ? "Label" : "Voxel value";
-          rows.push(layer.name + "  |  " + quantity + ": " + sample.value);
+          rows.push(layer.name + "  |  " + quantity + ": " + formatValue(sample.value, layer.volume));
         }
       }
       readout.textContent = rows.join("\n");
@@ -405,7 +405,12 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom} = {}) {
 
   multi.addEventListener("click", () => setViewMode(false));
   render3d.addEventListener("click", () => setViewMode(true));
-  get("results-zoom-reset").addEventListener("click", () => { zoom.value = "1"; applyZoom(); });
+  get("results-zoom-reset").addEventListener("click", () => {
+    zoom.value = "1";
+    // Dragging with the middle button moves the slices, and nothing else brings them back.
+    viewer.scene.pan2Dxyzmm = [0, 0, 0, 1];
+    applyZoom();
+  });
   zoom.addEventListener("input", applyZoom);
   get("results-zoom-out").addEventListener("click", () => { zoom.stepDown(2); applyZoom(); });
   get("results-zoom-in").addEventListener("click", () => { zoom.stepUp(2); applyZoom(); });

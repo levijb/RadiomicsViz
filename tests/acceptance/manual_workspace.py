@@ -132,8 +132,12 @@ def footer(page, *, narrow=False):
     if narrow and width <= 480:
         assert readout["x"] + readout["width"] <= disclaimer["x"]
         assert disclaimer["y"] + disclaimer["height"] <= ras["y"]
-    else:
+    elif narrow or width > 900:
         assert ras["x"] + ras["width"] <= disclaimer["x"]
+    else:
+        # The navigation and the disclaimer share a column, and the readout has all the room beside it.
+        assert ras["y"] + ras["height"] <= disclaimer["y"]
+        assert ras["x"] <= disclaimer["x"] and ras["x"] - readout["x"] - readout["width"] < 16
     assert page.locator("header #background-readout").count() == 1
     assert page.locator("footer #background-readout").count() == 0
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
@@ -445,6 +449,8 @@ def check(python):
                 expect(displayed(page, "Header roundoff.nii").locator(".layer-warning")).to_have_count(0)
                 page.get_by_role("button", name="Hide sidebar").click()
                 footer(page)
+                page.set_viewport_size({"width": 760, "height": 760})
+                footer(page)
                 page.set_viewport_size({"width": 390, "height": 760})
                 footer(page, narrow=True)
                 snapshot(page, "manual-narrow-footer")
@@ -484,6 +490,8 @@ def check(python):
                 pick(page, "Clear workspace")
                 expect(page.locator("#manual-background option")).to_have_count(1)
                 expect(page.locator("#readout")).to_be_empty()
+                # The new page does not react to a click before its scripts are there.
+                page.wait_for_load_state()
                 pick(page, "Open background image…")
                 ready(page, "Cine.nii")
                 expect(page.locator("#manual-mask-options input")).to_have_count(0)

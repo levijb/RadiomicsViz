@@ -26,7 +26,7 @@
   // "listing": the page is waiting for a file list that it will show. "roiOff": the user chose None.
   let listing = false, roiOff = false;
   let inventories = Promise.resolve();
-  const nv = new niivue.Niivue({
+  const nv = createNiivue({
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
     backColor: [0, 0, 0, 1], loadingText: "", crosshairColor: [1, 0, 0, 1],
@@ -164,6 +164,10 @@
     setViewerLoading(false);
   });
 
+  function frameMap(layer, image) {
+    return image && layer?.frame_map?.source === image.id ? layer.frame_map.overlay_frame_by_source_frame : null;
+  }
+
   function layerUrl(layer) {
     return "/api/results/" + region.id + "/layer/" + layer.id;
   }
@@ -209,7 +213,7 @@
     const solo = overlay?.sequence && independent.checked;
     const driver = solo ? overlay : selectedImage ? image : overlay;
     get("independent-control").hidden = !image || !overlay?.sequence;
-    const requestedFrame = nav.choose(driver);
+    const requestedFrame = nav.choose(driver, Boolean(solo), frameMap(overlay, image));
     const resume = driver && position?.driverId === driver.id;
     const frame = resume ? Math.min(position.frame, driver.frames - 1) : requestedFrame;
     nav.pending();
@@ -241,7 +245,7 @@
           issues.push(layer.name + " — " + layer.availability);
           continue;
         }
-        const mapping = layer.frame_map?.source === image.id ? layer.frame_map.overlay_frame_by_source_frame : null;
+        const mapping = frameMap(layer, image);
         if (mapping && mapping[frame] === null) {
           if (!notes.length) notes.push("No overlay for this frame.");
           continue;

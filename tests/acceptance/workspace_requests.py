@@ -310,15 +310,10 @@ def failed_pair(page):
     chooser.select_option(label="map · Overlay.nii")
     overlay = chooser.input_value()
     page.locator("#confirm-order").click()
-    expect(page.locator("#confirm-order")).to_be_hidden()
-    expect(page.locator("#world-go")).to_be_enabled()
+    expect(message).to_have_text("Image and quantitative map grids differ. Check alignment visually.")
     page.locator("#independent-overlay").check()
-    expect(message).to_contain_text("independently")
-    expect(page.locator("#world-go")).to_be_enabled()
-    for axis, value in zip("ras", (30, 0, 0)):
-        page.locator("#world-" + axis).fill(str(value))
-    page.locator("#world-go").click()
-    position(page, 30, 0, 0)
+    expect(message).to_contain_text("Inspecting Overlay.nii independently")
+    go(page, 30, 0, 0)
     page.route(lambda url: "/api/files/" + overlay in url and "independent=1" not in url,
                lambda route: route.fulfill(status=422, json={"error": "unreadable", "message": "Unreadable overlay."}))
     page.locator("#independent-overlay").uncheck()
@@ -432,7 +427,14 @@ def independent_map_kept(page):
     pick(page, "Add folder…")
     chooser = page.locator("#manual-map")
     expect(chooser.locator("option")).to_have_count(5)
-    chooser.select_option(label="Series.nii")
+    status = page.locator("#canvas-status")
+    with hold_response(page, file_paths(page)["Series.nii"]):
+        chooser.select_option(label="Series.nii")
+        wait_held(page)
+        # A large sequence takes a while.
+        expect(status).to_be_visible()
+        expect(status).to_have_text("Loading…")
+    expect(status).to_be_hidden()
     layer_panel(page, "Series.nii").get_by_role("button", name="Inspect independently").click()
     slider, shown = page.locator("#frame-index"), page.locator("#frame-position")
     expect(shown).to_have_text("1 / 5")
@@ -443,6 +445,24 @@ def independent_map_kept(page):
     expect(shown).to_have_text("4 / 5")
     expect(slider).to_have_value("3")
     expect(layer_panel(page, "Series.nii").get_by_role("button", name="Return to background")).to_be_visible()
+
+
+def failed_inspection(page):
+    """A sequence that cannot be read is not opened again by the next change."""
+    pick(page, "Open background image…")
+    ready(page, "T1.nii")
+    pick(page, "Add folder…")
+    page.locator("#manual-map").select_option(label="Series.nii")
+    panel = layer_panel(page, "Series.nii")
+    expect(panel).to_be_visible()
+    path = file_paths(page)["Series.nii"]
+    page.route(lambda url: path in url, lambda route: route.fulfill(status=422, json={"message": "Unreadable frame."}))
+    panel.get_by_role("button", name="Inspect independently").click()
+    expect(page.locator("#manual-message")).to_have_text("Unreadable frame.")
+    pick(page, "Add mask / segmentation…")
+    displayed(page, "Two.nii")
+    expect(page.locator("#manual-message")).to_be_empty()
+    expect(panel.get_by_role("button", name="Inspect independently")).to_be_visible()
 
 
 def quick_frames(page):
@@ -465,7 +485,7 @@ def quick_frames(page):
 
 RESULTS = (crosshair_position, crosshair_other_subject, crosshair_after_failure, roi_stays_off, reconnect_elsewhere,
            reconnect_during_refresh, refresh_during_reconnect, reconnect_during_drawing, roi_returns)
-MANUAL = (pending_map, mask_after_failed_map, independent_map_kept, manual_position, quick_frames)
+MANUAL = (pending_map, mask_after_failed_map, independent_map_kept, failed_inspection, manual_position, quick_frames)
 DIRECT = (failed_pair,)
 
 

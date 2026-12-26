@@ -11,11 +11,12 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import re
 import secrets
 import threading
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_file
 from flask.json.provider import DefaultJSONProvider
@@ -24,8 +25,9 @@ from radiomicviz import __version__
 from radiomicviz.viewer import catalog as layout
 import numpy as np
 
+from radiomicviz.viewer._privacy import identifier_scrubber, path_scrubber
 from radiomicviz.viewer._tables import RowLookupError, TableStore, distribution, feature_parts, group_row, percentile_ranks
-from radiomicviz.viewer._volumes import VolumeError, VolumeStore, is_nifti
+from radiomicviz.viewer._volumes import VolumeError, VolumeStore, is_nifti, volume_response
 from radiomicviz.viewer.zones import ZONE_KEY, ZoneBinding, ZoneScope
 
 CSP = (
@@ -113,62 +115,44 @@ def build_app(
         return tables.get(path) if catalog.contained(path) else None
 
     # ------------------------------------------------------------------ privacy helpers
-    def scrub(text: object) -> str:
-        """Remove machine paths and, in blind mode, identifiers from free text."""
-        value = str(text)
+    def scrub(text: object, rid: str | None = None, column: str = "") -> str:
+        """Remove machine paths and, in blind mode, identifiers from free text.
+
+        ``rid`` names the region that the text is about, and ``column`` the table column that it comes from.
+        """
         if catalog is None:
-            return value
-        snapshot = catalog.snapshot
-        roots = [(snapshot.output_root, "<output_root>")]
-        if snapshot.data_root is not None:
-            roots.append((snapshot.data_root, "<data_root>"))
-        for root, placeholder in roots:
-            for variant_text in {str(root), str(root).replace("\\", "/"), root.as_posix()}:
-                value = value.replace(variant_text, placeholder)
-        value = re.sub(r"(?<![\w<])[A-Za-z]:[\\/][^\s,;'\"<>|]*", "<path>", value)
-        value = re.sub(r"(?<![\w<])/(?:home|Users|mnt|gpfs|scratch|data|tmp|var)/[^\s,;'\"<>|]*", "<path>", value)
-        if blind:
-            for original, replacement in pseudonym_terms():
-                value = value.replace(original, replacement)
-        return value
+            return str(text)
+        _, hide_paths, hide_names = scan_names()
+        return hide_names(hide_paths(text), rid, column)
 
-    pseudonym_cache: dict[int, tuple[dict[str, tuple[str, str, str]], list[tuple[str, str]]]] = {}
+    named = None
 
-    def pseudonyms() -> dict[str, tuple[str, str, str]]:
-        snapshot = catalog.snapshot
-        cached = pseudonym_cache.get(id(snapshot))
-        if cached is None:
+    def scan_names():
+        """For the current scan: its regions' aliases, and what hides its paths and (in blind mode) its names."""
+        nonlocal named
+        snapshot, known = catalog.snapshot, named
+        if known is None or known[0] is not snapshot:
+            keys = {rid: region.key for rid, region in snapshot.regions.items()}
+            s, e, r = (_alias_prefix(letter, keys.values()) for letter in "SER")
             subjects: dict[str, str] = {}
-            sessions: dict[tuple[str, str], str] = {}
-            names: dict[str, tuple[str, str, str]] = {}
+            sessions: dict[str, dict[str, str]] = {}
+            aliases: dict[str, tuple[str, str, str]] = {}
             for number, rid in enumerate(snapshot.order, start=1):
                 region = snapshot.regions[rid]
-                subject = subjects.setdefault(region.subject, f"S{len(subjects) + 1:03d}")
-                session_count = sum(1 for key in sessions if key[0] == region.subject)
-                session = sessions.setdefault(
-                    (region.subject, region.session), f"E{session_count + 1:02d}"
-                )
-                names[rid] = (subject, session, f"R{number:04d}")
-            # Subjects are unique; session and region names repeat across subjects, so free
-            # text gets generic placeholders for them rather than a possibly wrong alias.
-            terms: list[tuple[str, str]] = [(original, alias) for original, alias in subjects.items()]
-            terms.extend((key[1], "<session>") for key in sessions)
-            terms.extend((snapshot.regions[rid].region, "<region>") for rid in names)
-            terms = sorted(set(terms), key=lambda pair: len(pair[0]), reverse=True)
-            pseudonym_cache.clear()
-            pseudonym_cache[id(snapshot)] = (names, terms)
-            cached = pseudonym_cache[id(snapshot)]
-        return cached[0]
-
-    def pseudonym_terms() -> list[tuple[str, str]]:
-        pseudonyms()
-        return pseudonym_cache[id(catalog.snapshot)][1]
+                visits = sessions.setdefault(region.subject, {})
+                aliases[rid] = (subjects.setdefault(region.subject, f"{s}{len(subjects) + 1:03d}"),
+                                visits.setdefault(region.session, f"{e}{len(visits) + 1:02d}"), f"{r}{number:04d}")
+            roots = [(snapshot.output_root, "<output_root>")]
+            if snapshot.data_root is not None:
+                # A source folder can hold identifiers that the manifest does not record.
+                roots.append((snapshot.data_root, None if blind else "<data_root>"))
+            hide_names = identifier_scrubber(keys, aliases) if blind else lambda text, rid, column: text
+            known = named = (snapshot, aliases, path_scrubber(roots, blind), hide_names)
+        return known[1:]
 
     def identity(region: layout.Region) -> dict[str, str]:
-        if blind:
-            subject, session, name = pseudonyms()[region.rid]
-            return {"subject": subject, "session": session, "region": name}
-        return {"subject": region.subject, "session": region.session, "region": region.region}
+        names = scan_names()[0][region.rid] if blind else region.key
+        return dict(zip(("subject", "session", "region"), names))
 
     # ------------------------------------------------------------------ request guards
     @app.before_request
@@ -197,18 +181,15 @@ def build_app(
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Cache-Control"] = "no-store, private, max-age=0"
         response.headers.pop("Access-Control-Allow-Origin", None)
-        if not response.is_streamed and not response.direct_passthrough:
-            # Large in-memory bodies go out in pieces: a single large write followed by the
-            # dev server closing the connection lost its tail on the Windows test host.
-            body = response.get_data()
-            if len(body) > STREAM_CHUNK:
-                response.response = _chunks(body)
-                response.headers["Content-Length"] = str(len(body))
         return response
 
     @app.errorhandler(ApiError)
     def api_error(error: ApiError):
         return _json_error(error.status, error.code, scrub(error.message))
+
+    @app.errorhandler(layout.CatalogError)
+    def catalog_error(error: layout.CatalogError):
+        return _json_error(422, "catalog", scrub(error))
 
     @app.errorhandler(VolumeError)
     def volume_error(error: VolumeError):
@@ -327,7 +308,7 @@ def build_app(
         statuses = {}
         for stage in layout.STAGES:
             status, reason = region.stage_status(stage)
-            statuses[stage] = {"status": status, "reason": scrub(reason)}
+            statuses[stage] = {"status": status, "reason": scrub(reason, region.rid)}
         return {
             "rid": region.rid,
             **identity(region),
@@ -346,16 +327,18 @@ def build_app(
         if region.unsafe:
             return layers
 
-        def add(kind: str, path: Path, **info: Any) -> None:
+        def add(kind: str, path: Path, **info: Any) -> str:
             lid = layout.stable_id(kind, str(path.name), *(str(value) for value in info.values()))
             layers[lid] = {"id": lid, "kind": kind, "path": path, **info}
+            return lid
 
-        masks_seen: set[str] = set()
+        masks: dict[tuple[str, int | None], str] = {}
         for modality, entry in sorted(region.entries.items()):
-            add("image", Path(entry.image_path), modality=modality, stage="input")
-            if entry.mask_path not in masks_seen:
-                masks_seen.add(entry.mask_path)
-                add("region_mask", Path(entry.mask_path), modality=modality, stage="input", label=entry.label)
+            image = add("image", Path(entry.image_path), modality=modality, stage="input")
+            mask = (entry.mask_path, entry.label)
+            if mask not in masks:
+                masks[mask] = add("region_mask", Path(entry.mask_path), modality=modality, stage="input", label=entry.label)
+            layers[image]["mask"] = masks[mask]
         for unit in region.units.get("voxelwise", []):
             if unit.status not in (layout.COMPLETE, layout.PARTIAL) or not isinstance(unit.completion, Mapping):
                 continue
@@ -391,10 +374,11 @@ def build_app(
 
     def public_layer(layer: Mapping[str, Any]) -> dict[str, Any]:
         path: Path = layer["path"]
-        exists = path.is_file() and catalog.inside_roots(path)
+        outside = not catalog.inside_roots(path)
         suffix = ".nii.gz" if path.name.casefold().endswith(".nii.gz") else ".nii"
         info = {key: value for key, value in layer.items() if key != "path"}
-        info["available"] = exists
+        info["outside"] = outside
+        info["available"] = not outside and path.is_file()
         info["name"] = f"{layer['id']}{suffix}"
         return info
 
@@ -439,12 +423,12 @@ def build_app(
             "variant": snapshot.variant,
             "roots": {
                 "output_root": "hidden" if blind else snapshot.output_root.name,
-                "data_root": "hidden" if blind or snapshot.data_root is None else snapshot.data_root.name,
+                "data_root": ("not recorded" if snapshot.data_root is None
+                              else "hidden" if blind else snapshot.data_root.name),
             },
             "manifest": {
                 "reference_status": manifest_meta.get("reference_status"),
                 "rows": sum(len(region.entries) for region in regions),
-                "warnings": manifest_meta.get("warnings"),
             },
             "counts": {
                 "subjects": len({region.subject for region in regions}),
@@ -493,7 +477,9 @@ def build_app(
                 continue
             if args.get("region_type") and row["region_type"] != args.get("region_type"):
                 continue
-            if stage in layout.STAGES and status and row["stages"][stage]["status"] != status:
+            # Without a stage, any stage with the status counts.
+            stages = [stage] if stage in layout.STAGES else layout.STAGES
+            if status and all(row["stages"][name]["status"] != status for name in stages):
                 continue
             if min_voxels is not None and (row["voxels"] is None or row["voxels"] < min_voxels):
                 continue
@@ -517,13 +503,21 @@ def build_app(
         region = region_or_404(rid)
         layers = region_layers(region)
         public = [public_layer(layer) for layer in layers.values()]
+        for layer in public:
+            if layer["kind"] == "region_mask":
+                layer["centroid_mm"] = None
+                try:
+                    if layer["available"]:
+                        layer["centroid_mm"] = volumes.centroid(layers[layer["id"]]["path"], layer["label"])
+                except VolumeError:
+                    pass  # The page reports the error when it opens the mask.
         feature_maps: dict[str, dict[str, list[dict[str, str]]]] = {}
         for layer in public:
             if layer["kind"] == "feature_map":
                 parts = feature_parts(layer["feature"])
                 feature_class = parts[1] if parts else "other"
                 feature_maps.setdefault(layer["modality"], {}).setdefault(feature_class, []).append(
-                    {"id": layer["id"], "feature": layer["feature"], "available": layer["available"]}
+                    {key: layer[key] for key in ("id", "feature", "available", "outside")}
                 )
         units = []
         for stage, stage_units in region.units.items():
@@ -535,9 +529,9 @@ def build_app(
                     "modality": unit.modality,
                     "method": unit.method,
                     "status": unit.status,
-                    "reason": scrub(unit.reason),
+                    "reason": scrub(unit.reason, region.rid),
                     "observation": unit.observation,
-                    "evidence": scrub(unit.evidence),
+                    "evidence": scrub(unit.evidence, region.rid),
                     "reference_status": unit.reference_status,
                     "variant": completion.get("variant", catalog.snapshot.variant),
                     "mask_voxels": completion.get("mask_voxels"),
@@ -549,13 +543,15 @@ def build_app(
         habitat_rows = []
         if habitat_units and habitat_units[0].status in (layout.COMPLETE, layout.PARTIAL):
             habitat_rows = [{
-                key: row.get(key, "") for key in (
-                    "method", "zone_id", "zone_name", "n_voxels", "chosen_k",
+                "method": row.get("method", ""),  # The page compares it with the methods of the layers.
+                **{key: scrub(row.get(key, ""), region.rid, key) for key in (
+                    "zone_id", "zone_name", "n_voxels", "chosen_k",
                     "silhouette_score", "habitat_valid", "mask_label_value",
-                )
+                )},
             } for row in recorded_habitats(region)]
         checks = [
-            {key: scrub(check.get(key, "")) for key in ("check_id", "status", "modality", "measured_value", "threshold", "message")}
+            {key: scrub(check.get(key, ""), region.rid, key)
+             for key in ("check_id", "status", "modality", "measured_value", "threshold", "message")}
             for check in region.checks
         ]
         stage_checks = []
@@ -567,22 +563,11 @@ def build_app(
                 if row.get("unit_key") in keys and row.get("status") in {"WARN", "FAIL"}:
                     stage_checks.append({
                         "stage": stage,
-                        **{key: scrub(row.get(key, "")) for key in ("check_id", "status", "measured_value", "threshold", "message")},
+                        **{key: scrub(row.get(key, ""), region.rid, key)
+                           for key in ("check_id", "status", "measured_value", "threshold", "message")},
                     })
-        provenance = []
-        if verify_integrity:
-            provenance = verify_region(region)
-        materialization = materialization_info(region)
-        centroid = None
-        mask_layer = next((layer for layer in layers.values() if layer["kind"] == "region_mask"), None)
-        if mask_layer is not None and mask_layer["path"].is_file() and catalog.inside_roots(mask_layer["path"]):
-            try:
-                centroid = volumes.centroid(mask_layer["path"], mask_layer.get("label"))
-            except VolumeError:
-                centroid = None
         return jsonify({
-            "centroid_mm": centroid,
-            "materialization": materialization,
+            "materialization": materialization_info(region),
             **region_summary(region),
             "layers": [layer for layer in public if layer["kind"] != "feature_map"],
             "feature_maps": feature_maps,
@@ -590,7 +575,7 @@ def build_app(
             "habitat_index": habitat_rows,
             "input_checks": checks,
             "stage_checks": stage_checks,
-            "integrity": provenance,
+            "integrity": verify_region(region) if verify_integrity else None,
             "grid_note": GRID_NOTE,
             "label_order_note": (
                 "Habitat labels are ordered from peripheral to central by mean distance from "
@@ -598,33 +583,37 @@ def build_app(
             ),
         })
 
+    def materialization_dir(region: layout.Region) -> Path | None:
+        """Where ``lesions materialize`` records how it split a session's mask."""
+        try:
+            return layout.materialized_session_dir(
+                catalog.output_root, region.subject, region.session, region.region_type) / ".materialization"
+        except layout.CatalogError:
+            return None  # These names cannot be folders, so there is no record.
+
     def materialization_info(region: layout.Region) -> dict[str, Any] | None:
         """Provenance of a mask split by ``lesions materialize`` (None for supplied masks)."""
-        if region.unsafe:
-            return None
-        session_dir = layout.materialized_session_dir(
-            catalog.output_root, region.subject, region.session, region.region_type
-        )
-        complete = catalog.read_json(session_dir / ".materialization" / "complete.json")
+        directory = materialization_dir(region)
+        complete = catalog.read_json(directory / "complete.json") if directory else None
         if not isinstance(complete, Mapping):
             return None
-        regions = complete.get("regions") if isinstance(complete.get("regions"), list) else []
-        entry = next((item for item in regions if isinstance(item, Mapping) and item.get("region_id") == region.region), None)
-        metadata = catalog.read_json(session_dir / region.region / "metadata.json")
-        info = {
+
+        def recorded(name):
+            items = complete.get(name)
+            return [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+
+        entry = next((item for item in recorded("regions") if item.get("region_id") == region.region), {})
+        return {
             "stage": "lesions materialize",
-            "mode": complete.get("mode"),
-            "connectivity": complete.get("connectivity"),
-            "foreground_label": complete.get("foreground_label"),
-            "minimum_region_voxels": complete.get("minimum_region_voxels"),
-            "source_mask": complete.get("source_mask"),
-            "source_mask_sha256": complete.get("source_mask_sha256"),
-            "created_utc": complete.get("created_utc"),
-            "region": entry,
-            "excluded_regions": complete.get("excluded_regions") or [],
-            "region_metadata": metadata if isinstance(metadata, Mapping) else None,
+            **{name: complete.get(name) for name in (
+                "mode", "connectivity", "minimum_region_voxels", "source_mask_sha256", "created_utc")},
+            "source_mask": "hidden" if blind else scrub(complete.get("source_mask") or ""),
+            "region": {name: entry.get(name) for name in ("component_id", "source_label", "n_voxels", "mask_sha256")},
+            "excluded_regions": [
+                {"region_id": "region" if blind else item.get("region_id"), "n_voxels": item.get("n_voxels")}
+                for item in recorded("excluded_regions")
+            ],
         }
-        return json.loads(scrub(json.dumps(info)))
 
     @app.get("/api/region/<rid>/layer/<lid>")
     def api_layer(rid: str, lid: str):
@@ -632,9 +621,7 @@ def build_app(
         layer = layer_or_404(region, lid)
         mask = layer["kind"] in {"region_mask", "habitat_mask_cropped", "habitat_mask_source_grid"}
         kind, payload, _geometry = volumes.layer(layer["path"], mask=mask)
-        if kind == "file":
-            return send_file(payload, mimetype="application/octet-stream", conditional=False, max_age=0)
-        return Response(payload, mimetype="application/octet-stream")
+        return volume_response(kind, payload)
 
     @app.get("/api/region/<rid>/layer/<lid>/display")
     def api_layer_display(rid: str, lid: str):
@@ -651,7 +638,7 @@ def build_app(
             "id": layer["id"], "kind": layer["kind"], "stage": layer["stage"],
             "modality": layer.get("modality"), "method": layer.get("method"), "feature": layer.get("feature"),
             "variant": catalog.variant, "stats": stats, "warnings": warnings,
-            "served_as": "source NIfTI, unchanged" if is_nifti(layer["path"]) else "converted in memory to float32 NIfTI",
+            "served_as": "source NIfTI, same values and position" if is_nifti(layer["path"]) else "converted in memory to float32 NIfTI",
         })
 
     # ------------------------------------------------------------------ API: tables
@@ -680,7 +667,8 @@ def build_app(
 
         try:
             return jsonify(scope.select(request.args.get("label"), modality, lookup,
-                           visible_region=tuple(identity(region).values()), scrub_text=scrub))
+                           visible_region=tuple(identity(region).values()),
+                           scrub_text=lambda text: scrub(text, region.rid)))
         except RowLookupError as error:
             raise ApiError(422, "zone_selection", str(error)) from None
 
@@ -724,13 +712,18 @@ def build_app(
             for entry, rank, count in zip(entries, ranks, counts):
                 entry["cohort_percentile"] = None if np.isnan(rank) else float(rank)
                 entry["cohort_n"] = int(count)
+        known = {}
         if blind:
-            grouped["identity"] = [_blind_identity(item, region, identity(region)) for item in grouped["identity"]]
-        else:
-            grouped["identity"] = [{"name": item["name"], "text": scrub(item["text"])} for item in grouped["identity"]]
+            known = {**dict(zip(ZONE_KEY, identity(region).values())), "image_path": "hidden", "mask_path": "hidden"}
+        grouped["identity"] = [
+            {"name": item["name"], "text": known.get(item["name"]) or scrub(item["text"], region.rid, item["name"])}
+            for item in grouped["identity"]
+        ]
+        for item in grouped["diagnostics"]:
+            item["text"] = scrub(item["text"], region.rid, item["name"])
         return jsonify({
             "stage": "whole", "variant": catalog.variant, "modality": modality, "source": source,
-            "error": scrub(row.get("error", "")), "reference_status": row.get("reference_status", ""),
+            "error": scrub(row.get("error", ""), region.rid), "reference_status": row.get("reference_status", ""),
             "percentile_note": "Cohort percentile rank among successful rows of the same modality (viewer-derived).",
             **grouped,
         })
@@ -753,7 +746,7 @@ def build_app(
                 row = table.row(number)
                 grouped = group_row(row, table.fields)
                 zone = {
-                    key: scrub(row.get(key, "")) for key in (
+                    key: scrub(row.get(key, ""), region.rid, key) for key in (
                         "zone_id", "zone_name", "zone_status", "error", "source_zone_voxels",
                         "habitat_grid_voxels", "zone_flagged_small", "mask_label_value", "reference_status",
                     )
@@ -776,11 +769,12 @@ def build_app(
         feature = request.args.get("feature") or ""
         rid = request.args.get("rid") or ""
         if stage not in {"whole", "habitat_features"} or feature_parts(feature) is None:
-            raise ApiError(400, "bad_request", "choose stage=whole or habitat_features and a feature column")
+            raise ApiError(400, "bad_request", "enter a feature column, such as original_firstorder_Mean")
         name = "whole_region" if stage == "whole" else "habitat_features"
         table = load_table(layout.stage_table_paths(catalog.output_root, stage, catalog.variant)[name])
         if table is None or feature not in table.index:
-            raise ApiError(404, "no_table", "the cohort table or feature column is not on disk")
+            problem = "is not on disk" if table is None else f"has no column {feature}"
+            raise ApiError(404, "no_table", f"the {name} table {problem}")
         modalities = table.text("modality")
         if stage == "whole":
             ok = table.text("error")
@@ -857,11 +851,11 @@ def build_app(
             rid = by_key.get(key)
             rows.append({
                 "stage": stage, "kind": kind, "status": status, "rid": rid,
-                "code": scrub(row.get("check_id") or row.get("error_code") or ""),
+                "code": scrub(row.get("check_id") or row.get("error_code") or "", rid),
                 "modality": row.get("modality", ""), "method": row.get("method", ""),
-                "measured_value": scrub(row.get("measured_value", "")),
-                "threshold": scrub(row.get("threshold", "")),
-                "message": scrub(row.get("message", "")),
+                "measured_value": scrub(row.get("measured_value", ""), rid, "measured_value"),
+                "threshold": scrub(row.get("threshold", ""), rid, "threshold"),
+                "message": scrub(row.get("message", ""), rid),
             })
 
         for row in snapshot.input_checks:
@@ -904,12 +898,7 @@ def build_app(
             ("manifest", snapshot.manifest_path.with_name("input_checks.csv")),
             ("manifest", snapshot.manifest_path.with_name("errors.csv")),
         ]
-        sessions = {
-            (region.subject, region.session, region.region_type)
-            for region in snapshot.regions.values() if not region.unsafe
-        }
-        for subject, session, region_type in sorted(sessions):
-            provenance = layout.materialized_session_dir(snapshot.output_root, subject, session, region_type) / ".materialization"
+        for provenance in sorted({materialization_dir(region) for region in snapshot.regions.values()} - {None}):
             for name in ("complete.json", "inventory.csv", "provenance.json"):
                 candidates.append(("materialize", provenance / name))
         for stage in layout.STAGES:
@@ -962,7 +951,7 @@ def build_app(
         snapshot = catalog.rescan()
         return jsonify({"regions_before": before, "regions": len(snapshot.order), "changed_since_scan": False})
 
-    def verify_region(region: layout.Region) -> list[dict[str, Any]]:
+    def verify_region(region: layout.Region) -> dict[str, Any]:
         results = []
         for entry in region.entries.values():
             for name, filename, size, digest in (
@@ -986,17 +975,14 @@ def build_app(
                         ok = fingerprint_matches(recorded, path)
                     results.append({"stage": stage, "modality": unit.modality, "method": unit.method,
                                     "file": label, "verified": bool(ok)})
-        return results
+        return {
+            "checked": len(results), "failed": sum(not item["verified"] for item in results), "results": results,
+            "method": "SHA-256 and size compared with the manifest and each completion record (path and mtime ignored).",
+        }
 
     @app.post("/api/region/<rid>/verify")
     def api_verify(rid: str):
-        region = region_or_404(rid)
-        results = verify_region(region)
-        return jsonify({
-            "rid": region.rid, "checked": len(results),
-            "failed": sum(not item["verified"] for item in results), "results": results,
-            "method": "SHA-256 and size compared with each completion record (path and mtime ignored)",
-        })
+        return jsonify(verify_region(region_or_404(rid)))
 
     return app
 
@@ -1008,16 +994,29 @@ class _HtmlSafeJSONProvider(DefaultJSONProvider):
     sort_keys = False
 
     def dumps(self, obj: Any, **kwargs: Any) -> str:
-        text = super().dumps(obj, **kwargs)
+        try:
+            text = super().dumps(obj, allow_nan=False, **kwargs)
+        except ValueError:
+            # Recorded values can be NaN or infinite, which JSON cannot hold and a browser refuses.
+            text = super().dumps(_finite(obj), allow_nan=False, **kwargs)
         return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
-STREAM_CHUNK = 64 * 1024
+def _alias_prefix(letter: str, keys: Iterable[tuple[str, ...]]) -> str:
+    """The first letter of the aliases, or a longer start when a recorded name looks like such an alias."""
+    names = {name.casefold() for key in keys for name in key}
+    prefix = letter
+    while any(re.fullmatch(prefix.casefold() + r"\d+", name) for name in names):
+        prefix += "x"
+    return prefix
 
 
-def _chunks(body: bytes):
-    for start in range(0, len(body), STREAM_CHUNK):
-        yield body[start:start + STREAM_CHUNK]
+def _finite(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
 
 
 def _summarize_reference_deviations(values: Any, *, limit: int = 20) -> list[str]:
@@ -1119,11 +1118,3 @@ def _fingerprints(stage: str, completion: Mapping[str, Any], unit: Any, region: 
             else:
                 path = unit_dir / Path(str(recorded.get("path", ""))).name
             yield str(name), recorded, path
-
-
-def _blind_identity(item: Mapping[str, str], region: layout.Region, names: Mapping[str, str]) -> dict[str, str]:
-    hidden = {
-        "subject_id": names["subject"], "session_id": names["session"], "region_id": names["region"],
-        "image_path": "hidden", "mask_path": "hidden",
-    }
-    return {"name": item["name"], "text": hidden.get(item["name"], item["text"])}

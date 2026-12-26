@@ -27,6 +27,10 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Fixed quick frame changes in large 4D sequences ending in "another frame is
   being sent". The page cancels frames it no longer needs, and the server
   stops decoding when the browser disconnects.
+- Raised the limits for 4D sequences. A frame may hold 256 MiB instead of
+  32 MiB, and a compressed file may expand to 8 GiB instead of 256 MiB. The
+  viewer reads a compressed sequence once when it opens, which takes a few
+  seconds per GiB. It then shows any frame without expanding all those before it.
 - Kept the crosshair's RAS position when the background changes within one
   subject and session, if both images declare the same coordinate space.
   Otherwise the crosshair moves to the image center and a message says why.
@@ -42,6 +46,55 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Fixed the displayed orientation of images whose spacing has more than four
   decimals (0.9999 instead of 1). Geometry now shows six decimals.
 - An access token or cookie with non-ASCII characters gives 404 instead of 500.
+- Gave all frames of a 4D sequence one display range, so a color means the same
+  value in every frame. Without a saved range it is measured over the whole
+  sequence, and the frame slider's tooltip labels it viewer-derived. A contrast
+  set with the mouse now stays from frame to frame.
+- Measured a map over its whole grid. Its lowest values were drawn as missing
+  when they lay near the edge. A map without a background is empty where it has
+  no value.
+- Kept the frame when an overlay is inspected independently, and again when the
+  inspection ends.
+- Stopped files dropped on the page and NiiVue's hidden keys from changing the
+  picture. The right mouse button still sets the contrast, a double-click
+  restores it, and Reset zoom or Reset view undoes a pan.
+- Read all members of a gzip file, and refused one whose data are damaged.
+- Stopped layers from failing to load now and then with "Failed to fetch" on
+  computers whose antivirus software inspects web traffic. The server now lets
+  the browser close each connection, so the end of a large file is not lost.
+- Asked for a reload when one of the page's scripts did not load. The page used
+  to look right but did not react, for example to the File menu's buttons.
+- Opened 3D files on Windows whose path has letters such as "ü". A path that is
+  not valid Unicode is refused with a message instead of ending the viewer.
+- Drew every NIfTI file, 3D or 4D, exactly where ITK places it. If its sform,
+  qform and voxel size would put it elsewhere in the browser, it is refused with
+  a message. Differences below a tenth of a voxel, and those that the rounding
+  of the qform explains, are accepted.
+- Fixed tilted volumes that hold only a qform, as older ITK versions saved them.
+  Many were drawn without the tilt and in another place, often with left and
+  right swapped, while their masks were in the right place.
+- Listed a recorded file that cannot be read, for example because another
+  program holds it, as unreadable instead of as an integrity mismatch.
+- Fixed the manifest viewer's layers. A region opens at its centroid and shows
+  only its own mask label. The chosen images, maps and ranges stay from region
+  to region, layers keep their order, and a layer that cannot be shown says why
+  without holding up the others.
+- Drew the values at and below Min in the lowest color in the manifest viewer.
+  They were invisible. "Hide values below min" now only hides values. The
+  habitat legend lists only labels that exist.
+- Completed the manifest viewer's lists. The QC list can show every row, a
+  status filter alone finds its regions, the integrity check covers every file,
+  and the cohort chart follows the selected region.
+- Replaced only whole identifiers in blind mode, also inside file names, so
+  ordinary words and measured numbers stay. Blind mode also no longer sends
+  file names with the volumes, checks the diagnostics of a region, and never
+  uses a recorded name as an alias. Both viewers hide more kinds of path.
+- Named the file in an error about a file that cannot be added, and the way out
+  when a frame lies too far into a compressed file.
+- Accepted positions on an image's edge in Go to RAS.
+- Rounded readouts of single-precision data to seven digits.
+- Reset the controls together with the picture after Back or a reload.
+- Gave the workspace's readout more room in windows up to 900 px wide.
 
 ## 0.4.0 development
 

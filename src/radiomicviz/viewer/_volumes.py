@@ -9,20 +9,31 @@ keeps its own origin. Display windows are computed from finite voxels and are vi
 from __future__ import annotations
 
 import gzip
+import locale
 import math
+import os
 import threading
+import zlib
 from collections import OrderedDict
+from contextlib import suppress
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from flask import Response, send_file
 
 LOWER_PERCENTILE = 2.0
 UPPER_PERCENTILE = 98.0
 _NIFTI_SUFFIXES = (".nii", ".nii.gz")
 _MAX_EXACT_LABEL = 2**24  # Last integer in the contiguous exact range of float32.
+
+if os.name == "nt":
+    # ITK passes a path on as UTF-8, and only in such a locale does Windows' C library find a file with, say, an "ü" in
+    # its path. Text files and the console keep their encoding. Windows before 2018 has no such locale.
+    with suppress(locale.Error):
+        locale.setlocale(locale.LC_CTYPE, ".UTF8")
 
 
 class VolumeError(Exception):
@@ -68,32 +79,37 @@ def is_nifti(path: Path) -> bool:
 MAX_INPUT_VOXELS = 256_000_000
 
 
-def read_geometry(path: Path) -> Geometry:
-    """Read only the header; refuse non-scalar, non-3-D or oversized volumes."""
+def read_geometry(path: Path, *, series: bool = False) -> Geometry:
+    """Read only the header; refuse non-scalar, non-3-D or oversized volumes. ``series`` allows a fourth dimension."""
     import SimpleITK as sitk
 
+    name = str(path)
+    try:
+        name.encode()
+    except UnicodeEncodeError:  # SimpleITK would crash.
+        raise VolumeError("unreadable", "ITK cannot read the file's path, because it is not valid Unicode") from None
     reader = sitk.ImageFileReader()
-    reader.SetFileName(str(path))
+    reader.SetFileName(name)
     try:
         reader.ReadImageInformation()
     except RuntimeError:
         raise VolumeError("unreadable", "the volume header cannot be read") from None
-    if reader.GetDimension() != 3:
+    dimension = reader.GetDimension()
+    if dimension != 3 and not (series and dimension == 4):
         raise VolumeError("unsupported", "only three-dimensional volumes can be displayed")
     if reader.GetNumberOfComponents() != 1:
         raise VolumeError("unsupported", "only scalar volumes can be displayed")
-    size = tuple(int(value) for value in reader.GetSize())
+    size = tuple(int(value) for value in reader.GetSize()[:3])
     if math.prod(size) > MAX_INPUT_VOXELS:
         raise VolumeError("too_large", "the volume header exceeds the package safety limit")
-    direction = tuple(float(value) for value in reader.GetDirection())
-    matrix = np.asarray(direction, dtype=np.float64).reshape(3, 3)
+    matrix = np.reshape(reader.GetDirection(), (dimension, dimension))[:3, :3]
     sheared = not np.allclose(matrix @ matrix.T, np.eye(3), atol=1e-4)
     oblique = not sheared and not np.allclose(np.abs(matrix), np.round(np.abs(matrix)), atol=1e-6)
     return Geometry(
         size=size,  # type: ignore[arg-type]
-        spacing=tuple(float(value) for value in reader.GetSpacing()),  # type: ignore[arg-type]
-        origin=tuple(float(value) for value in reader.GetOrigin()),  # type: ignore[arg-type]
-        direction=direction,
+        spacing=tuple(float(value) for value in reader.GetSpacing()[:3]),  # type: ignore[arg-type]
+        origin=tuple(float(value) for value in reader.GetOrigin()[:3]),  # type: ignore[arg-type]
+        direction=tuple(matrix.ravel().tolist()),
         pixel_type=sitk.GetPixelIDValueAsString(reader.GetPixelID()),
         oblique=bool(oblique),
         sheared=bool(sheared),
@@ -137,9 +153,42 @@ def nifti_bytes_from_array(array_xyz: np.ndarray, geometry: Geometry, dtype=np.f
     return image.to_bytes()
 
 
-def _nifti_payload(path: Path):
+def _expanded_size(path: Path) -> tuple[int, bool]:
+    """Decompressed size of a gzip file, and whether anything follows its first member."""
+    size, more = 0, False
+    decoder, pending = zlib.decompressobj(wbits=31), b""
+    with path.open("rb") as stream:
+        # Every member's end copies what follows it in the piece, so read small pieces.
+        while pending := pending or stream.read(128 * 1024):
+            if decoder.eof:
+                more = True
+                pending = pending.lstrip(b"\0")  # Padding.
+                if not pending:
+                    continue
+                decoder = zlib.decompressobj(wbits=31)
+            size += len(decoder.decompress(pending, 8 * 1024 * 1024))
+            pending = decoder.unused_data if decoder.eof else decoder.unconsumed_tail
+    if not decoder.eof:
+        raise EOFError
+    return size, more
+
+
+@dataclass(frozen=True)
+class _Payload:
+    geometry: Geometry
+    header: Any
+    start: int
+    dtype: np.dtype
+    rewritten: bool  # The browser would not read the file correctly as it is.
+
+
+def _open_volume(path: Path):
+    return (gzip.open if path.name.casefold().endswith(".gz") else open)(path, "rb")
+
+
+def _nifti_payload(path: Path) -> _Payload:
     """Require the declared voxel payload before passing it to the decoder."""
-    from ._frames import nifti_header
+    from ._frames import browser_header, nifti_affine, nifti_header
 
     geometry = read_geometry(path)
     header = nifti_header(path)
@@ -151,27 +200,25 @@ def _nifti_payload(path: Path):
         raise VolumeError("unreadable", "the volume data offset or type is invalid") from None
     if start != offset or start < len(header.binaryblock) + 4:
         raise VolumeError("unreadable", "the volume data offset is invalid")
-    if header.get_data_shape() != geometry.size or int(header["bitpix"]) != dtype.itemsize * 8:
+    shape = header.get_data_shape()
+    while len(shape) > 3 and shape[-1] == 1:
+        shape = shape[:-1]
+    if shape != geometry.size or int(header["bitpix"]) != dtype.itemsize * 8:
         raise VolumeError("unreadable", "the volume data do not match the header")
-    expected = start + geometry.voxels * dtype.itemsize
+    affine, _ = nifti_affine(header, ras_affine(geometry))
+    sent = browser_header(header, affine)
+    more_members = False
     if path.name.casefold().endswith(".gz"):
-        length = 0
         try:
-            with gzip.open(path, "rb") as handle:
-                while chunk := handle.read(8 * 1024 * 1024):
-                    length += len(chunk)
-        except (OSError, EOFError):
+            length, more_members = _expanded_size(path)
+        except (OSError, EOFError, zlib.error):
             raise VolumeError("unreadable", "the compressed volume is truncated or corrupt") from None
     else:
         length = signature(path)[2]
-    if length < expected:
+    if length < start + geometry.voxels * dtype.itemsize:
         raise VolumeError("unreadable", "the volume voxel data are truncated")
-    return geometry, header, start, dtype
-
-
-def _read_nifti_array(path: Path) -> tuple[np.ndarray, Geometry]:
-    _nifti_payload(path)
-    return read_array(path)
+    # Browsers decompress only one gzip member and refuse a file that goes on after it.
+    return _Payload(geometry, sent, start, dtype, more_members or sent is not header)
 
 
 def _unsupported_labels() -> VolumeError:
@@ -198,10 +245,10 @@ def _scaled_labels(raw: np.ndarray, slope: Fraction, intercept: Fraction) -> np.
     return labels[positions]
 
 
-def _read_nifti_labels(path: Path, *, preserve_unscaled: bool = False) -> tuple[np.ndarray | None, Geometry]:
+def _read_nifti_labels(path: Path, payload: _Payload, *, preserve_unscaled: bool = False) -> np.ndarray | None:
     from nibabel.spatialimages import HeaderDataError
 
-    geometry, header, start, dtype = _nifti_payload(path)
+    geometry, header, dtype = payload.geometry, payload.header, payload.dtype
     if dtype.kind not in "iuf" or dtype.itemsize > 8:
         raise _unsupported_labels()
     try:
@@ -212,11 +259,10 @@ def _read_nifti_labels(path: Path, *, preserve_unscaled: bool = False) -> tuple[
     if scaled:
         slope, intercept = Fraction(slope), Fraction(intercept)
     labels = np.empty(geometry.voxels, dtype=np.float32) if scaled or not preserve_unscaled else None
-    opener = gzip.open if path.name.casefold().endswith(".gz") else open
     block = 64 * 1024
     try:
-        with opener(path, "rb") as stream:
-            stream.seek(start)
+        with _open_volume(path) as stream:
+            stream.seek(payload.start)
             for offset in range(0, geometry.voxels, block):
                 count = min(block, geometry.voxels - offset) * dtype.itemsize
                 data = stream.read(count)
@@ -229,9 +275,9 @@ def _read_nifti_labels(path: Path, *, preserve_unscaled: bool = False) -> tuple[
                     _check_label_values(raw)
                 if labels is not None:
                     labels[offset:offset + raw.size] = raw
-    except (OSError, EOFError):
+    except (OSError, EOFError, zlib.error):
         raise VolumeError("unreadable", "the volume data cannot be read") from None
-    return (labels.reshape(geometry.size, order="F") if labels is not None else None), geometry
+    return labels.reshape(geometry.size, order="F") if labels is not None else None
 
 
 def _check_label_values(array: np.ndarray) -> None:
@@ -355,6 +401,14 @@ def _require_geometry(actual: Geometry, expected: Geometry | None) -> None:
         raise VolumeError("changed", "File geometry changed. Select the layer again to review its geometry.")
 
 
+def volume_response(kind: str, payload: bytes | Path) -> Response:
+    """Send what ``VolumeStore.layer`` returned, without the file's name: blind mode hides it."""
+    if kind == "file":
+        return send_file(payload, mimetype="application/octet-stream", download_name="volume",
+                         conditional=False, etag=False, max_age=0)
+    return Response(payload, mimetype="application/octet-stream")
+
+
 class VolumeStore:
     """Serve layer bytes and display statistics with a byte-capped memory cache."""
 
@@ -386,22 +440,32 @@ class VolumeStore:
             return "file", path, geometry
         if cached is not None:
             return "bytes", cached[0], cached[1]
-        if source_is_nifti and (label_map or mask):
-            array, geometry = _read_nifti_labels(path, preserve_unscaled=mask and not label_map)
-        elif source_is_nifti:
-            _, geometry = _read_nifti_array(path)
+        if source_is_nifti:
+            payload = _nifti_payload(path)
+            geometry = payload.geometry
             array = None
+            if label_map or mask:
+                array = _read_nifti_labels(path, payload, preserve_unscaled=mask and not label_map)
+            else:
+                read_array(path)
         else:
             array, geometry = read_array(path)
             if label_map:
                 _check_label_values(array)
         _require_geometry(geometry, expected_geometry)
-        if array is None:
+        if array is not None:
+            data = nifti_bytes_from_array(array, geometry)
+        elif payload.rewritten:
+            data = payload.header.binaryblock
+            # gzip.decompress() would copy the rest of the file for each of the many members that bgzip writes.
+            with _open_volume(path) as stream:
+                stream.seek(len(data))
+                data += stream.read(payload.start + geometry.voxels * payload.dtype.itemsize - len(data))
+        else:
             with self._lock:
                 if generation == self._generation:
                     self._validated[cache_key] = geometry
             return "file", path, geometry
-        data = nifti_bytes_from_array(array, geometry)
         with self._lock:
             if generation == self._generation:
                 self._cache.put(cache_key, (data, geometry), len(data))

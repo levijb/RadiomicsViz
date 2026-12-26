@@ -372,7 +372,7 @@ class Catalog:
         if cached is not None and cached[0] == signature:
             return cached[1]
         try:
-            value = json.loads(path.read_text(encoding="utf-8"))
+            value = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             value = None
         self._json_cache[path] = (signature, value)
@@ -453,7 +453,9 @@ class Catalog:
         missing = sorted(required - set(fields))
         if missing:
             raise CatalogError("the manifest is missing column(s): " + ", ".join(missing))
-        manifest_metadata = self.read_json(self.manifest_path.with_name("run_metadata.json")) or {}
+        manifest_metadata = self.read_json(self.manifest_path.with_name("run_metadata.json"))
+        if not isinstance(manifest_metadata, Mapping):
+            manifest_metadata = {}
         data_root = None
         if isinstance(manifest_metadata.get("data_root"), str) and manifest_metadata["data_root"]:
             data_root = Path(manifest_metadata["data_root"])
@@ -660,8 +662,9 @@ def read_csv_rows(path: Path) -> tuple[list[dict[str, str]] | None, tuple[str, .
     try:
         if path.stat().st_size > _TABLE_LIMIT_BYTES:
             return None, ()
-        with path.open(encoding="utf-8", newline="") as handle:
-            reader = csv.DictReader(handle)
+        # Spreadsheet programs add a byte order mark, and an interrupted write can leave a short last row.
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle, restval="")
             rows = [dict(row) for row in reader]
             return rows, tuple(reader.fieldnames or ())
     except (OSError, UnicodeDecodeError, csv.Error):

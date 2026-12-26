@@ -85,9 +85,7 @@ def test_busy_port_remote_host_and_printed_url(tmp_path, monkeypatch):
         def server_close(self):
             return None
 
-    import werkzeug.serving
-
-    monkeypatch.setattr(werkzeug.serving, "make_server", lambda *args, **kwargs: FakeServer())
+    monkeypatch.setattr(server, "create_server", lambda *args: FakeServer())
     monkeypatch.setattr(server.webbrowser, "open", lambda url: pytest.fail("browser opened despite --no-browser"))
     out = io.StringIO()
     server.run_server(manifest, open_browser=False, out=out)

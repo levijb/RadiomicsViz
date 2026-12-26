@@ -28,6 +28,8 @@ footer { padding: 8px 16px; border-top: 1px solid var(--line); }
 .banner.fail { border-color: var(--fail); background: #ffebe9; }
 .banner.warn { border-color: var(--warn); background: #fff8c5; }
 .banner.info { border-color: var(--line); background: var(--panel); }
+/* It may cover the header, because only a reload helps. */
+.load-error { position: fixed; inset: 0 0 auto; z-index: 100; margin: 0; padding: 8px 16px; color: #82071e; background: #ffebe9; border-bottom: 1px solid #cf222e; text-align: center; }
 table.grid { border-collapse: collapse; margin: 6px 0; }
 table.grid th, table.grid td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
 table.grid th { background: var(--panel); position: sticky; top: 0; }
@@ -35,10 +37,9 @@ table.kv td:first-child { color: var(--muted); padding-right: 12px; }
 .scroll { max-height: 420px; overflow: auto; }
 .status { display: inline-block; padding: 0 6px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); }
 .status-complete { color: var(--ok); border-color: var(--ok); }
-.status-skipped { color: var(--info); }
+.status-complete-with-failures { color: var(--warn); border-color: var(--warn); }
+.status-skipped, .status-not-recorded { color: var(--info); }
 .status-failed, .status-blocked { color: var(--fail); border-color: var(--fail); }
-.status-missing, .status-not-applicable { color: var(--muted); }
-.status-in-progress { color: var(--warn); border-color: var(--warn); }
 .badge-nonref { color: var(--fail); font-weight: 600; }
 .regions-layout { display: flex; gap: 12px; align-items: flex-start; }
 .region-list { width: 320px; flex: none; }
@@ -49,6 +50,7 @@ table.kv td:first-child { color: var(--muted); padding-right: 12px; }
 .region-main { flex: 1; min-width: 0; }
 .filters label { display: inline-flex; gap: 4px; align-items: center; margin: 2px 8px 2px 0; }
 .filters.inline { margin-bottom: 8px; }
+.filters input[type="number"], .viewer-controls input[type="number"], #ras-controls input { width: 7em; }
 .viewer-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .viewer-controls fieldset { border: 1px solid var(--line); padding: 4px 8px; }
 .viewer-controls label { display: inline-flex; gap: 4px; align-items: center; margin-right: 8px; }

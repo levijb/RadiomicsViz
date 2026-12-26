@@ -8,13 +8,35 @@ import socket
 import sys
 import threading
 import webbrowser
+from contextlib import suppress
 from pathlib import Path
 
+from werkzeug.serving import WSGIRequestHandler, make_server
+
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+CLOSE_WAIT_SECONDS = 30
 
 
 class ViewerStartError(Exception):
     """The viewer cannot start; the message names the next step."""
+
+
+class RequestHandler(WSGIRequestHandler):
+    def finish(self) -> None:
+        """Let the browser close the connection, which it does as soon as it has the whole answer.
+
+        Antivirus software can inspect web traffic even inside one computer. It may lose the end of a large answer
+        when the server closes first, and the browser then waits in vain until the connection is reset.
+        """
+        super().finish()
+        with suppress(OSError):
+            self.connection.settimeout(CLOSE_WAIT_SECONDS)
+            while self.connection.recv(65536):
+                pass
+
+
+def create_server(host: str, port: int, app):
+    return make_server(host, port, app, threaded=True, request_handler=RequestHandler)
 
 
 def run_server(
@@ -45,8 +67,6 @@ def run_server(
         )
     if host not in LOOPBACK and all(source is None for source in (manifest_path, image, dataset, results)):
         raise ViewerStartError("The desktop file picker requires a loopback host. Choose an explicit viewer source for remote access.")
-    from werkzeug.serving import make_server
-
     from radiomicviz.viewer.app import build_app
 
     token = secrets.token_urlsafe(32)
@@ -73,7 +93,7 @@ def run_server(
             except OSError:
                 raise unavailable from None
     try:
-        server = make_server(host, port, app, threaded=True)
+        server = create_server(host, port, app)
     except (OSError, SystemExit):  # Werkzeug exits the process itself when bind fails
         raise unavailable from None
     bound = int(server.server_port)

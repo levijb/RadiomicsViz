@@ -206,8 +206,8 @@ function bindWorkspacePanes(viewer, enabled) {
     if (!delta) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    const raw = viewer.screenXY2TextureFrac(...pos, viewer.screenSlices.indexOf(tile));
-    const anchor = viewer.frac2mm(insideVolume(raw) ? raw : viewer.scene.crosshairPos, 0, true);
+    const pointed = positionInVolume(viewer.screenXY2TextureFrac(...pos, viewer.screenSlices.indexOf(tile)));
+    const anchor = viewer.frac2mm(pointed || viewer.scene.crosshairPos, 0, true);
     const camera = localZoom.get(tile.axCorSag) || viewer.scene.pan2Dxyzmm;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
     const step = Math.min(250, Math.max(-250, unit * delta));

@@ -157,7 +157,7 @@ def failed_background(page):
         title(page, 1)
         volume_count(page, 0)
         expect(page.locator("#readout")).to_be_empty()
-        expect(page.locator("#layer-warnings")).to_contain_text("Viewer: ")
+        expect(page.locator("#layer-warnings")).to_have_text("image FLAIR cannot be shown: unreadable")
     shown(page, "region mask", MEAN)
 
 
@@ -202,7 +202,7 @@ def centroid_waits(page):
     page.route(f"**/api/region/{rid}", lambda route: route.fulfill(json={**route.fetch().json(), "feature_maps": {}}))
     row(page, 2).click()
     title(page, 2)
-    expect(page.locator("#layer-warnings")).to_contain_text("Viewer: ")
+    expect(page.locator("#layer-warnings")).to_have_text("image FLAIR cannot be shown: unreadable")
     settled(page)
     volume_count(page, 0)
     expect(centroid).to_be_disabled()
@@ -250,7 +250,7 @@ def late_region_list(page):
         expect(items).to_have_text(names(KEYS[2:]))
     released(page)
     expect(items).to_have_text(names(KEYS[2:]))
-    expect(page.locator("#region-count")).to_have_text("1 regions match")
+    expect(page.locator("#region-count")).to_have_text("1 region matches")
 
     page.route("**/api/regions?*", lambda route: route.fulfill(status=500, json={"message": "Synthetic list failure"}))
     subject.select_option("")
@@ -299,9 +299,10 @@ def failed_region(page, manifest):
     try:
         page.get_by_role("button", name="Rescan").click()
         notice = page.locator("#region-empty")
-        expect(notice).to_have_text("Could not load: unknown region")
+        expect(notice).to_have_text("Could not load: the region is no longer in the manifest")
         expect(notice).to_be_visible()
         expect(page.locator("#region-view")).to_be_hidden()
+        expect(row(page, 0)).to_contain_text(names(KEYS)[1])  # The new list arrives after the notice.
         row(page, 1).click()
         title(page, 2)
         expect(notice).to_be_hidden()

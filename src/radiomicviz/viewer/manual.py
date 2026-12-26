@@ -4,10 +4,20 @@ from __future__ import annotations
 
 import secrets
 import threading
+from contextlib import contextmanager
 
 from ._frames import FrameStore
 from ._volumes import VolumeError, VolumeStore, is_nifti
 from .inputs import _file_layers, _inspect_source, check_space, spatial_grid
+
+
+@contextmanager
+def _named(layer):
+    """Say which file an error is about."""
+    try:
+        yield
+    except VolumeError as error:
+        raise VolumeError(error.code, f"{layer.title}: {error}") from error
 
 
 class ManualFiles:
@@ -49,19 +59,19 @@ class ManualFiles:
         return titles
 
     def validate(self, layer, background=None):
-        grid, revision = _inspect_source(layer.path)
-        if background is not None and not grid.series:
-            check_space(spatial_grid(background.path), grid)
-        labels = layer.kind == "labels"
-        if grid.series:
-            def validate_revision():
+        if background is not None:
+            with _named(background):
+                base = spatial_grid(background.path)
+        with _named(layer):
+            grid, revision = _inspect_source(layer.path)
+            if grid.series:
+                self.frames.check(layer.path, grid.series, layer.kind)
                 if _inspect_source(layer.path)[1] != revision:
                     raise VolumeError("changed", "File geometry changed. Choose the file again.")
-
-            self.frames.response(layer.path, layer.id, grid.series, 0,
-                                 discrete=labels, validate=validate_revision).close()
-        else:
-            self.volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=labels)
+            else:
+                if background is not None:
+                    check_space(base, grid)
+                self.volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels")
 
     def add(self, kind, paths, *, background=None):
         resolved = (path.resolve(strict=True) for path in paths)
@@ -146,7 +156,13 @@ class ManualFiles:
         )}
         selected = [by_path.get(path) or new[path] for path in paths]
         if validate:
-            for layer in selected:
-                validate(layer)
+            try:
+                for layer in selected:
+                    validate(layer)
+            except VolumeError as error:
+                if len(selected) == 1:
+                    raise
+                reason = str(error).removesuffix(".")
+                raise VolumeError(error.code, f"{reason}. None of the {len(selected)} files was added.") from error
         self.layers = {**self.layers, **{layer.id: layer for layer in new.values()}}
         return selected
