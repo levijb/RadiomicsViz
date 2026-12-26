@@ -165,7 +165,7 @@ def manual(page, base, alternate, long_mask, map_name):
     expect(panel.locator("details")).to_have_attribute("open", "")
     panel.get_by_text("Spatial geometry information").click()
     # The folder chooser and displayed map summary add rows to the loaded panel.
-    page.set_viewport_size({"width": 1200, "height": 1650})
+    page.set_viewport_size({"width": 1200, "height": 2200})
     fits = assert_width(page, NARROW)
     assert fits["scrollWidth"] == fits["clientWidth"] and fits["scrollHeight"] == fits["clientHeight"], fits
     assert fits["width"] - fits["clientWidth"] == 1, fits

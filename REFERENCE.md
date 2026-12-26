@@ -1,7 +1,8 @@
 # RadiomicsViz viewer reference
 
 [Start the viewer](#start-the-viewer) · [Masks and labels](#masks-and-labels) ·
-[Quantitative maps](#quantitative-maps) · [Alignment checks](#alignment-checks) ·
+[Quantitative maps](#quantitative-maps) · [Contrast, threshold and color bar](#contrast-threshold-and-color-bar) ·
+[Alignment checks](#alignment-checks) ·
 [Moving around](#moving-around) · [Results bundles](#results-bundles) ·
 [Published MRI datasets](#published-mri-datasets) · [4D frames](#4d-frames) ·
 [Regions manifest](#regions-manifest) · [Privacy and remote access](#privacy-and-remote-access) ·
@@ -62,6 +63,45 @@ file to display it immediately or add a folder to list its top-level NIfTI and
 NRRD maps. Browsing another folder leaves the current map in place. The
 **Displayed** line names its folder and feature. Choose a feature to load and
 display it. Maps have 12 gradient choices and use Viridis by default.
+
+## Contrast, threshold and color bar
+
+The Multi viewer has **Contrast** controls for the background and for each
+quantitative map. **Low** and **High** are the values that get the first and the
+last color. Drag the two handles or type the numbers.
+
+| Button | Range |
+| --- | --- |
+| **Auto** | The range that the viewer measures: the 2nd to 98th percentile of the values, and for a map from its lowest value. For a sequence it is the range that all frames share |
+| **Full** | From the lowest to the highest value |
+| **Reset** | The range the layer opened with. That is the range saved in the file (`cal_min` and `cal_max`) if it has one, and the Auto range if not |
+
+The right mouse button and a double-click set the same range for the background
+(see [Moving around](#moving-around)). A map's **Lock** keeps its range for the
+maps you choose next, so that one color means one value in all of them.
+
+Contrast never hides a value. A map's values below Low get its first color. To
+leave values out, switch on **Threshold** and choose a number from zero up.
+
+| Choice | Effect |
+| --- | --- |
+| **Hide** | Values at or below the threshold are not painted |
+| **Fade** | Values below the threshold fade towards zero. The opacity is (value ÷ threshold)². Zero and the values below it are not painted |
+| **Own colors for negatives** | Values below zero are painted too, in a second gradient on the same scale mirrored. Hide and Fade then apply to their distance from zero |
+
+For a map that is zero outside the region, a threshold of 0 shows the scan
+around it again. The colors of the remaining values don't change with the
+threshold.
+
+**Color bar**, under View mode, shows which color means which value: for the map
+on display, or for the background if there is none. A marker shows the value at
+the crosshair. Checks mark the values that are not painted. The bar has a strip
+of its own beside the image, and windows up to 650 px wide leave it out.
+
+These settings change only how values are painted. Readouts show the stored
+values, and every range that the viewer measures is viewer-derived. The manual
+workspace keeps the settings with the background for as long as the tab is open,
+and the results workspace until the page is reloaded.
 
 ## Alignment checks
 
@@ -161,9 +201,10 @@ same order after session confirmation.
 All frames of a layer share one display range, so a color means the same value in
 every frame. If the file has no saved range, the viewer measures one, using a
 sample of the voxels in a large file. The Frame slider's tooltip shows that range
-and labels it viewer-derived. To set the range yourself, save it in the NIfTI
-header (`cal_min` and `cal_max`). If a map has values below `cal_min`, its range
-starts at the lowest one, so that no value is hidden.
+and labels it viewer-derived. To set the range yourself, use the
+[Contrast controls](#contrast-threshold-and-color-bar), which keep it from frame
+to frame, or save it in the NIfTI header (`cal_min` and `cal_max`). If a map has
+values below `cal_min`, its range starts at the lowest one, so that no value is hidden.
 
 ### Frame limits
 

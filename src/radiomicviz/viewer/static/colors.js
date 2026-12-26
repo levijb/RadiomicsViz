@@ -256,7 +256,8 @@ function applyColor(item, config, value) {
   const volume = item.volume;
   const info = item.classification;
   if (!info) {
-    if (volume.colormap !== value) setGradient(volume, value);
+    // The caller paints it: the gradient is one part of the layer's tone (display.js).
+    item.gradient = value;
     return null;
   }
   const colors = info.overflow ? [option.colors[0]] : info.ordered.map((id, rank) => labelColor(info, option, id, rank));

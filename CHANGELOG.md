@@ -4,6 +4,15 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 
 ## 0.4.0.dev6 (unreleased) — viewer-only repository
 
+- Added contrast controls to the Multi viewer. The background and each
+  quantitative map have Low and High values as handles and numbers, with Auto,
+  Full and Reset. A map's Lock keeps its range for the maps chosen next. The
+  right mouse button and a double-click change the same range.
+- Added a threshold for quantitative maps. Values at or below it can be hidden,
+  or fade towards zero, and negative values can have a gradient of their own.
+  Contrast alone never hides a value.
+- Added a color bar beside the image, for the map on display or the background,
+  with a marker at the crosshair's value.
 - Licensed RadiomicsViz under Apache 2.0. The package carries the license texts,
   including those of the bundled NiiVue code, and its metadata names them all.
 - Moved the scientific producer, environments and extraction tests to the

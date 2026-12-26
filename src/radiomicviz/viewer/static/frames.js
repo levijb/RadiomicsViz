@@ -76,6 +76,7 @@ function keepFiniteMapMinimumVisible(volume) {
   const minimum = Math.min(volume.global_min, volume.cal_min);
   const lower = Math.fround(minimum - Math.max(1, Math.abs(minimum)) * 1e-6);
   if (Number.isFinite(lower) && lower < minimum) setDisplayRange(volume, lower, volume.cal_max);
+  return minimum;
 }
 
 function createFrameNavigation(nv, onFrame, worldFor3D = false) {
@@ -274,15 +275,24 @@ function createFrameRenderer(nv, displayed, readout,
             colorbarVisible: false, ignoreZeroVoxels: discrete});
           measureRange(volume, role !== "image", discrete);
           if (layer.sequence && !layer.saved_range && !discrete) volume.rangeSharedBy = layer.title || layer.name;
+          // What the contrast controls start from. "full" is measured when they need it.
+          let ranges = null;
           if (discrete) {
             setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
-          } else if (role === "map") {
-            keepFiniteMapMinimumVisible(volume);
+          } else {
+            const {cal_min, cal_max} = volume.hdr;
+            ranges = {opened: [volume.cal_min, volume.cal_max],
+              saved: Number.isFinite(cal_min) && Number.isFinite(cal_max) && cal_min < cal_max};
+            if (role === "map") {
+              ranges.opened[0] = keepFiniteMapMinimumVisible(volume);
+              ranges.full = [volume.global_min, volume.global_max];
+            }
           }
           const classification = layer.categorical || (layer.role && discrete)
             ? prepareCategorical(volume, layer.sequence) : null;
           return {key, volume, name: layer.title || layer.name, filename: layer.filename,
-            kind: role, id: layer.id, space: layer.space, classification};
+            kind: role, id: layer.id, space: layer.space, classification,
+            gradient: colors[role], ranges, sequence: Boolean(layer.sequence)};
         },
         commit(layers, savedWorld = null, scope = "") {
           if (ticket !== generation) return false;

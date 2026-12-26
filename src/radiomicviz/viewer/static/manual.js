@@ -6,7 +6,7 @@
   const background = get("manual-background"), map = get("manual-map"), masks = get("manual-masks");
   const collection = get("manual-map-collection");
   const maskOptions = get("manual-mask-options"), maskFiles = get("manual-mask-files");
-  const panels = get("manual-layers");
+  const panels = get("manual-layers"), scanHost = get("manual-scan");
   const inputs = ["r", "a", "s"].map(axis => get("world-" + axis));
   const readout = createWorkspaceReadout((_, id) => visible.get(id)?.visible !== false);
   const nv = createNiivue({
@@ -34,6 +34,15 @@
   // The map being loaded. Mask, frame and other changes made meanwhile must keep it.
   let pendingMap = null;
   const layerPanels = new Map();
+  let colorBar, scan;
+  // A locked range goes with the background, like its other choices.
+  const mapLock = {
+    get: () => selection.lock || null,
+    set(range) {
+      if (range) selection.lock = range;
+      else delete selection.lock;
+    },
+  };
 
   async function request(url, options) {
     const response = await viewerFetch(url, options);
@@ -191,6 +200,39 @@
     });
   }
 
+  function toneChanged({drag, save: store}) {
+    if (drag) return redrawStyles.beginDrag(drag);
+    redrawStyles.schedule();
+    showColorBar();
+    if (store) save();
+  }
+
+  function showColorBar() {
+    // The map on display, or else the scan.
+    const map = displayedMap && styleFor(displayedMap.id).visible && layerPanels.get(displayedMap.id)?.tone;
+    const [item, tone] = map?.look ? [displayedMap, map] : [scan.item, scan.tone];
+    colorBar.show(tone.look ? {id: item.volume.id, volume: item.volume, name: item.name, look: tone.look} : null);
+  }
+
+  function createScanPanel() {
+    // The background's own panel. An overlay that is inspected on its own takes its place.
+    const node = document.createElement("fieldset");
+    const title = document.createElement("legend");
+    const tone = createToneControls({nv, changed: toneChanged});
+    node.append(title, tone.node);
+    const panel = {
+      tone, item: null,
+      show(base, item) {
+        panel.item = item;
+        if (item) title.textContent = base.title;
+        const shown = Boolean(item) && tone.show(item, styleFor(base.id), base.title);
+        if (!shown) tone.hide();
+        arrange(scanHost, shown ? [node] : []);
+      },
+    };
+    return panel;
+  }
+
   function createPanel(id) {
     // One panel per layer, kept for as long as the layer is listed.
     const style = styleFor(id);
@@ -232,11 +274,15 @@
     opacity.append(document.createTextNode("Opacity"), opacityRow);
     const color = document.createElement("div"), legend = document.createElement("div");
     legend.className = "label-legend";
-    controls.append(visibility, opacity, color, legend);
+    const tone = createToneControls({nv, changed: toneChanged, lock: mapLock});
+    controls.append(visibility, opacity, color, legend, tone.node);
 
     function apply(value) {
       const rgb = applyColor(item, config, value);
-      if (rgb) labelLegend(legend, item, rgb);
+      if (rgb) {
+        labelLegend(legend, item, rgb);
+        tone.hide();
+      } else tone.show(item, style, layer.title);
     }
     function applyOpacity() {
       item.volume.opacity = style.visible ? style.opacity : 0;
@@ -250,6 +296,7 @@
       style.visible = check.checked;
       updateOpacity(true);
       describeDisplayedMap();
+      showColorBar();
       save();
     });
     range.addEventListener("pointerdown", redrawStyles.beginDrag);
@@ -293,16 +340,17 @@
             apply(value);
             save();
             nv.updateGLVolume();
+            showColorBar();
           });
         }
         apply(selected);
         applyOpacity();
         rows.push(controls);
-      }
+      } else tone.hide();
       arrange(node, rows);
       if (confirmed) inspect.focus({preventScroll: true});
     }
-    return {node, show};
+    return {node, show, tone};
   }
 
   function showPanels(rows) {
@@ -407,6 +455,8 @@
       displayedMap = drawn.find(layer => layer.kind === "map");
       listMaps();
       showPanels(rows);
+      scan.show(base, independent ? null : drawn[0]);
+      showColorBar();
       positionNotice = "";
       if (render.commit(drawn, world)) {
         shownSolo = independent?.id ?? null;
@@ -451,6 +501,13 @@
       initialZoom: prefs.zoom ?? 1,
       onZoom: scale => { prefs.zoom = scale; save(); },
     });
+    colorBar = createColorBar(nv);
+    scan = createScanPanel();
+    // The right mouse button and a double-click set the first layer's contrast.
+    nv.onIntensityChange = volume => {
+      const tones = [scan.tone, ...Array.from(layerPanels.values(), panel => panel.tone)];
+      tones.find(tone => tone.volume === volume)?.adopt(volume.cal_min, volume.cal_max);
+    };
     nv.onLocationChange = location => {
       if (!nv.volumes.length) return;
       const world = Array.from(location.mm).slice(0, 3);
@@ -459,6 +516,7 @@
         save();
       }
       readout.show(location);
+      colorBar.locate(location);
     };
     background.addEventListener("change", () => {
       const choice = background.value;
@@ -511,6 +569,7 @@
       displayedMap = undefined;
       describeDisplayedMap();
       readout.clear();
+      colorBar.show(null);
       setViewerLoading(false);
     });
     listing();

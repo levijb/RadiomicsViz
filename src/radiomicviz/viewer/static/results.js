@@ -22,6 +22,9 @@
       output: fieldset.querySelector("output"),
     },
   ]));
+  // Each layer's contrast and threshold, for as long as the page is open.
+  const tones = new Map();
+  let lockedRange = null, colorBar;
   let displayed = new Map(), lastView, setPaneReference, positionNotice = "";
   // "listing": the page is waiting for a file list that it will show. "roiOff": the user chose None.
   let listing = false, roiOff = false;
@@ -40,6 +43,25 @@
   const nav = createFrameNavigation(nv, () => renderVolumes(), true);
   const redrawStyles = scheduleLayerRedraw(nv);
 
+  function toneChanged({drag}) {
+    if (drag) return redrawStyles.beginDrag(drag);
+    redrawStyles.schedule();
+    showColorBar();
+  }
+  for (const [key, style] of styles) {
+    style.tone = createToneControls({nv, changed: toneChanged, lock: key === "overlay"
+      ? {get: () => lockedRange, set: range => { lockedRange = range; }} : null});
+    style.fieldset.querySelector("[data-tone]").append(style.tone.node);
+  }
+
+  function showColorBar() {
+    // The overlay if it is a map on display, or else the background.
+    const key = ["overlay", "image"].find(key => styles.get(key).tone.look && styles.get(key).visible.checked);
+    const item = key && displayed.get(key);
+    colorBar?.show(item ? {id: item.volume.id, volume: item.volume, name: item.name, look: styles.get(key).tone.look}
+      : null);
+  }
+
   function applyOpacity(style, item) {
     style.output.value = Number(style.opacity.value).toFixed(2);
     const opacity = style.visible.checked ? Number(style.opacity.value) : 0;
@@ -52,6 +74,7 @@
     if (!item) {
       style.item = null;
       style.color.replaceChildren();
+      style.tone.hide();
       return;
     }
     // Keep hidden volumes on the same physical grid and frame as visible volumes.
@@ -59,7 +82,14 @@
     const selected = config.choices.some(choice => choice.id === style.selected) ? style.selected : config.fallback;
     const apply = value => {
       const color = applyColor(item, config, value);
-      if (key === "overlay" && color) labelLegend(get("results-legend"), item, color, item.recorded);
+      if (!color) {
+        const id = region.id + "/" + item.id;
+        if (!tones.has(id)) tones.set(id, {});
+        style.tone.show(item, tones.get(id), item.name);
+        return;
+      }
+      style.tone.hide();
+      if (key === "overlay") labelLegend(get("results-legend"), item, color, item.recorded);
     };
     if (style.item !== item) {
       style.item = item;
@@ -67,6 +97,7 @@
         style.selected = value;
         apply(value);
         nv.updateGLVolume();
+        showColorBar();
       });
     }
     apply(selected);
@@ -161,6 +192,7 @@
     picker.setLayer(null);
     clearReport();
     readout.clear();
+    colorBar?.show(null);
     setViewerLoading(false);
   });
 
@@ -185,6 +217,7 @@
     displayed = active;
     get("results-legend").textContent = "";
     for (const key of styles.keys()) applyLayerStyle(key, displayed.get(key));
+    showColorBar();
     render.commit(drawn, world, JSON.stringify(region?.key.slice(0, 2)));
   }
 
@@ -399,10 +432,12 @@
     if (event.target.matches("[data-opacity]")) redrawStyles.beginDrag(event);
   });
   layerStyles.addEventListener("input", event => {
+    if (!event.target.matches("[data-visible], [data-opacity]")) return;
     const key = event.target.closest("[data-results-layer]")?.dataset.resultsLayer;
     if (key && displayed.has(key)) {
       applyOpacity(styles.get(key), displayed.get(key));
       redrawStyles.schedule(event.target.matches("[data-visible]"));
+      showColorBar();
     }
   });
   get("reconnect-submit").addEventListener("click", async (event) => {
@@ -442,7 +477,16 @@
   try {
     await nv.attachToCanvas(canvas);
     setPaneReference = bindWorkspaceControls(nv);
-    nv.onLocationChange = readout.show;
+    colorBar = createColorBar(nv);
+    nv.onLocationChange = location => {
+      readout.show(location);
+      colorBar.locate(location);
+    };
+    // The right mouse button and a double-click set the first layer's contrast.
+    nv.onIntensityChange = volume => {
+      const style = Array.from(styles.values()).find(style => style.tone.volume === volume);
+      style?.tone.adopt(volume.cal_min, volume.cal_max);
+    };
     await update("initial");
   } catch (error) {
     setViewerNotice(message, error.message, "error");

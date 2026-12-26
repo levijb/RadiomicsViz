@@ -3,6 +3,7 @@
 import base64
 import json
 import math
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -19,6 +20,11 @@ from open_viewer import PICKER_DRIVER
 from results_workspace import lit_pixel_fraction, phantom
 from zone_click import assert_selected, setup
 from zone_fixtures import RAS_DIRECTION, fingerprint
+
+
+def opacity_slider(panel):
+    """A map's panel has sliders for its contrast and threshold too."""
+    return panel.get_by_role("slider", name=re.compile(" opacity$"))
 
 
 def settle(page):
@@ -102,7 +108,7 @@ def drag_opacity(page, control, *, render_3d):
 def map_over_mask(page, roles, points, values):
     roi, labels, quantitative = roles
     for panel in roles:
-        panel.locator('input[type="range"]').fill("1")
+        opacity_slider(panel).fill("1")
     readout = page.locator("#readout")
     for point, value in zip(points, values):
         goto(page, point)
@@ -114,12 +120,12 @@ def map_over_mask(page, roles, points, values):
             expect(readout).to_contain_text(f"Voxel value: {value}")
     settle(page)
     combined = sample(page, points)
-    quantitative.get_by_role("checkbox").uncheck()
+    quantitative.get_by_role("checkbox", name="Show layer").uncheck()
     settle(page)
     mask_pixels = sample(page, points)
-    quantitative.get_by_role("checkbox").check()
+    quantitative.get_by_role("checkbox", name="Show layer").check()
     for layer in (roi, labels):
-        layer.get_by_role("checkbox").uncheck()
+        layer.get_by_role("checkbox", name="Show layer").uncheck()
     settle(page)
     map_pixels = sample(page, points)
     for index, value in enumerate(values):
@@ -128,7 +134,7 @@ def map_over_mask(page, roles, points, values):
         else:
             assert combined[index] == map_pixels[index] != mask_pixels[index], (value, combined, mask_pixels, map_pixels)
     for layer in (roi, labels):
-        layer.get_by_role("checkbox").check()
+        layer.get_by_role("checkbox", name="Show layer").check()
     settle(page)
     return combined
 
@@ -162,7 +168,7 @@ def manual(browser, work, python):
             pick(page, "Add file…")
             panels = [displayed(page, name) for name in roles]
             goto(page, (5, 5, 0))
-            profile(page, panels[-1].get_by_role("slider"), "Manual")
+            profile(page, opacity_slider(panels[-1]), "Manual")
             original = map_over_mask(page, panels, points, values)
             goto(page, (5, 5, 0))
             snapshot(page, "opaque-map-with-two-masks")
@@ -195,15 +201,15 @@ def manual(browser, work, python):
             panels[-1].get_by_role("button", name="Inferno", exact=True).click()
             recolored = map_over_mask(page, panels, points, values)
             assert recolored[0] != original[0]
-            panels[-1].get_by_role("slider").fill("0.5")
+            opacity_slider(panels[-1]).fill("0.5")
             expect(panels[-1].locator("output")).to_have_text("0.50")
             settle(page)
             blended, = sample(page, points[:1])
-            panels[-1].get_by_role("checkbox").uncheck()
+            panels[-1].get_by_role("checkbox", name="Show layer").uncheck()
             settle(page)
             mask_only, = sample(page, points[:1])
             assert blended not in (mask_only, recolored[0])
-            panels[-1].get_by_role("checkbox").check()
+            panels[-1].get_by_role("checkbox", name="Show layer").check()
             settle(page)
             assert sample(page, points[:1]) == [blended]
             goto(page, (5, 5, 0))
@@ -218,7 +224,7 @@ def manual(browser, work, python):
             for width, height in ((1800, 820), (1200, 900)):
                 page.set_viewport_size({"width": width, "height": height})
                 settle(page)
-                drag_opacity(page, panels[-1].get_by_role("slider"), render_3d=width == 1200)
+                drag_opacity(page, opacity_slider(panels[-1]), render_3d=width == 1200)
 
 
 def tile_state(page):
@@ -410,7 +416,7 @@ def indexed(browser, work, exe):
             page.get_by_role("button", name="qc", exact=True).click()
             expect(page.locator("#results-report")).to_contain_text("Synthetic indexed QC record")
             snapshot(page, f"results-multi-{width}")
-            drag_opacity(page, page.locator("[data-results-layer=overlay]").get_by_role("slider"),
+            drag_opacity(page, opacity_slider(page.locator("[data-results-layer=overlay]")),
                          render_3d=width == 1200)
 
         goto(page, target)
@@ -425,16 +431,16 @@ def indexed(browser, work, exe):
         expect(page.locator("#readout")).to_contain_text("Cropped feature  |  Voxel value: 41.25")
         overlay = page.locator("[data-results-layer=overlay]")
         roi = page.locator("[data-results-layer=roi]")
-        profile(page, overlay.get_by_role("slider"), "Indexed results")
+        profile(page, opacity_slider(overlay), "Indexed results")
         roi.get_by_role("slider").fill("1")
         goto(page, target)
         both = sample(page, [target])[0]
-        roi.get_by_role("checkbox").uncheck()
+        roi.locator("[data-visible]").uncheck()
         settle(page)
         expect(page.locator("#readout")).not_to_contain_text("ROI  |  Label")
         assert sample(page, [target])[0] == both
-        roi.get_by_role("checkbox").check()
-        overlay.get_by_role("checkbox").uncheck()
+        roi.locator("[data-visible]").check()
+        overlay.locator("[data-visible]").uncheck()
         settle(page)
         expect(page.locator("#readout")).not_to_contain_text("Cropped feature")
         assert sample(page, [target])[0] != both

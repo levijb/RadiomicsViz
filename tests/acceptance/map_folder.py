@@ -118,7 +118,7 @@ def check(python):
                 assert "header Map " not in trace.read_text(encoding="utf-8")
                 assert "voxels Map " not in trace.read_text(encoding="utf-8")
                 maps.select_option(label=feature)
-                displayed(page, feature).get_by_role("slider").fill("1")
+                displayed(page, feature).get_by_role("slider", name=feature + " opacity", exact=True).fill("1")
                 expect(status).not_to_contain_text("Select a map to display it")
                 expect(status).to_contain_text("Skipped")
                 expect(status).to_have_attribute("data-severity", "warning")
