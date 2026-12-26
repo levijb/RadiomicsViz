@@ -292,14 +292,16 @@ function createFrameRenderer(nv, displayed, readout,
             ? prepareCategorical(volume, layer.sequence) : null;
           return {key, volume, name: layer.title || layer.name, filename: layer.filename,
             kind: role, id: layer.id, space: layer.space, classification,
-            gradient: colors[role], ranges, sequence: Boolean(layer.sequence)};
+            gradient: colors[role], ranges, sequence: Boolean(layer.sequence), overlay: Boolean(background)};
         },
         commit(layers, savedWorld = null, scope = "") {
           if (ticket !== generation) return false;
           const volume = layers[0]?.volume;
           const [previous] = active.values();
-          if (volume && previous?.id === layers[0].id && previous.volume !== volume && !layers[0].classification) {
+          if (volume && previous?.id === layers[0].id && previous.volume !== volume && !layers[0].classification
+              && !layers[0].toned) {
             // A new frame of the same layer keeps the contrast that the right mouse button set.
+            // A page with contrast controls has set it already (applyTone in display.js).
             const {cal_min, cal_max, robust_min, robust_max} = previous.volume;
             if (cal_min !== robust_min || cal_max !== robust_max) Object.assign(volume, {cal_min, cal_max});
           }

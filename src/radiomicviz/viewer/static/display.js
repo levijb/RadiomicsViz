@@ -68,6 +68,25 @@ function negativeGradient(gradient) {
   return gradient === "cool" || gradient === "blue" ? "warm" : "cool";
 }
 
+function capFadeOpacity(nv) {
+  // NiiVue fades a value below the threshold by (value / threshold)², but it multiplies the opacity of every value
+  // above the threshold by that factor too, which is more than 1. Compile its three scalar shaders with the factor
+  // capped, so that a faded map keeps the opacity it was given.
+  const gl = nv.gl;
+  const uncapped = "FragColor.a *= pow(f / cal_min, 2.0);";
+  for (const name of ["orientShaderU", "orientShaderI", "orientShaderF"]) {
+    const shader = nv[name];
+    const [vertex, fragment] = [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].map(type => gl.getShaderSource(
+      gl.getAttachedShaders(shader.program).find(part => gl.getShaderParameter(part, gl.SHADER_TYPE) === type)));
+    if (!fragment.includes(uncapped)) {
+      console.warn("NiiVue's fade has changed: check capFadeOpacity.");
+      continue;
+    }
+    nv[name] = new shader.constructor(gl, vertex,
+      fragment.replace(uncapped, "FragColor.a *= min(1.0, pow(f / cal_min, 2.0));"));
+  }
+}
+
 function toneLook(nv, item, tone = {}) {
   // What the tone means for this layer, in the terms that toneColor and applyTone share.
   const [low, high] = tone.range || item.ranges.opened;
@@ -77,26 +96,28 @@ function toneLook(nv, item, tone = {}) {
   const negative = Boolean(threshold && tone.negative);
   return {
     low, high, threshold, negative, map,
+    // Values below zero are colored by their distance from zero: on the same range, or on its mirror image
+    // if the range itself lies below zero.
+    mirror: high > 0 ? [low, high] : [-high, -low],
     colors: nv.colormap(item.gradient),
     negativeColors: negative ? nv.colormap(negativeGradient(item.gradient)) : null,
   };
 }
 
-function rampColor(colors, position) {
+function rampColor(colors, low, high, value) {
   // NiiVue keeps a gradient's first two colors for values that it does not paint.
-  const at = Math.max(2, Math.round(255 * Math.min(1, Math.max(0, position)))) * 4;
-  return [colors[at], colors[at + 1], colors[at + 2]];
+  const at = Math.max(2, Math.round(255 * Math.min(1, Math.max(0, (value - low) / (high - low))))) * 4;
+  return [colors[at], colors[at + 1], colors[at + 2], colors[at + 3]];
 }
 
 function toneColor(look, value) {
   // The color and opacity (0 to 1) that a value is painted with, or null if it is not painted.
   if (!Number.isFinite(value)) return null;
   const {low, high, threshold} = look;
-  const span = high - low;
   if (!threshold) {
     // A scan's values at or below the range get the gradient's very first color.
     if (!look.map && value <= low) return [look.colors[0], look.colors[1], look.colors[2], 1];
-    return [...rampColor(look.colors, (value - low) / span), 1];
+    return [...rampColor(look.colors, low, high, value).slice(0, 3), 1];
   }
   const size = Math.abs(value);
   if (value <= 0 && !(look.negative && value < 0)) return null;
@@ -104,20 +125,37 @@ function toneColor(look, value) {
   if (threshold.fade) {
     if (size < threshold.value) opacity = (size / threshold.value) ** 2;
   } else if (size <= threshold.value) return null;
-  return [...rampColor(value > 0 ? look.colors : look.negativeColors, (size - low) / span), opacity];
+  const color = value > 0 ? rampColor(look.colors, low, high, value)
+    : rampColor(look.negativeColors, ...look.mirror, size);
+  return [...color.slice(0, 3), opacity];
 }
 
-function toneTable(colors, from, to, low, high) {
-  // A gradient for NiiVue whose 256 colors cover the values from..to, where the layer's own gradient
-  // covers low..high. The first color is for what is not painted.
+function toneTable(colors, from, to, low, high, shade = () => 1) {
+  // A gradient for NiiVue whose 256 colors cover the values from..to, where the layer's own gradient covers
+  // low..high. NiiVue keeps the first color for what it does not paint, and gives the last one to every value
+  // from `to` on. `shade` darkens a value's color.
   const table = {R: [], G: [], B: [], A: [], I: []};
   for (let index = 0; index < 256; index++) {
-    const value = from + (index + 0.5) / 256 * (to - from);
-    const at = Math.max(2, Math.round(255 * Math.min(1, Math.max(0, (value - low) / (high - low))))) * 4;
-    table.R.push(colors[at]);
-    table.G.push(colors[at + 1]);
-    table.B.push(colors[at + 2]);
-    table.A.push(index ? Math.max(1, colors[at + 3]) : 0);
+    const value = index === 255 ? to : from + (index + 0.5) / 256 * (to - from);
+    const [red, green, blue, alpha] = rampColor(colors, low, high, value);
+    const dark = Math.min(1, Math.max(0, shade(value)));
+    table.R.push(red * dark);
+    table.G.push(green * dark);
+    table.B.push(blue * dark);
+    table.A.push(index ? Math.max(1, alpha) : 0);
+    table.I.push(index);
+  }
+  return table;
+}
+
+function belowTable(colors, emptyEnd) {
+  // A gradient of one color, for the values below a map's range. `emptyEnd` leaves its last color unpainted.
+  const table = {R: [], G: [], B: [], A: [], I: []};
+  for (let index = 0; index < 256; index++) {
+    table.R.push(colors[8]);
+    table.G.push(colors[9]);
+    table.B.push(colors[10]);
+    table.A.push(emptyEnd && index === 255 ? 0 : 255);
     table.I.push(index);
   }
   return table;
@@ -125,41 +163,66 @@ function toneTable(colors, from, to, low, high) {
 
 function applyTone(nv, item, tone) {
   // Set NiiVue's display fields for the layer. The caller redraws.
+  //
+  // NiiVue paints the values above cal_min with a gradient that ends at cal_max. It can paint the values below
+  // a second limit with a second gradient, which it means for negative values. A map needs more: values below
+  // its range keep the first color, and a threshold must not move the colors. So the viewer hands NiiVue
+  // gradients of its own that it resamples for the layer.
   const volume = item.volume, look = toneLook(nv, item, tone);
   const {low, high, threshold} = look;
-  let gradient = item.gradient, negative = "", type = 0, start = low, end = high, table = null;
+  let gradient = item.gradient, second = "", type = 0, start = low, end = high, below = null;
   if (look.map) {
     const own = "rvz-tone-" + item.id;
-    if (!threshold) {
-      // Every finite value is painted. Those below the range get its first color.
-      const lowest = Math.min(fullRange(item)[0], low);
-      start = justBelow(lowest);
-      end = Math.max(high, justAbove(start));
-      if (low > lowest) table = [start, end];
-    } else {
-      // NiiVue fades between zero and the threshold, and counts the colors from zero when it does.
-      type = threshold.fade ? 1 : 0;
-      start = threshold.value;
-      end = Math.max(high, justAbove(start));
-      table = [threshold.fade ? 0 : start, end];
-    }
-    if (table) {
+    const lowest = fullRange(item)[0];
+    const cut = threshold?.value;
+    const table = (from, shade) => {
       gradient = own;
-      nv.addColormap(own, toneTable(look.colors, ...table, low, high));
+      nv.addColormap(own, toneTable(look.colors, from, end, low, high, shade));
+    };
+    const firstColorBelow = emptyEnd => {
+      second = own + "-below";
+      nv.addColormap(second, belowTable(look.colors, emptyEnd));
+    };
+    if (!threshold) {
+      // Every finite value is painted. Those below the range get its first color, through the second gradient.
+      start = justBelow(low);
+      if (low > lowest) {
+        firstColorBelow(false);
+        below = [start - 1, start];
+      }
+    } else if (!threshold.fade && !look.negative && cut < low) {
+      // The range keeps the whole gradient. The second one paints the values between the threshold and the
+      // range in the first color. Its last color is empty, and it is placed so that the threshold is the
+      // highest value to get it.
+      start = justBelow(low);
+      firstColorBelow(true);
+      below = [(512 * cut - start) / 511, start];
+    } else {
+      // The gradient starts at the threshold, or at zero for a fade. An overlay fades through its opacity,
+      // which NiiVue does between zero and cal_min when asked. The first layer has nothing behind it but
+      // black, and NiiVue ignores its opacity, so its colors darken instead.
+      const fading = threshold.fade && cut > 0;
+      const shade = fading && !item.overlay ? value => (value / cut) ** 2 : undefined;
+      type = fading && item.overlay ? 1 : 0;
+      start = fading && !item.overlay ? 0 : cut;
+      end = Math.max(high, justAbove(cut));
+      table(fading ? 0 : cut, shade);
       if (look.negative) {
-        // NiiVue reads this one by distance from zero.
-        negative = own + "-negative";
-        nv.addColormap(negative, toneTable(look.negativeColors, ...table, low, high));
+        const far = Math.max(look.mirror[1], justAbove(cut));
+        second = own + "-negative";
+        nv.addColormap(second, toneTable(look.negativeColors, fading ? 0 : cut, far, ...look.mirror, shade));
+        below = [-far, -start];
       }
     }
   }
   if (volume.colormap !== gradient) setGradient(volume, gradient);
-  volume.colormapNegative = negative;
+  volume.colormapNegative = second;
   volume.colormapType = type;
   volume.cal_min = start;
   volume.cal_max = end;
-  volume.cal_minNeg = negative ? -end : NaN;
-  volume.cal_maxNeg = negative ? -start : NaN;
+  [volume.cal_minNeg, volume.cal_maxNeg] = below || [NaN, NaN];
+  // The page keeps this layer's contrast from frame to frame.
+  item.toned = true;
   return look;
 }
 
@@ -168,6 +231,11 @@ function formatTone(value, span) {
   if (!Number.isFinite(value)) return "";
   const decimals = span > 0 ? Math.min(12, Math.max(0, 3 - Math.floor(Math.log10(span)))) : 6;
   return String(Number(value.toFixed(decimals)));
+}
+
+function formatSetting(value) {
+  // A number that the user can set: all the digits that single-precision data can tell apart.
+  return Number.isFinite(value) ? String(Number(value.toPrecision(7))) : "";
 }
 
 function formatScaleMark(value, span) {
@@ -261,7 +329,16 @@ function createToneControls({nv, changed, lock = null}) {
   node.append(...contrast, cut);
 
   let item, tone, name = "", look, span = [0, 1];
-  const fromHandle = handle => span[0] + handle.valueAsNumber / 1000 * (span[1] - span[0]);
+  // The track is painted at its own width, which it only has once its panel is on the page.
+  new ResizeObserver(() => {
+    if (look) paintTone(colors, look, span[0], span[1], false);
+  }).observe(colors);
+  const fromHandle = handle => {
+    // The ends are the layer's lowest and highest value. In between, one digit more than the handle's step.
+    const at = handle.valueAsNumber, step = (span[1] - span[0]) / 1000;
+    if (at <= 0 || at >= 1000) return span[at <= 0 ? 0 : 1];
+    return Number((span[0] + at * step).toFixed(Math.min(12, Math.max(0, 1 - Math.floor(Math.log10(step))))));
+  };
   const toHandle = value => String(Math.round(1000 * Math.min(1, Math.max(0, (value - span[0]) / (span[1] - span[0])))));
   const same = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) <= 1e-9 * (span[1] - span[0]);
   const range = () => tone.range || item.ranges.opened;
@@ -269,14 +346,13 @@ function createToneControls({nv, changed, lock = null}) {
   function refresh() {
     // Show the tone. Nothing here changes it.
     const [low, high] = range();
-    const width = span[1] - span[0];
     lowHandle.value = toHandle(low);
     highHandle.value = toHandle(high);
     // The upper handle lies on top. In the right half the lower one does, so that two handles
     // at one end can always be pulled apart.
     lowHandle.classList.toggle("is-above", lowHandle.valueAsNumber > 500);
-    lowField.value = formatTone(low, width);
-    highField.value = formatTone(high, width);
+    lowField.value = formatSetting(low);
+    highField.value = formatSetting(high);
     lowHandle.setAttribute("aria-valuetext", lowField.value);
     highHandle.setAttribute("aria-valuetext", highField.value);
     full.setAttribute("aria-pressed", String(same([low, high], span)));
@@ -291,7 +367,7 @@ function createToneControls({nv, changed, lock = null}) {
     const on = Boolean(threshold.on), fading = threshold.fade !== false;
     cutOn.checked = on;
     cutHandle.value = String(threshold.value || 0);
-    cutField.value = formatTone(threshold.value || 0, Number(cutHandle.max));
+    cutField.value = formatSetting(threshold.value || 0);
     fade.setAttribute("aria-pressed", String(fading));
     hide.setAttribute("aria-pressed", String(!fading));
     negativeOn.checked = Boolean(tone.negative);
@@ -396,7 +472,8 @@ function createToneControls({nv, changed, lock = null}) {
       const colorsOfNegatives = nv.colormap(negativeGradient(item.gradient));
       const context = negativePreview.getContext("2d");
       for (let x = 0; x < negativePreview.width; x++) {
-        context.fillStyle = "rgb(" + rampColor(colorsOfNegatives, x / (negativePreview.width - 1)).join(",") + ")";
+        const [red, green, blue] = rampColor(colorsOfNegatives, 0, negativePreview.width - 1, x);
+        context.fillStyle = "rgb(" + [red, green, blue].join(",") + ")";
         context.fillRect(x, 0, 1, negativePreview.height);
       }
       look = applyTone(nv, item, tone);
@@ -409,11 +486,11 @@ function createToneControls({nv, changed, lock = null}) {
     },
     // The volume that the controls are bound to, if they are in use.
     get volume() { return item?.volume; },
-    // The mouse set the contrast of the volume itself.
+    // The mouse set the contrast of the volume itself. A box over an infinite value gives no range to keep.
     adopt(low, high) {
       if (!item) return;
-      tone.range = [low, high];
       if (low === item.volume.robust_min && high === item.volume.robust_max) delete tone.range;
+      else if (Number.isFinite(low) && Number.isFinite(high) && low < high) tone.range = [low, high];
       update();
     },
   };
@@ -429,8 +506,8 @@ function createColorBar(nv) {
   let shown = null, value = null;
 
   function limits() {
-    const {low, high, negative} = shown.look;
-    return negative ? [-high, high] : [low, high];
+    const {low, high, negative, mirror} = shown.look;
+    return negative ? [-mirror[1], Math.max(high, mirror[1])] : [low, high];
   }
 
   function place(element, amount) {

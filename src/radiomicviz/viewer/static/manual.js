@@ -501,6 +501,7 @@
       initialZoom: prefs.zoom ?? 1,
       onZoom: scale => { prefs.zoom = scale; save(); },
     });
+    capFadeOpacity(nv);
     colorBar = createColorBar(nv);
     scan = createScanPanel();
     // The right mouse button and a double-click set the first layer's contrast.

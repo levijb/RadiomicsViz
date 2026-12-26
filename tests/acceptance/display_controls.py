@@ -41,7 +41,20 @@ def make_files(root):
     image.to_filename(root / "Saved.nii")
     cine = volume(root, "Cine.nii", np.stack([columns(SCAN_VALUES + 20 * frame) for frame in range(3)], axis=-1)
                   .astype(np.int16))
-    return scan, signed, other, flat, root / "Saved.nii", cine
+    # Zero around a narrow band of high values, as a map of a region has.
+    narrow = volume(root, "Narrow.nii", columns(np.where(X < 8, 0, 1000 + (X - 8) * 10 / 15)).astype(np.float32))
+    below = volume(root, "Below zero.nii", columns(-5 + X / 6).astype(np.float32))
+    wide = columns(X / 24).astype(np.float32).copy()
+    wide[20, 20, 20] = 5000
+    outlier = volume(root, "Outlier.nii", wide)
+    endless = columns(SCAN_VALUES).astype(np.float32).copy()
+    endless[3, 12, 12] = np.inf
+    infinite = volume(root, "Endless.nii", endless)
+    # Each frame lies 40 lower than the one before.
+    sinking = volume(root, "Sinking.nii", np.stack([columns(MAP_VALUES - 40 * frame) for frame in range(3)], axis=-1)
+                     .astype(np.float32))
+    return {"scan": scan, "signed": signed, "other": other, "flat": flat, "saved": root / "Saved.nii", "cine": cine,
+            "narrow": narrow, "below": below, "outlier": outlier, "infinite": infinite, "sinking": sinking}
 
 
 def tone(panel, name):
@@ -70,6 +83,14 @@ def settled(page):
 def colors(page, *cols):
     settled(page)
     return sample(page, [at(column) for column in cols])
+
+
+def gradient(page, name, *positions):
+    """Colors of a NiiVue gradient at shares of its length. The first two entries are for unpainted values."""
+    return page.evaluate("""([name, positions]) => {
+      const colors = window.nativeAcceptanceViewer.colormap(name);
+      return positions.map(share => Array.from(colors.slice(Math.max(2, Math.round(255 * share)) * 4).slice(0, 3)));
+    }""", [name, positions])
 
 
 def far(first, second):
@@ -112,6 +133,14 @@ def scan_contrast(page, files):
     opened = page.evaluate(FIELDS)[0]
     shows(controls["low"], opened[0], 240)
     shows(controls["high"], opened[1], 240)
+    # The track shows the gradient at its own width, also right after the page has loaded.
+    track = panel.locator(".tone-track canvas")
+    assert track.evaluate("canvas => canvas.width") > 100
+    ends = track.evaluate("""canvas => {
+      const context = canvas.getContext("2d");
+      return [0, canvas.width - 1].map(x => [...context.getImageData(x, 0, 1, 1).data]);
+    }""")
+    assert ends == [[0, 0, 0, 255], [255, 255, 255, 255]], ends
 
     enter(controls["low"], 100)
     enter(controls["high"], 200)
@@ -203,8 +232,9 @@ def map_threshold(page, files):
     enter(controls["low"], 0)
     assert all(painted(page, plain, *every))
     clamped = colors(page, 2, 11, 12, 16, 22)
-    assert clamped[0] == clamped[1] == clamped[2] and clamped[3] != clamped[2] != clamped[4], clamped
-    assert clamped[:2] != before[:2]
+    assert alike(clamped[:3], gradient(page, "viridis", 0, 0, 0)), clamped
+    assert far(clamped[3], clamped[2]) > 20 and far(clamped[4], clamped[3]) > 20, clamped
+    assert not alike(clamped[:2], before[:2])
     enter(controls["high"], 20)
     top = colors(page, 16, 18, 22)
     assert top[0] == top[1] == top[2], top
@@ -235,6 +265,26 @@ def map_threshold(page, files):
     expect(controls["cut"]).to_have_value("30")
     assert painted(page, plain, 17, 18, 19) == [False, False, True]
 
+    # A threshold below the range leaves the range its whole gradient: 5 and 10 get the first color.
+    enter(controls["low"], 20)
+    enter(controls["high"], 50)
+    enter(controls["cut"], 0)
+    assert painted(page, plain, 11, 12, 13, 14, 16, 22) == [False, False, True, True, True, True]
+    assert alike(colors(page, 13, 14, 16, 19, 22), gradient(page, "viridis", 0, 0, 0, 0.5, 1))
+    panel.get_by_role("button", name="Reset", exact=True).click()
+    enter(controls["cut"], 30)
+
+    # A faded map keeps its opacity above the threshold. So do the values below zero.
+    opacity = panel.get_by_role("slider", name="Signed.nii opacity", exact=True)
+    opacity.fill("0.5")
+    whole = colors(page, 19, 22)
+    panel.get_by_role("button", name="Fade", exact=True).click()
+    assert alike(colors(page, 19, 22), whole), (colors(page, 19, 22), whole)
+    half = [far(color, plain[column]) for column, color in zip((15, 22), colors(page, 15, 22))]
+    assert 0 < half[0] < half[1], half
+    panel.get_by_role("button", name="Hide", exact=True).click()
+    opacity.fill("1")
+
     negatives = panel.get_by_role("checkbox", name="Own colors for negatives", exact=True)
     negatives.check()
     # Values below -30 come back in another gradient. -30 to 30 stay empty.
@@ -244,6 +294,9 @@ def map_threshold(page, files):
     panel.get_by_role("button", name="Fade", exact=True).click()
     faint = [far(color, plain[column]) for column, color in zip((9, 7, 5), colors(page, 9, 7, 5))]
     assert 0 < faint[0] < faint[1] < faint[2], faint
+    opacity.fill("0.5")
+    assert alike(colors(page, 2), [[round((a + b) / 2) for a, b in zip(cold, plain[2])]]), (colors(page, 2), cold)
+    opacity.fill("1")
 
     # The stored value is read where nothing is painted.
     panel.get_by_role("button", name="Hide", exact=True).click()
@@ -319,6 +372,99 @@ def map_ranges(page, files):
     expect(flat.locator(".tone")).to_be_hidden()
     expect(flat.get_by_role("slider")).to_have_count(1)
     print("A saved range: Auto measures, Reset returns to it. A locked range follows to the next map. A flat map has none.")
+
+
+def narrow_range(page, files):
+    """A narrow range far above the lowest value still gets the whole gradient, with and without a threshold."""
+    panel, plain = start_map(page, "Narrow.nii")
+    controls = tone(panel, "Narrow.nii")
+    enter(controls["low"], 1000)
+    enter(controls["high"], 1010)
+    first, middle, last = gradient(page, "viridis", 0, 8 / 15, 1)
+    assert alike(colors(page, 2, 8, 16, 23), [first, first, middle, last]), colors(page, 2, 8, 16, 23)
+    panel.get_by_role("checkbox", name="Threshold", exact=True).check()
+    panel.get_by_role("button", name="Hide", exact=True).click()
+    assert painted(page, plain, 2, 7, 8, 16, 23) == [False, False, True, True, True]
+    assert alike(colors(page, 8, 16, 23), [first, middle, last]), colors(page, 8, 16, 23)
+
+    # The numbers shown are the numbers in use, however far the outliers lie.
+    pick(page, "Add file…")
+    outlier = displayed(page, "Outlier.nii")
+    theirs = tone(outlier, "Outlier.nii")
+    expect(theirs["high"]).to_have_value("5000")
+    enter(theirs["low"], 0.25)
+    enter(theirs["high"], 0.75)
+    page.reload()
+    shown(page, "Scan.nii")
+    expect(theirs["low"]).to_have_value("0.25")
+    expect(theirs["high"]).to_have_value("0.75")
+    assert page.evaluate(FIELDS)[1][1] == 0.75
+    print("A range of 1000 to 1010 over zeros uses every color. 0.25 to 0.75 beside an outlier of 5000 shows as typed.")
+
+
+def below_zero(page, files):
+    """A map with only negative values can have their own colors, and its color bar stays upright."""
+    panel, plain = start_map(page, "Below zero.nii")
+    controls = tone(panel, "Below zero.nii")
+    expect(controls["low"]).to_have_value("-5")
+    expect(controls["high"]).to_have_value("-1")
+    every = (1, 6, 12, 18, 23)
+    panel.get_by_role("checkbox", name="Threshold", exact=True).check()
+    assert not any(painted(page, plain, *every))
+    panel.get_by_role("checkbox", name="Own colors for negatives", exact=True).check()
+    assert all(painted(page, plain, *every))
+    found = colors(page, *every)
+    assert all(far(a, b) > 15 for a, b in zip(found, found[1:])), found
+    ticks = page.locator("#color-bar-ticks span")
+    marks = [float(text) for text in ticks.all_inner_texts()]
+    assert len(marks) >= 4 and marks == sorted(marks) and marks[0] < 0 < marks[-1], marks
+    tops = ticks.evaluate_all("ticks => ticks.map(tick => parseFloat(tick.style.top))")
+    assert tops == sorted(tops, reverse=True), tops
+    print("Values of -5 to -1: own colors tell them apart, and the color bar runs from -5 at the bottom to 5.")
+
+
+def endless_scan(page, files):
+    """A box drawn over an infinite value leaves the contrast as it was."""
+    pick(page, "Open background image…")
+    shown(page, "Endless.nii")
+    panel = page.locator("#manual-scan fieldset")
+    controls = tone(panel, "Endless.nii")
+    enter(controls["low"], 100)
+    enter(controls["high"], 200)
+    drag(page, (0.02, 0.02), (0.3, 0.9), "right")
+    settled(page)
+    assert page.evaluate(FIELDS) == [[100, 200]]
+    page.reload()
+    shown(page, "Endless.nii")
+    assert page.evaluate(FIELDS) == [[100, 200]]
+    expect(controls["high"]).to_have_value("200")
+    print("An infinite value under the mouse's box changes nothing, now or after a reload.")
+
+
+def map_frames(page, files):
+    """A map sequence shown on its own keeps its range and its colors while its lowest value changes."""
+    pick(page, "Open background image…")
+    shown(page, "Cine.nii")
+    pick(page, "Add file…")
+    panel = layer_panel(page, "Sinking.nii")
+    panel.get_by_role("button", name="Inspect independently", exact=True).click()
+    expect(panel.locator(".color-trigger")).to_be_visible()
+    page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 1")
+    controls = tone(panel, "Sinking.nii")
+    panel.get_by_role("slider", name="Sinking.nii opacity", exact=True).fill("1")
+    enter(controls["low"], -30)
+    enter(controls["high"], 10)
+    first, middle, last = gradient(page, "viridis", 0, 0.5, 1)
+    for frame in (0, 1, 2, 1):
+        page.locator("#frame-index").fill(str(frame))
+        expect(page.locator("#frame-position")).to_have_text(f"{frame + 1} / 3")
+        expect(controls["low"]).to_have_value("-30")
+        # -50, -30, -10 and 10 lie eight columns further right in each frame.
+        shift = 8 * frame
+        found = colors(page, 2 + shift, 6 + shift, 10 + shift, 14 + shift) if frame < 2 else colors(page, 18, 22)
+        wanted = [first, first, middle, last] if frame < 2 else [first, first]
+        assert alike(found, wanted), (frame, found, wanted)
+    print("Three frames of a map on its own: one range, and values below it in the first color in every frame.")
 
 
 def color_bar(page, files):
@@ -474,6 +620,24 @@ def results_layers(page, _):
     assert painted(page, plain, 2, 12, 16, 17, 22) == [False, False, False, True, True]
     kept = colors(page, 2, 12, 17, 22)
 
+    # Without a background, a fade darkens the colors: a quarter at half the threshold, and nothing at zero.
+    page.locator("#results-image").select_option(value="")
+    page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 1")
+    opacity = overlay.locator("[data-opacity]")
+    opacity.fill("1")
+    overlay.get_by_role("button", name="Fade", exact=True).click()
+    high = float(controls["high"].input_value())
+    full = gradient(page, "viridis", (10 + 60) / (high + 60), (30 + 60) / (high + 60))
+    assert alike(colors(page, 12, 14, 18), [[0, 0, 0], [round(channel / 4) for channel in full[0]], full[1]]), (
+        colors(page, 12, 14, 18), full)
+    overlay.get_by_role("button", name="Hide", exact=True).click()
+    opacity.fill("0.65")
+    page.locator("#results-image").select_option(label="T1")
+    # The background brings its ROI mask back.
+    page.locator("#results-roi").select_option(value="")
+    page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 2")
+    assert colors(page, 2, 12, 17, 22) == kept
+
     # A layer keeps its settings while another one is shown, and a locked range goes along.
     enter(controls["low"], 5)
     enter(controls["high"], 45)
@@ -503,18 +667,22 @@ def results_layers(page, _):
 
 
 def main(exe, python, *selected):
-    manual = {check.__name__: check for check in (scan_contrast, map_threshold, map_ranges, color_bar,
-                                                    frames_keep_range)}
+    manual = {check.__name__: check for check in (scan_contrast, map_threshold, map_ranges, narrow_range, below_zero,
+                                                    endless_scan, map_frames, color_bar, frames_keep_range)}
     failures = []
     with tempfile.TemporaryDirectory(prefix="rvz-display-controls-") as tmp, sync_playwright() as pw:
         work = Path(tmp).resolve()
-        scan, signed, other, flat, saved, cine = files = make_files(work / "files")
+        files = make_files(work / "files")
         plans = {
-            "scan_contrast": {"image": [[scan]]},
-            "map_threshold": {"image": [[scan]], "map": [[signed]]},
-            "map_ranges": {"image": [[scan]], "map": [[saved], [other], [flat]]},
-            "color_bar": {"image": [[scan]], "map": [[signed]]},
-            "frames_keep_range": {"image": [[cine]]},
+            "scan_contrast": {"image": ["scan"]},
+            "map_threshold": {"image": ["scan"], "map": ["signed"]},
+            "map_ranges": {"image": ["scan"], "map": ["saved", "other", "flat"]},
+            "narrow_range": {"image": ["scan"], "map": ["narrow", "outlier"]},
+            "below_zero": {"image": ["scan"], "map": ["below"]},
+            "endless_scan": {"image": ["infinite"]},
+            "map_frames": {"image": ["cine"], "map": ["sinking"]},
+            "color_bar": {"image": ["scan"], "map": ["signed"]},
+            "frames_keep_range": {"image": ["cine"]},
         }
         index = results_index(work / "results")
         browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
@@ -525,7 +693,8 @@ def main(exe, python, *selected):
                 try:
                     if name in manual:
                         responses = work / "choices.json"
-                        responses.write_text(json.dumps(plans[name], default=str), encoding="utf-8")
+                        choices = {role: [[files[file]] for file in names] for role, names in plans[name].items()}
+                        responses.write_text(json.dumps(choices, default=str), encoding="utf-8")
                         command = [python, "-I", "-c", PICKER_DRIVER, responses, work / "calls"]
                         with viewer_process(command, work) as url, page_at(browser, url) as page:
                             manual[name](page, files)

@@ -86,8 +86,8 @@ leave values out, switch on **Threshold** and choose a number from zero up.
 | Choice | Effect |
 | --- | --- |
 | **Hide** | Values at or below the threshold are not painted |
-| **Fade** | Values below the threshold fade towards zero. The opacity is (value ÷ threshold)². Zero and the values below it are not painted |
-| **Own colors for negatives** | Values below zero are painted too, in a second gradient on the same scale mirrored. Hide and Fade then apply to their distance from zero |
+| **Fade** | Values below the threshold fade towards zero: their opacity is the layer's, times (value ÷ threshold)². Zero and the values below it are not painted. A map without a background fades to black |
+| **Own colors for negatives** | Values below zero are painted too, in a second gradient, by their distance from zero. Hide and Fade apply to that distance as well. The gradient covers the same range as Low and High, or its mirror image if that range lies below zero |
 
 For a map that is zero outside the region, a threshold of 0 shows the scan
 around it again. The colors of the remaining values don't change with the

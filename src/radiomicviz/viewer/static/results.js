@@ -477,6 +477,7 @@
   try {
     await nv.attachToCanvas(canvas);
     setPaneReference = bindWorkspaceControls(nv);
+    capFadeOpacity(nv);
     colorBar = createColorBar(nv);
     nv.onLocationChange = location => {
       readout.show(location);
