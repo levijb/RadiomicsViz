@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from ._frames import FrameStore
 from ._volumes import VolumeError, VolumeStore, is_nifti
-from .inputs import _file_layers, _inspect_source, check_space, spatial_grid
+from .inputs import _file_layers, _inspect_source, check_beside, check_space, spatial_grid
 
 
 @contextmanager
@@ -58,12 +58,18 @@ class ManualFiles:
             titles[layer.id] = f"{layer.title} ({number})" if number > 1 and not self.blind else layer.title
         return titles
 
-    def validate(self, layer, background=None):
+    def validate(self, layer, background=None, beside=False):
+        """Check a picked file, against the background if it will be shown with it.
+
+        ``beside`` is for an image that is shown next to the background instead of over it.
+        """
         if background is not None:
             with _named(background):
                 base = spatial_grid(background.path)
         with _named(layer):
             grid, revision = _inspect_source(layer.path)
+            if beside:
+                check_beside(base, grid)
             if grid.series:
                 self.frames.check(layer.path, grid.series, layer.kind)
                 if _inspect_source(layer.path)[1] != revision:
@@ -73,9 +79,9 @@ class ManualFiles:
                     check_space(base, grid)
                 self.volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels")
 
-    def add(self, kind, paths, *, background=None):
+    def add(self, kind, paths, *, background=None, beside=False):
         resolved = (path.resolve(strict=True) for path in paths)
-        selected = self._add(kind, resolved, validate=lambda layer: self.validate(layer, background))
+        selected = self._add(kind, resolved, validate=lambda layer: self.validate(layer, background, beside))
         if kind == "map":
             self._loose_maps = tuple(dict.fromkeys((*self._loose_maps, *(layer.id for layer in selected))))
         return selected

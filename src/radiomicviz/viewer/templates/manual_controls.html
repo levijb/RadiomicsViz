@@ -4,6 +4,12 @@
     <select id="manual-background" disabled autocomplete="off"><option value="">None</option></select>
     <button class="pick-add" type="button" data-pick="image" aria-label="Browse for background">+</button>
   </div>
+  <label for="manual-compare">Compare with</label>
+  <div class="manual-pick">
+    <select id="manual-compare" disabled autocomplete="off"><option value="">None</option></select>
+    <button class="pick-add" type="button" data-pick="compare" data-overlay disabled
+            aria-label="Browse for a scan to show side by side" autocomplete="off">+</button>
+  </div>
   <span id="manual-mask-label">Mask / Segmentation</span>
   <div class="manual-pick">
     <button id="manual-masks" class="select-trigger" type="button" popovertarget="manual-mask-options"

@@ -8,12 +8,14 @@
   const maskOptions = get("manual-mask-options"), maskFiles = get("manual-mask-files");
   const panels = get("manual-layers"), scanHost = get("manual-scan");
   const inputs = ["r", "a", "s"].map(axis => get("world-" + axis));
+  const beside = get("manual-compare");
   const readout = createWorkspaceReadout((_, id) => visible.get(id)?.visible !== false);
-  const nv = createNiivue({
+  const viewerOptions = {
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, backColor: [0, 0, 0, 1], loadingText: "",
     crosshairWidth: 0.5, crosshairWidthUnit: "percent", crosshairColor: [1, 0, 0, 1],
-  });
+  };
+  const nv = createNiivue(viewerOptions);
   let setPaneReference;
   const renderer = createFrameRenderer(nv, null, null, {
     loadStarted: layer => { if (layer.kind === "image" || layer.sequence) setViewerLoading(true); },
@@ -34,7 +36,7 @@
   // The map being loaded. Mask, frame and other changes made meanwhile must keep it.
   let pendingMap = null;
   const layerPanels = new Map();
-  let colorBar, scan;
+  let colorBar, scan, compare, stale = false;
   // A locked range goes with the background, like its other choices.
   const mapLock = {
     get: () => selection.lock || null,
@@ -96,6 +98,7 @@
   function enableOverlays() {
     const alternate = state.files.some(file => file.kind === "image" && file.id !== state.background);
     setControlAvailable(background, backgroundReady || alternate);
+    beside.disabled = !backgroundReady || !alternate;
     map.disabled = !backgroundReady;
     for (const control of document.querySelectorAll("[data-overlay], [data-ready]")) {
       setControlAvailable(control, backgroundReady);
@@ -144,6 +147,10 @@
     background.replaceChildren(none, ...files.filter(file => file.kind === "image")
       .map(file => new Option(file.title, file.id)));
     background.value = state.background || "";
+    // Any other picked scan can be shown beside the background.
+    const others = files.filter(file => file.kind === "image" && file.id !== state.background);
+    beside.replaceChildren(new Option("None", ""), ...others.map(file => new Option(file.title, file.id)));
+    beside.value = others.some(file => file.id === selection.compare) ? selection.compare : "";
     listMaps();
     maskCount();
     maskFiles.replaceChildren();
@@ -365,6 +372,28 @@
     }));
   }
 
+  function showCompare(files, first) {
+    // `first` is what the first viewer shows: the background, or an overlay that is inspected on its own.
+    const other = files.files.find(file => file.id === selection.compare && file.kind === "image"
+      && file.id !== files.background);
+    if (!other) return compare.hide();
+    const failed = error => {
+      // A page that is going away, or whose study another tab replaced, keeps the choice for its next visit.
+      if (stale || error.name === "AbortError" || selection.compare !== other.id) return;
+      // Not chosen any more, so that the next change does not ask for it again.
+      compare.hide();
+      delete selection.compare;
+      beside.value = "";
+      save();
+      report(other.title + " — " + error.message, "error");
+    };
+    if (other.error) return failed(new Error(other.error));
+    compare.show({
+      layer: other, url: "/api/files/" + other.id + "?revision=" + other.revision + "&frame=0&beside=1",
+      settings: styleFor(other.id), beside: first.title,
+    }).catch(failed);
+  }
+
   function restoreNavigation() {
     if (!displayedNavigation) {
       nav.failed();
@@ -389,7 +418,7 @@
     pendingMap = selectingMap ? wanted : null;
     const nextSolo = selectingMap && solo === selection.map ? null : solo;
     try {
-      const files = await fileList([mapId, ...selection.masks]);
+      const files = await fileList([mapId, ...selection.masks, selection.compare]);
       if (!render.current()) return;
       const base = files.files.find(file => file.id === files.background);
       if (!base) {
@@ -466,6 +495,7 @@
         else if (!afterFailure && changeNotice && message.textContent === changeNotice) report("");
         displayedNavigation = {layer: driver, frame};
         nav.display(frame);
+        showCompare(files, driver);
       }
     } catch (error) {
       if (!render.current()) return;
@@ -500,7 +530,9 @@
     setPaneReference = bindWorkspaceControls(nv, {
       initialZoom: prefs.zoom ?? 1,
       onZoom: scale => { prefs.zoom = scale; save(); },
+      beside: () => compare?.partner(nv),
     });
+    compare = createCompareView({viewer: nv, options: viewerOptions, onValue: readout.setBeside, onTone: save});
     capFadeOpacity(nv);
     colorBar = createColorBar(nv);
     scan = createScanPanel();
@@ -518,7 +550,13 @@
       }
       readout.show(location);
       colorBar.locate(location);
+      compare.locate(location);
     };
+    beside.addEventListener("change", () => {
+      selection.compare = beside.value;
+      save();
+      update();
+    });
     background.addEventListener("change", () => {
       const choice = background.value;
       background.value = state.background;
@@ -561,9 +599,16 @@
       if (added.kind === "map-folder") {
         // Indexing a folder never selects or decodes an overlay.
         fileList().then(() => collection.focus()).catch(error => setViewerNotice(message, error.message, "error"));
-      } else update({added});
+      } else {
+        if (added.kind === "compare") {
+          [selection.compare] = added.added;
+          save();
+        }
+        update({added});
+      }
     });
     document.addEventListener("viewer-study-stale", () => {
+      stale = true;
       shownFileRequest = ++fileRequest;
       renderer.next();
       pendingMap = null;

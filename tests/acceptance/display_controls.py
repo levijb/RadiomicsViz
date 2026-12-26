@@ -703,7 +703,10 @@ def main(exe, python, *selected):
                             results_layers(page, files)
                     print("passed", name, flush=True)
                 except Exception:
-                    print("FAILED", name, traceback.format_exc()[-1500:], flush=True)
+                    # The lines of this file, then the error itself.
+                    trace = traceback.format_exc().splitlines()
+                    here = [line.strip() for line in trace if Path(__file__).name in line]
+                    print("FAILED", name, *here, *trace[-6:], sep="\n", flush=True)
                     failures.append(name)
         finally:
             browser.close()

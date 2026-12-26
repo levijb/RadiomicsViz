@@ -342,16 +342,25 @@ function createWorkspaceReadout(isVisible = () => true) {
   const name = document.getElementById("image-name");
   const intensity = document.getElementById("background-voxel-value");
   let displayed = new Map();
-  let background;
+  let background, rows = [], beside = "";
   function clear() {
     displayed.clear();
     background = undefined;
+    rows = [];
     readout.textContent = "";
     name.textContent = intensity.textContent = "";
     name.title = "";
   }
+  function write() {
+    readout.textContent = [...rows, ...(rows.length && beside ? [beside] : [])].join("\n");
+  }
   return {
     clear,
+    // One more line, for the image that is shown beside the others.
+    setBeside(text) {
+      beside = text;
+      write();
+    },
     setLayers(layers) {
       displayed = new Map(layers.map(layer => [layer.volume.id, layer]));
       background = layers.find(layer => layer.kind === "image");
@@ -362,7 +371,7 @@ function createWorkspaceReadout(isVisible = () => true) {
     show(location) {
       if (!displayed.size) return;
       const mm = Array.from(location.mm).slice(0, 3).map(value => Number(value.toFixed(3)));
-      const rows = ["Position (RAS mm)  " + mm.join(", ")];
+      rows = ["Position (RAS mm)  " + mm.join(", ")];
       let value;
       for (const sample of location.values) {
         const layer = displayed.get(sample.id);
@@ -374,16 +383,16 @@ function createWorkspaceReadout(isVisible = () => true) {
           rows.push(layer.name + "  |  " + quantity + ": " + formatValue(sample.value, layer.volume));
         }
       }
-      readout.textContent = rows.join("\n");
+      write();
       intensity.textContent = value === undefined ? "" : "  |  Voxel intensity: " + value;
     },
   };
 }
 
-function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom} = {}) {
+function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
   const get = id => document.getElementById(id);
   const multi = get("results-multi"), render3d = get("results-3d"), zoom = get("results-zoom");
-  const clearLocalZoom = bindWorkspacePanes(viewer, get("results-crosshairs"));
+  const clearLocalZoom = bindWorkspacePanes(viewer, get("results-crosshairs"), {beside});
   let center = [0, 0, 0];
 
   function setViewMode(is3D) {

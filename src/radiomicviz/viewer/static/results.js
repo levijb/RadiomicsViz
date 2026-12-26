@@ -5,7 +5,7 @@
   const canvas = get("gl");
   const picker = createZoneSelection(canvas);
   const regions = get("results-region"), images = get("results-image"), overlays = get("results-overlay");
-  const rois = get("results-roi"), independent = get("independent-overlay");
+  const rois = get("results-roi"), independent = get("independent-overlay"), compares = get("results-compare");
   const refresh = get("results-rescan"), message = get("results-message");
   const report = get("results-report"), info = get("results-info");
   let reportSelection = 0;
@@ -24,16 +24,17 @@
   ]));
   // Each layer's contrast and threshold, for as long as the page is open.
   const tones = new Map();
-  let lockedRange = null, colorBar;
+  let lockedRange = null, colorBar, compare;
   let displayed = new Map(), lastView, setPaneReference, positionNotice = "";
   // "listing": the page is waiting for a file list that it will show. "roiOff": the user chose None.
   let listing = false, roiOff = false;
   let inventories = Promise.resolve();
-  const nv = createNiivue({
+  const viewerOptions = {
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
     backColor: [0, 0, 0, 1], loadingText: "", crosshairColor: [1, 0, 0, 1],
-  });
+  };
+  const nv = createNiivue(viewerOptions);
   const renderer = createFrameRenderer(nv, null, null, {
     loadStarted: () => setViewerLoading(true),
     displayLayers: readout.setLayers,
@@ -62,6 +63,36 @@
       : null);
   }
 
+  function toneOf(id) {
+    const key = region.id + "/" + id;
+    if (!tones.has(key)) tones.set(key, {});
+    return tones.get(key);
+  }
+
+  function chooseCompare() {
+    // Another image of the same visit and coordinate space can be shown beside the background.
+    const image = region?.layers.find(layer => layer.id === images.value && layer.availability === "present");
+    const choices = image ? region.layers.filter(layer => layer.role === "image" && layer.id !== image.id
+      && layer.availability === "present" && !layer.sequence && layer.space === image.space) : [];
+    options(compares, choices, "None");
+    get("results-compare-control").hidden = !choices.length;
+  }
+
+  function showCompare(image) {
+    const layer = image && region.layers.find(layer => layer.id === compares.value);
+    if (!layer) return compare.hide();
+    compare.show({
+      layer, url: layerUrl(layer) + "?revision=" + layer.revision + "&frame=0",
+      settings: toneOf(layer.id), beside: image.name,
+    }).catch(error => {
+      // Another choice made meanwhile is not this one's to undo.
+      if (error.name === "AbortError" || compares.value !== layer.id) return;
+      compare.hide();
+      compares.value = "";
+      setViewerNotice(message, layer.name + " — " + error.message, "error");
+    });
+  }
+
   function applyOpacity(style, item) {
     style.output.value = Number(style.opacity.value).toFixed(2);
     const opacity = style.visible.checked ? Number(style.opacity.value) : 0;
@@ -83,9 +114,7 @@
     const apply = value => {
       const color = applyColor(item, config, value);
       if (!color) {
-        const id = region.id + "/" + item.id;
-        if (!tones.has(id)) tones.set(id, {});
-        style.tone.show(item, tones.get(id), item.name);
+        style.tone.show(item, toneOf(item.id), item.name);
         return;
       }
       style.tone.hide();
@@ -316,6 +345,10 @@
         independent.checked = prior.independent;
         roiOff = prior.roiOff;
         chooseRois();
+        chooseCompare();
+        if (Array.from(compares.options).some(option => option.value === prior.compareId)) {
+          compares.value = prior.compareId;
+        }
         rois.value = prior.roiId;
         // Revalidate the previous image and its layers before restoring them.
         return renderVolumes({fresh: true, position: previousPosition, notice: error.message});
@@ -334,7 +367,9 @@
     if (label) picker.setLayer({viewer: nv, volume: label.volume, url: layerUrl(overlay) + "/zone",
       bindings: overlay.bindings, modalities: overlay.measurement_modalities, source});
     lastView = drawn.length ? {region: region?.id, imageId: active.has("image") ? image.id : "",
-      overlayId: overlays.value, roiId: rois.value, roiOff, driver, frame, independent: independent.checked} : null;
+      overlayId: overlays.value, roiId: rois.value, roiOff, driver, frame, independent: independent.checked,
+      compareId: compares.value} : null;
+    showCompare(active.has("image") ? image : null);
   }
 
   function chooseRois() {
@@ -362,11 +397,12 @@
     get("results-reconnect").hidden = externals.length === 0;
     if (defaultImage) roiOff = false;
     chooseRois();
+    chooseCompare();
     listFiles();
   }
 
   async function update(change) {
-    const controls = [regions, images, overlays, rois, independent, refresh, get("frame-index")];
+    const controls = [regions, images, overlays, rois, compares, independent, refresh, get("frame-index")];
     const restoreFocus = keepFocus();
     for (const control of controls) control.disabled = true;
     picker.setLayer(null);
@@ -381,6 +417,7 @@
         nav.choose(null);
         nav.pending();
         displayVolumes(revalidation, [], new Map());
+        compare.hide();
         lastView = null;
         setViewerLoading(true);
         const prior = regions.value;
@@ -416,7 +453,12 @@
     independent.checked = false;
     roiOff = false;
     chooseRois();
+    chooseCompare();
     renderVolumes({rollbackImage: true});
+  });
+  compares.addEventListener("change", () => {
+    if (lastView) lastView.compareId = compares.value;
+    showCompare(displayed.get("image"));
   });
   overlays.addEventListener("change", () => {
     independent.checked = false;
@@ -476,12 +518,14 @@
   });
   try {
     await nv.attachToCanvas(canvas);
-    setPaneReference = bindWorkspaceControls(nv);
+    setPaneReference = bindWorkspaceControls(nv, {beside: () => compare?.partner(nv)});
+    compare = createCompareView({viewer: nv, options: viewerOptions, onValue: readout.setBeside, onTone() {}});
     capFadeOpacity(nv);
     colorBar = createColorBar(nv);
     nv.onLocationChange = location => {
       readout.show(location);
       colorBar.locate(location);
+      compare.locate(location);
     };
     // The right mouse button and a double-click set the first layer's contrast.
     nv.onIntensityChange = volume => {

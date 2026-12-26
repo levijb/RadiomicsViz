@@ -11,7 +11,7 @@ import sys
 
 _TITLES = {"results": "Open Compute results", "image": "Open background image",
            "segmentation": "Add mask / segmentation", "map": "Add quantitative map file",
-           "map-folder": "Add quantitative map folder"}
+           "map-folder": "Add quantitative map folder", "compare": "Choose a scan to show side by side"}
 
 _WINDOWS_DIALOG = r"""
 $ErrorActionPreference = 'Stop'

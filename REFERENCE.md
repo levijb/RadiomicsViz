@@ -2,7 +2,7 @@
 
 [Start the viewer](#start-the-viewer) · [Masks and labels](#masks-and-labels) ·
 [Quantitative maps](#quantitative-maps) · [Contrast, threshold and color bar](#contrast-threshold-and-color-bar) ·
-[Alignment checks](#alignment-checks) ·
+[Two scans side by side](#two-scans-side-by-side) · [Alignment checks](#alignment-checks) ·
 [Moving around](#moving-around) · [Results bundles](#results-bundles) ·
 [Published MRI datasets](#published-mri-datasets) · [4D frames](#4d-frames) ·
 [Regions manifest](#regions-manifest) · [Privacy and remote access](#privacy-and-remote-access) ·
@@ -102,6 +102,27 @@ These settings change only how values are painted. Readouts show the stored
 values, and every range that the viewer measures is viewer-derived. The manual
 workspace keeps the settings with the background for as long as the tab is open,
 and the results workspace until the page is reloaded.
+
+## Two scans side by side
+
+**Compare with** shows a second scan beside the background, for example T1 with
+FLAIR, or a first visit with its follow-up. In the manual workspace, choose one
+of the scans you picked before, or browse for another with **+**. In a results
+bundle, choose among the other images of the same visit that declare the same
+`space`.
+
+The two viewers are linked. A click, a scroll, the zoom, a drag with the middle
+button and the view mode in either one go to the other, so that both show the
+same place at the same size. Places are matched by the files' own RAS
+coordinates. The viewer does not register images, so check that the two scans
+are aligned. Where the second scan does not reach, its viewer dims and the
+readout says so. The first scan's edge is as far as the crosshair goes.
+
+Each viewer gives the axial slice the most room, with the coronal and sagittal
+slices below it. Each scan has its own contrast controls, and the footer shows
+both values at the crosshair. Masks, maps and the color bar stay with the first
+viewer. The second scan must be a 3D image that overlaps the background. A 4D
+sequence is refused there, and so is a scan that lies elsewhere.
 
 ## Alignment checks
 

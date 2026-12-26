@@ -5,16 +5,41 @@ function paneBounds(tile) {
   return [Math.min(x, x + w), y, Math.abs(w), h];
 }
 
-function bindWorkspacePanes(viewer, enabled) {
-  const overlay = document.getElementById("slice-crosshairs");
+function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crosshairs", beside = () => null} = {}) {
+  // `beside` gives the viewer that is shown next to this one, if there is one.
+  const overlay = document.getElementById(overlayId);
   const context = overlay.getContext("2d");
   const canvas = viewer.canvas;
   const axial = viewer.sliceTypeAxial, coronal = viewer.sliceTypeCoronal;
   const sagittal = viewer.sliceTypeSagittal, render = viewer.sliceTypeRender;
   const slices = [coronal, sagittal, axial];
   const localZoom = new Map();
+  // The cameras of the panes that were zoomed on their own, for a viewer beside this one to follow.
+  viewer.paneCameras = localZoom;
   let imageSizes = new Map();
   let projections = new Map();
+
+  function arrangeBeside(other, width, height, gap, fields) {
+    // Next to another viewer the canvas is narrow and tall: the axial slice gets most of it, the other two
+    // slices share the row below, and there is no 3D pane. Each pane has the same scale in both viewers, so
+    // that a structure is as large in one as in the other.
+    const theirs = slices.map(type => other.screenFieldOfViewExtendedMM(type).fovMM);
+    const [coronalRoom, sagittalRoom, axialRoom] = fields.map(([w, h], index) =>
+      [Math.max(w, theirs[index][0]), Math.max(h, theirs[index][1])]);
+    const top = 30 * canvas.width / Math.max(1, canvas.clientWidth);
+    const tall = height - top - gap * 2, wide = width - gap * 2, half = (wide - gap) / 2;
+    const upper = tall * 0.64, lower = tall - upper - gap;
+    const axialScale = Math.min(wide / axialRoom[0], upper / axialRoom[1]);
+    const lowerScale = Math.min(half / Math.max(coronalRoom[0], sagittalRoom[0]),
+      lower / Math.max(coronalRoom[1], sagittalRoom[1]));
+    if (!(axialScale > 0 && lowerScale > 0)) return;
+    const below = top + upper + gap;
+    viewer.customLayout = [[gap, below, half, lower, lowerScale], [gap * 2 + half, below, half, lower, lowerScale],
+      [gap, top, wide, upper, axialScale]].map(([x, y, w, h, scale], index) => {
+      imageSizes.set(slices[index], fields[index].map(size => size * scale));
+      return {sliceType: slices[index], position: [x / width, y / height, w / width, h / height]};
+    });
+  }
 
   function arrangePanes() {
     viewer.customLayout = null;
@@ -24,6 +49,8 @@ function bindWorkspacePanes(viewer, enabled) {
     if (!width || !height) return;
     const gap = 8 * canvas.width / Math.max(1, canvas.clientWidth);
     const fields = slices.map(type => viewer.screenFieldOfViewExtendedMM(type).fovMM);
+    const other = beside();
+    if (other?.volumes.length) return arrangeBeside(other, width, height, gap, fields);
     const widest = Math.max(...fields.map(([w]) => w));
     const tallest = Math.max(...fields.map(([, h]) => h));
     let best;

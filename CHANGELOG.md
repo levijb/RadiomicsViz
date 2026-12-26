@@ -13,6 +13,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   Contrast alone never hides a value.
 - Added a color bar beside the image, for the map on display or the background,
   with a marker at the crosshair's value.
+- Added two scans side by side. "Compare with" shows a second scan in a viewer
+  of its own, linked to the first by position, zoom and view mode, with its own
+  contrast. Places are matched by RAS coordinates, without registration.
 - Licensed RadiomicsViz under Apache 2.0. The package carries the license texts,
   including those of the bundled NiiVue code, and its metadata names them all.
 - Moved the scientific producer, environments and extraction tests to the
