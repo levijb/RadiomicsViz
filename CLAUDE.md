@@ -44,6 +44,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 ## Rules
 - Read-only: never write into data, results or study folders, and never compute scientific results. Label display-only values (windows, percentiles) as viewer-derived.
 - Synthetic fixtures only (`tests/acceptance/fixtures.py`, `zone_fixtures.py`). No real subject data, lab paths or IDs in code, tests, docs, screenshots, PR text or CI artifacts: the repo is public. Recreate a problem seen in real data with synthetic data.
-- Don't edit `static/vendor/niivue/` (vendored 0.69.0, hash-pinned in VENDOR.json).
+  One exception: the README pictures in `docs/images/` show a scan from a public CC0 dataset, credited in the README. Never commit the scan itself or its subject ID.
+- Don't edit `static/vendor/niivue/` (vendored 0.69.0, hash-pinned in VENDOR.json). If the bundled code ever changes, update `viewer/THIRD_PARTY_NOTICES` and the `license` expression in `pyproject.toml` with it.
 - Viewer work goes on a feature branch from `main` with a PR to `main`. Never push to `main` or merge; the owner merges.
 - Ignored local clutter: `dist/` (wheels from test runs) and `docs/design/viewer-split/` (local design review, excluded via `.git/info/exclude`).
