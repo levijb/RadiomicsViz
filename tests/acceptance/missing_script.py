@@ -43,7 +43,7 @@ def main(exe):
     with tempfile.TemporaryDirectory(prefix="viewer-missing-script-") as temp, sync_playwright() as playwright:
         work = Path(temp).resolve()
         direct_files(work / "direct")
-        pages = {"File menu": [], "direct volumes": ["--image", work / "direct/image.nii.gz"],
+        pages = {"File menu": [], "direct volumes": ["--simple", "--image", work / "direct/image.nii.gz"],
                  "results": ["--results", results_index(work / "results")[0]],
                  "manifest": ["--manifest", build_tree(work / "tree")[0]]}
         browser = playwright.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])

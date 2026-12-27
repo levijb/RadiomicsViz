@@ -12,6 +12,8 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - `radiomicviz view` starts an empty workspace (File menu). Direct inputs, one mode at a time:
   `--image T1.nii.gz [--mask] [--labels] [--map]`, `--results BUNDLE [--source-root study=PATH]`,
   `--manifest .../regions_manifest.csv`, `--dataset PUBLICATION_ROOT`.
+- `--image` opens the same workspace on the named files (`ManualFiles.open()`), and `--image ... --simple` the
+  plain page (`direct.html`), which `--dataset` also uses. Most browser scripts for the plain page pass `--simple`.
 - Headless or agent runs: add `--no-browser`. The printed URL holds a launch token. Binds 127.0.0.1; any other host needs `--allow-remote`.
 
 ## Tests

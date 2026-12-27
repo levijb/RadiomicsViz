@@ -23,10 +23,10 @@
 </fieldset>
 {% endmacro %}
 <body class="viewer-workspace {{ source }}-viewer" data-blind="{{ 'true' if blind else 'false' }}"
-      {% if desktop_study %}data-study="{{ desktop_study }}"{% endif %}>
+      {% if desktop_study %}data-study="{{ desktop_study }}"{% if not dialogs %} data-dialogs="off"{% endif %}{% endif %}>
 <header class="topbar">
   {% if desktop_study %}
-  <details id="viewer-file">
+  <details id="viewer-file"{% if not dialogs %} hidden{% endif %}>
     <summary>File</summary>
     <div class="file-actions">
       <button type="button" data-pick="image">Open background image…</button>

@@ -281,11 +281,15 @@ function createFrameRenderer(nv, displayed, readout,
             setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
           } else {
             const {cal_min, cal_max} = volume.hdr;
-            ranges = {opened: [volume.cal_min, volume.cal_max],
+            // Lowest first. NiiVue has its pairs the other way round for a file that scales its values by a
+            // negative number.
+            const ordered = (...pair) => pair.sort((a, b) => a - b);
+            ranges = {opened: ordered(volume.cal_min, volume.cal_max),
               saved: Number.isFinite(cal_min) && Number.isFinite(cal_max) && cal_min < cal_max};
             if (role === "map") {
-              ranges.opened[0] = keepFiniteMapMinimumVisible(volume);
-              ranges.full = [volume.global_min, volume.global_max];
+              keepFiniteMapMinimumVisible(volume);
+              ranges.full = ordered(volume.global_min, volume.global_max);
+              ranges.opened[0] = Math.min(ranges.opened[0], ranges.full[0]);
             }
           }
           const classification = layer.categorical || (layer.role && discrete)

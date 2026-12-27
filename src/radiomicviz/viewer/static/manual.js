@@ -551,6 +551,11 @@
     prefs = JSON.parse(sessionStorage.getItem(storage) || "{}");
     prefs.backgrounds ??= {};
     const blank = {masks: [], map: "", mapCollection: "", styles: {}};
+    // The overlays that a command line named are on display until the user chooses otherwise.
+    const opened = initial.opened;
+    if (opened && opened.background === initial.background) {
+      Object.assign(blank, {masks: [...opened.masks], map: opened.map, mapCollection: opened.map ? "loose" : ""});
+    }
     selection = initial.background ? (prefs.backgrounds[initial.background] ??= blank) : blank;
     selection.mapCollection ??= initial.map_collections.find(group => group.maps.includes(selection.map))?.id || "";
     initialWorld = prefs.world;

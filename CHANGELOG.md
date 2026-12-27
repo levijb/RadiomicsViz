@@ -13,6 +13,13 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   Contrast alone never hides a value.
 - Added a color bar beside the image, for the map on display or the background,
   with a marker at the crosshair's value.
+- `radiomicviz view --image` now opens the Multi viewer on the named files,
+  with every mask and label map and the first map on display. A file that
+  cannot be shown stops the command, which names it. `--simple` opens the plain
+  page of earlier versions.
+- Contrast controls: a map sequence keeps its settings in a frame that has one
+  value, and a file that scales its values by a negative number has its lowest
+  value at the low end.
 - Added "Save picture" to the Multi viewer: a PNG of the views at one, two or
   four times their size, with or without direction letters, crosshairs and the
   color bar.

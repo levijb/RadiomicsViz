@@ -1,11 +1,14 @@
-"""What the manual workspace serves: its background, and one more image to show beside it."""
+"""What the manual workspace serves: its background, one more image to show beside it, and a command line's files."""
 
 import nibabel as nib
 import numpy as np
 import pytest
+from click.testing import CliRunner
 
+from radiomicviz.cli import main
 from radiomicviz.viewer._volumes import VolumeError
 from radiomicviz.viewer.app import build_app
+from radiomicviz.viewer.launcher import NO_DIALOG_MESSAGE
 from radiomicviz.viewer.manual import ManualFiles
 
 TOKEN, STUDY = "synthetic-manual", "synthetic-study"
@@ -67,3 +70,93 @@ def test_an_image_that_cannot_lie_beside_the_background_is_refused(workspace, na
     assert entry["error"] == reason
     refused = get(f"/api/files/{other.id}?revision={entry['standalone_revision']}&frame=0&beside=1")
     assert refused.status_code == 422 and refused.json["message"] == reason
+
+
+def opened(tmp_path, **options):
+    """The viewer as `radiomicviz view --image first.nii --mask roi.nii --labels zones.nii --map ...` builds it."""
+    files = {name: save(tmp_path / (name + ".nii")) for name in ("first", "roi", "zones", "mean", "entropy")}
+    app = build_app(None, image=files["first"], masks=(files["roi"],), labels=(files["zones"], files["roi"]),
+                    maps=(files["mean"], files["entropy"]), access_token=TOKEN, full=True, **options)
+    client = app.test_client()
+    page = client.get("/?token=" + TOKEN, follow_redirects=True).get_data(as_text=True)
+    study = page.split('data-study="')[1].split('"')[0]
+    return client, {"X-RadiomicsViz-Study": study}, page
+
+
+def test_a_command_line_opens_its_files_in_the_workspace(tmp_path):
+    client, headers, page = opened(tmp_path)
+    assert 'class="viewer-workspace manual-viewer"' in page and 'id="viewer-file"' in page
+    listing = client.get("/api/files", headers=headers).json
+    titles = {entry["id"]: (entry["kind"], entry["title"]) for entry in listing["files"]}
+    start = listing["opened"]
+    assert start["background"] == listing["background"] and titles[start["background"]] == ("image", "first.nii")
+    # A mask and a label map are both segmentations, and a file that is named twice is one layer.
+    assert [titles[layer] for layer in start["masks"]] == [("labels", "roi.nii"), ("labels", "zones.nii")]
+    # The first map is on display. The others are listed with it.
+    loose, = listing["map_collections"]
+    assert loose["id"] == "loose" and loose["maps"][0] == start["map"]
+    assert [titles[layer] for layer in loose["maps"]] == [("map", "mean.nii"), ("map", "entropy.nii")]
+    # The overlays are served over the background like picked ones.
+    asked = "&".join("layer=" + layer for layer in (*start["masks"], start["map"]))
+    entries = {entry["id"]: entry for entry in client.get("/api/files?" + asked, headers=headers).json["files"]}
+    for layer in (*start["masks"], start["map"]):
+        entry = entries[layer]
+        assert "error" not in entry and entry["comparison"]["differences"] == []
+        assert client.get(f"/api/files/{layer}?revision={entry['revision']}&frame=0", headers=headers).status_code == 200
+    # Clearing the workspace forgets what the command line named.
+    assert client.post("/api/open/clear", headers=headers).json == {"opened": True}
+    page = client.get("/").get_data(as_text=True)
+    cleared = client.get("/api/files", headers={"X-RadiomicsViz-Study": page.split('data-study="')[1].split('"')[0]}).json
+    assert cleared["files"] == [] and cleared["opened"] is None and cleared["background"] is None
+
+
+def test_blind_mode_names_no_file_of_the_command_line(tmp_path):
+    client, headers, page = opened(tmp_path, blind=True)
+    listing = client.get("/api/files", headers=headers).json
+    assert sorted(entry["title"] for entry in listing["files"]) == ["image 1", "labels 1", "labels 2", "map 1", "map 2"]
+    assert ".nii" not in page and all(".nii" not in str(value) for entry in listing["files"]
+                                      for key, value in entry.items() if key != "name")
+
+
+def test_no_file_dialog_opens_for_a_viewer_that_other_computers_reach(tmp_path, monkeypatch):
+    monkeypatch.setattr("radiomicviz.viewer.desktop_picker.choose_paths",
+                        lambda role: pytest.fail("a file dialog was opened"))
+    client, headers, page = opened(tmp_path, dialogs=False)
+    assert 'data-dialogs="off"' in page and '<details id="viewer-file" hidden>' in page
+    listing = client.get("/api/files", headers=headers).json
+    # Nor can one user empty or change what the others see.
+    for role in ("image", "compare", "segmentation", "map", "map-folder", "results", "clear", "background"):
+        refused = client.post("/api/open/" + role, headers=headers, json={"id": listing["background"]})
+        assert refused.status_code == 503 and refused.json["message"] == NO_DIALOG_MESSAGE, role
+    assert client.get("/api/files", headers=headers).json == listing
+    _, _, page = opened(tmp_path)
+    assert "data-dialogs" not in page and '<details id="viewer-file">' in page
+
+
+@pytest.mark.parametrize("option, shape, origin, reason", [
+    ("--mask", (6, 6, 6), 60, "disjoint physical extents"),
+    ("--labels", (6, 6, 6), 60, "disjoint physical extents"),
+    ("--map", (6, 6, 6), 60, "disjoint physical extents"),
+    # A sequence that is picked may lie elsewhere, to be inspected on its own. One that is named with an image may not.
+    ("--mask", (6, 6, 6, 3), 60, "disjoint physical extents"),
+    ("--map", (6, 6, 6, 3), 60, "disjoint physical extents"),
+])
+def test_a_command_line_with_a_file_that_cannot_be_shown_starts_nothing(tmp_path, monkeypatch, option, shape, origin, reason):
+    monkeypatch.setattr("radiomicviz.viewer.server.create_server", lambda *args: pytest.fail("the viewer started"))
+    first, far = save(tmp_path / "first.nii"), save(tmp_path / "far.nii", shape, origin)
+    result = CliRunner().invoke(main, ["view", "--image", str(first), option, str(far), "--no-browser"])
+    assert result.exit_code == 1 and result.output.strip() == f"Error: far.nii: {reason}", result.output
+    # A file that is no image at all is named too, also in blind mode: the terminal is where it was typed.
+    notes = tmp_path / "notes.txt"
+    notes.write_text("synthetic", encoding="utf-8")
+    result = CliRunner().invoke(main, ["view", "--image", str(notes), "--blind", "--no-browser"])
+    assert result.exit_code == 1 and result.output.strip() == "Error: notes.txt: choose a scalar NIfTI or NRRD volume"
+
+
+def test_the_plain_page_is_for_an_image(tmp_path):
+    result = CliRunner().invoke(main, ["view", "--simple", "--no-browser"])
+    assert result.exit_code == 2 and "--simple requires --image." in result.output
+    # Without the word for the workspace, a named image gets the plain page, as the published folders do.
+    app = build_app(None, image=save(tmp_path / "first.nii"), access_token=TOKEN)
+    page = app.test_client().get("/?token=" + TOKEN, follow_redirects=True).get_data(as_text=True)
+    assert "viewer-workspace" not in page and 'id="viewer-file"' not in page

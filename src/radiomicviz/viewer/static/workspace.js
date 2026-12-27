@@ -210,11 +210,14 @@ const viewerNotices = (() => {
 // Controls that open a file dialog. They are disabled while one is open, because the server shows one at a time.
 const viewerPickers = "[data-pick], #manual-background, #manual-map-add, #manual-map-shortcut";
 let viewerDialogOpen = false;
+// A viewer that other computers can reach opens no dialogs, and keeps the files that it started with.
+const viewerDialogsOff = document.body.dataset.dialogs === "off";
+if (viewerDialogsOff) for (const control of document.querySelectorAll(viewerPickers)) control.disabled = true;
 
 function setControlAvailable(control, available) {
   if (control.matches(viewerPickers)) {
     control.dataset.available = String(available);
-    available &&= !viewerDialogOpen;
+    available &&= !viewerDialogOpen && !viewerDialogsOff;
   }
   control.disabled = !available;
 }
@@ -223,7 +226,7 @@ function setViewerDialogOpen(open) {
   viewerDialogOpen = open;
   for (const control of document.querySelectorAll(viewerPickers)) {
     if (open) control.dataset.available = String(!control.disabled);
-    control.disabled = open || control.dataset.available === "false";
+    control.disabled = open || viewerDialogsOff || control.dataset.available === "false";
   }
 }
 

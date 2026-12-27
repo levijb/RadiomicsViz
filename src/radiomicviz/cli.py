@@ -42,7 +42,7 @@ def main() -> None:
     help="Canonical regions_manifest.csv of the output tree to open.",
 )
 @click.option("--image", type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              help="Open a 3D image or a 4D NIfTI sequence directly.")
+              help="Open a 3D image or a 4D NIfTI sequence in the Multi viewer.")
 @click.option("--dataset", type=click.Path(exists=True, file_okay=False, path_type=Path),
               help="Browse a published MRI DICOM Pipeline folder (default or BIDS layout).")
 @click.option("--results", type=click.Path(exists=True, path_type=Path),
@@ -54,7 +54,9 @@ def main() -> None:
 @click.option("--labels", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
               help="Integer label overlay. Repeat to add more label maps.")
 @click.option("--map", "maps", multiple=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
-              help="Scalar map overlay. Repeat to add more maps.")
+              help="Scalar map overlay. Repeat to add more maps; the Multi viewer starts with the first.")
+@click.option("--simple", is_flag=True,
+              help="With --image, open the plain page with one overlay at a time instead of the Multi viewer.")
 @click.option(
     "--host",
     default="127.0.0.1",
@@ -107,6 +109,7 @@ def view_command(
     mask: tuple[Path, ...],
     labels: tuple[Path, ...],
     maps: tuple[Path, ...],
+    simple: bool,
     host: str,
     allow_remote: bool,
     port: int,
@@ -121,6 +124,8 @@ def view_command(
         raise click.UsageError("Choose exactly one of --image, --dataset, --results, or --manifest.")
     if image is None and (mask or labels or maps):
         raise click.UsageError("Overlay options require --image.")
+    if image is None and simple:
+        raise click.UsageError("--simple requires --image.")
     if source_root and results is None:
         raise click.UsageError("--source-root requires --results.")
     roots = {}
@@ -150,6 +155,7 @@ def view_command(
             verify_integrity=verify_integrity,
             blind=blind,
             allow_remote=allow_remote,
+            simple=simple,
         )
     except (CatalogError, ViewerStartError) as exc:
         raise click.ClickException(str(exc)) from None

@@ -33,6 +33,36 @@ class ManualFiles:
         self._frame_orders = {}
         self._study = None
         self._lock = threading.Lock()
+        # What a command line asked to show: a background, and the overlays that start on it.
+        self.opened = None
+
+    def open(self, image, masks=(), maps=()):
+        """Start with the files of a command line. Returns the background.
+
+        Masks and label maps are both shown as segmentations. An error names the file as it was typed.
+        """
+        def checked(kind, path, background=None):
+            try:
+                layer = self.add(kind, [path], background=background)[0]
+                if background is not None:
+                    # A picked sequence may lie elsewhere, to be inspected on its own. One that is named as an
+                    # overlay of this image is meant to be shown on it.
+                    grid = spatial_grid(layer.path)
+                    if grid.series:
+                        check_space(spatial_grid(background.path), grid)
+                return layer
+            except VolumeError as error:
+                reason = error.__cause__ if isinstance(error.__cause__, VolumeError) else error
+                raise VolumeError(error.code, f"{path.name}: {reason}") from None
+            except (OSError, RuntimeError):
+                raise VolumeError("changed", f"{path.name}: the file cannot be read") from None
+
+        background = checked("image", image)
+        shown = [checked("labels", path, background) for path in masks]
+        loose = [checked("map", path, background) for path in maps]
+        self.opened = {"background": background.id, "masks": list(dict.fromkeys(layer.id for layer in shown)),
+                       "map": loose[0].id if loose else ""}
+        return background
 
     def activate(self, study):
         with self._lock:

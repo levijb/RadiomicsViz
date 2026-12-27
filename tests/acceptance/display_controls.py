@@ -53,8 +53,24 @@ def make_files(root):
     # Each frame lies 40 lower than the one before.
     sinking = volume(root, "Sinking.nii", np.stack([columns(MAP_VALUES - 40 * frame) for frame in range(3)], axis=-1)
                      .astype(np.float32))
+    # A map that is zero everywhere in its second frame.
+    pulse = volume(root, "Pulse.nii", np.stack([columns(MAP_VALUES), np.zeros(SHAPE), columns(MAP_VALUES)], axis=-1)
+                   .astype(np.float32))
+
+    def scaled(name, raw, slope, intercept):
+        # nibabel writes the array as it is once the header has a scaling: a voxel means slope * raw + intercept.
+        image = nib.Nifti1Image(raw, T1_AFFINE)
+        image.header.set_xyzt_units("mm")
+        image.header.set_slope_inter(slope, intercept)
+        image.to_filename(root / name)
+        return root / name
+
+    # 1000 at the left edge down to 520 at the right one, and a map from 0 down to -12.
+    falling = scaled("Falling.nii", columns(X * 10).astype(np.int16), -2, 1000)
+    falling_map = scaled("Falling map.nii", columns(X).astype(np.float32), -0.5, 0)
     return {"scan": scan, "signed": signed, "other": other, "flat": flat, "saved": root / "Saved.nii", "cine": cine,
-            "narrow": narrow, "below": below, "outlier": outlier, "infinite": infinite, "sinking": sinking}
+            "narrow": narrow, "below": below, "outlier": outlier, "infinite": infinite, "sinking": sinking,
+            "pulse": pulse, "falling": falling, "falling_map": falling_map}
 
 
 def tone(panel, name):
@@ -467,6 +483,73 @@ def map_frames(page, files):
     print("Three frames of a map on its own: one range, and values below it in the first color in every frame.")
 
 
+def flat_frame(page, files):
+    """A frame with one value keeps the map's controls, and its threshold still hides."""
+    pick(page, "Open background image…")
+    shown(page, "Cine.nii")
+    pick(page, "Add file…")
+    panel = layer_panel(page, "Pulse.nii")
+    panel.get_by_role("button", name="Confirm same-order frames", exact=True).click()
+    expect(panel.locator(".color-trigger")).to_be_visible()
+    page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 2")
+    panel.get_by_role("slider", name="Pulse.nii opacity", exact=True).fill("1")
+    controls = tone(panel, "Pulse.nii")
+    enter(controls["high"], 50)
+    threshold = panel.get_by_role("checkbox", name="Threshold")
+    threshold.check()
+    panel.get_by_role("button", name="Hide", exact=True).click()
+    gray = lambda color: color[0] == color[1] == color[2]
+    for frame in (0, 1, 2, 1):
+        page.locator("#frame-index").fill(str(frame))
+        expect(page.locator("#frame-position")).to_have_text(f"{frame + 1} / 3")
+        expect(controls["high"]).to_be_visible()
+        expect(controls["high"]).to_have_value("50")
+        expect(threshold).to_be_checked()
+        expect(page.locator("#color-bar-name")).to_have_text("Pulse.nii")
+        # -40 lies in column 4 and 40 in column 20. Zero and below are not painted, so the scan's gray shows.
+        negative, positive = colors(page, 4, 20)
+        assert gray(negative) and gray(positive) == (frame == 1), (frame, negative, positive)
+    print("A map sequence with a frame of one value: the controls stay, and the threshold hides that frame.")
+
+
+def negative_scale(page, files):
+    """A file that scales its values by a negative number has its lowest value at the low end."""
+    pick(page, "Open background image…")
+    shown(page, "Falling.nii")
+    panel = page.locator("#manual-scan fieldset")
+    controls = tone(panel, "Falling.nii")
+    opened = [float(controls[end].input_value()) for end in ("low", "high")]
+    assert 520 <= opened[0] < opened[1] <= 1000, opened
+    pressed(panel, "Auto")
+    panel.get_by_role("button", name="Full", exact=True).click()
+    assert page.evaluate(FIELDS) == [[520, 1000]]
+    # The higher value is the brighter one: 980 in column 1, 540 in column 23.
+    bright, dark = colors(page, 1, 23)
+    assert bright[0] > 235 and dark[0] < 20, (bright, dark)
+    enter(controls["high"], 900)
+    assert page.evaluate(FIELDS) == [[520, 900]]
+    # The right mouse button gives a range the same way round.
+    drag(page, (0.02, 0.02), (0.3, 0.9), "right")
+    page.wait_for_function("() => (" + FIELDS + ")()[0][1] !== 900")
+    chosen = page.evaluate(FIELDS)[0]
+    assert 520 <= chosen[0] < chosen[1] <= 1000, chosen
+    shows(controls["low"], chosen[0], 480)
+    shows(controls["high"], chosen[1], 480)
+    page.mouse.dblclick(*image_point(page, 0.5, 0.5))
+    page.wait_for_function("chosen => JSON.stringify((" + FIELDS + ")()[0]) !== JSON.stringify(chosen)", arg=chosen)
+    pressed(panel, "Auto")
+    shows(controls["low"], opened[0], 480)
+    # A map of this kind has its controls too.
+    pick(page, "Add file…")
+    panel = displayed(page, "Falling map.nii")
+    controls = tone(panel, "Falling map.nii")
+    expect(controls["low"]).to_be_visible()
+    panel.get_by_role("button", name="Full", exact=True).click()
+    expect(controls["low"]).to_have_value("-12")
+    expect(controls["high"]).to_have_value("0")
+    print("Negative scaling: contrast from the lowest to the highest value, by number, preset and mouse.")
+
+
 def color_bar(page, files):
     """The strip names the map or the scan, marks the value at the crosshair, and can be put away."""
     pick(page, "Open background image…")
@@ -668,7 +751,8 @@ def results_layers(page, _):
 
 def main(exe, python, *selected):
     manual = {check.__name__: check for check in (scan_contrast, map_threshold, map_ranges, narrow_range, below_zero,
-                                                    endless_scan, map_frames, color_bar, frames_keep_range)}
+                                                    endless_scan, map_frames, flat_frame, negative_scale, color_bar,
+                                                    frames_keep_range)}
     failures = []
     with tempfile.TemporaryDirectory(prefix="rvz-display-controls-") as tmp, sync_playwright() as pw:
         work = Path(tmp).resolve()
@@ -681,6 +765,8 @@ def main(exe, python, *selected):
             "below_zero": {"image": ["scan"], "map": ["below"]},
             "endless_scan": {"image": ["infinite"]},
             "map_frames": {"image": ["cine"], "map": ["sinking"]},
+            "flat_frame": {"image": ["cine"], "map": ["pulse"]},
+            "negative_scale": {"image": ["falling"], "map": ["falling_map"]},
             "color_bar": {"image": ["scan"], "map": ["signed"]},
             "frames_keep_range": {"image": ["cine"]},
         }

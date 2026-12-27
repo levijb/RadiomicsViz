@@ -74,7 +74,7 @@ def map_extremes(browser, python, work, files):
 
 def label_extremes(browser, exe, work, files):
     background, rim, _, segmentation, repeated, _ = files
-    with server(exe, ["--image", background, "--map", rim, "--map", repeated, "--labels", segmentation], work) as url:
+    with server(exe, ["--simple", "--image", background, "--map", rim, "--map", repeated, "--labels", segmentation], work) as url:
         with page_at(browser, url) as page:
             observe_renderer(page)
             chooser = page.locator("#overlay")
@@ -109,7 +109,7 @@ def sequence_ranges(browser, exe, work, files):
     copy = sequence.with_name("Rising map.nii")
     copy.write_bytes(sequence.read_bytes())
     ranges = "() => window.nativeAcceptanceViewer.volumes.map(volume => [volume.cal_min, volume.cal_max])"
-    with server(exe, ["--image", sequence, "--map", copy], work) as url, page_at(browser, url) as page:
+    with server(exe, ["--simple", "--image", sequence, "--map", copy], work) as url, page_at(browser, url) as page:
         observe_renderer(page)
         slider, shown = page.locator("#frame-index"), page.locator("#frame-position")
 

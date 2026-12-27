@@ -148,7 +148,7 @@ def results(browser, exe, work, dropped):
 def direct(browser, exe, work, dropped):
     root = work / "direct"
     direct_files(root)
-    args = ["--image", root / "image.nii.gz", "--mask", root / "left.nii.gz"]
+    args = ["--simple", "--image", root / "image.nii.gz", "--mask", root / "left.nii.gz"]
     with server(exe, args, work) as url, page_at(browser, url) as page:
         observe_renderer(page)
         expect(page.locator("#overlay")).to_be_enabled()

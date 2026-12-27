@@ -31,11 +31,19 @@ function fullRange(item) {
   return ranges.full;
 }
 
-function toneAdjustable(item) {
-  // A layer with one value, or with none, has no contrast to set.
-  if (!item?.ranges) return false;
-  const [low, high] = fullRange(item);
-  return Number.isFinite(low) && Number.isFinite(high) && low < high;
+function toneReach(item, held = null) {
+  // The values that a layer's contrast handles reach, or null if it has no contrast to set: one value, or none.
+  // `held` is a range that a lock keeps for it.
+  if (!item?.ranges) return null;
+  let [low, high] = fullRange(item);
+  if (!(Number.isFinite(low) && Number.isFinite(high))) return null;
+  if (low === high) {
+    // One value has no range of its own, but the layer may: the one that a lock holds for every map, or the
+    // one that its sequence opened with. Another frame must not lose the settings, nor this one ignore them.
+    const [from, to] = held || (item.sequence ? item.ranges.opened : [low, high]);
+    if (Number.isFinite(from) && Number.isFinite(to)) [low, high] = [Math.min(low, from), Math.max(high, to)];
+  }
+  return low < high ? [low, high] : null;
 }
 
 function measuredRange(item) {
@@ -54,8 +62,11 @@ function measuredRange(item) {
       // As when the layer opened: a map's whole grid, and the central half of an image.
       if (item.kind === "map") measureRange(volume, true);
       else volume.calMinMax();
-      const low = item.kind === "map" ? Math.min(volume.global_min, volume.robust_min) : volume.robust_min;
-      ranges.measured = low < volume.robust_max ? [low, volume.robust_max] : fullRange(item);
+      // A file that scales its values by a negative number has NiiVue's pairs the other way round.
+      const [least, most] = [volume.global_min, volume.global_max].sort((a, b) => a - b);
+      const [from, high] = [volume.robust_min, volume.robust_max].sort((a, b) => a - b);
+      const low = item.kind === "map" ? Math.min(least, from) : from;
+      ranges.measured = low < high ? [low, high] : fullRange(item);
     } finally {
       [header.cal_min, header.cal_max] = saved;
       Object.assign(volume, kept);
@@ -442,15 +453,15 @@ function createToneControls({nv, changed, lock = null}) {
       item = shown;
       tone = settings;
       name = title;
-      const usable = toneAdjustable(item);
-      node.hidden = !usable;
-      if (!usable) {
+      const map = item.kind === "map";
+      const reach = toneReach(item, map ? lock?.get() : null);
+      node.hidden = !reach;
+      if (!reach) {
         look = null;
         if (item.volume.colormap !== item.gradient) setGradient(item.volume, item.gradient);
         return false;
       }
-      span = fullRange(item);
-      const map = item.kind === "map";
+      span = reach;
       cut.hidden = !map;
       if (locked) locked.hidden = !map;
       // A locked range goes to whichever map is shown next.
@@ -490,7 +501,8 @@ function createToneControls({nv, changed, lock = null}) {
     adopt(low, high) {
       if (!item) return;
       if (low === item.volume.robust_min && high === item.volume.robust_max) delete tone.range;
-      else if (Number.isFinite(low) && Number.isFinite(high) && low < high) tone.range = [low, high];
+      // NiiVue gives the pair the other way round for a file that scales its values by a negative number.
+      else if (Number.isFinite(low) && Number.isFinite(high) && low !== high) tone.range = [Math.min(low, high), Math.max(low, high)];
       update();
     },
   };

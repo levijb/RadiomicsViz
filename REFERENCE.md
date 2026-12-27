@@ -22,7 +22,7 @@ and [output formats](docs/output-formats.md) for compatible inputs.
 
 | Input | Options |
 | --- | --- |
-| Images | `--image`, with optional `--mask`, `--labels` or `--map` overlays. Repeat an overlay option to add more layers. |
+| Images | `--image`, with optional `--mask`, `--labels` or `--map` overlays. Repeat an overlay option to add more layers. `--simple` opens the plain page instead of the Multi viewer. |
 | Results bundle | `--results`, with `--source-root NAME=PATH` for external images |
 | Published MRI dataset | `--dataset` |
 | Regions manifest | `--manifest` |
@@ -34,11 +34,25 @@ radiomicviz view --dataset published
 radiomicviz view --manifest out/manifest/regions_manifest.csv
 ```
 
-`--image` opens a simpler page that shows one overlay at a time. The empty
-workspace can combine several layers. There, use **File** or the **+** buttons to
-open local files in the Multi viewer. The dialogs run on the computer hosting the viewer. Windows
-uses system file dialogs and other desktops use Tk. On a headless host, supply
-`--results`, `--image`, `--dataset`, or `--manifest` directly.
+`--image` opens the Multi viewer on the files you name, as if you had picked
+them from the **File** menu. Every `--mask` and `--labels` file is on display as
+a mask / segmentation, and so is the first `--map`. More maps wait under
+**Individual maps**. From there on the choices are yours: the page keeps what you
+change, and **File** or the **+** buttons add more files. If one of the named
+files cannot be shown, for example a mask that lies outside the image, the
+command stops and names it. A 4D overlay on a 4D image waits, like a picked one,
+until you confirm that its frames are in the same order.
+
+Add `--simple` for the plain page of earlier versions, which shows one overlay
+at a time. It starts even if an overlay cannot be shown, and says so beside it.
+
+The dialogs of **File** run on the computer hosting the viewer. Windows uses
+system file dialogs and other desktops use Tk. On a headless host, supply
+`--results`, `--image`, `--dataset`, or `--manifest` directly. With
+`--allow-remote` on another interface than this computer's own, **File** and the
+**+** buttons are off. Their dialogs would open where the user is not, and no
+user should change or empty what the others see. The viewer keeps the files that
+it was started with.
 
 **File → Clear workspace** forgets the picked files and frame confirmations. If
 another tab changes the active study, reload when prompted.
@@ -185,7 +199,7 @@ clears the temporary zoom. **Reset zoom** also returns shared zoom to 1×.
 Drag a box on a slice with the right mouse button to set the background's
 contrast from the values inside the box. The contrast stays when you change the
 frame, and a double-click restores it. Drag with the middle button to move the
-slices, and use **Reset zoom** to move them back. The `--image`, `--dataset` and
+slices, and use **Reset zoom** to move them back. The `--simple`, `--dataset` and
 `--manifest` pages have **Reset view** instead, which restores the contrast,
 crosshair, position and zoom together.
 

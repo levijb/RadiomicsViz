@@ -156,7 +156,7 @@ def scaled_labels(browser, work, exe, base):
     low = write("Negative bound.nii", [-16777217, -1, 16777215])
     below = write("Below negative bound.nii.gz", [-16777218, -1, 16777215])
     fraction = write("Fraction.nii.gz", [0, 1, 2], slope=0.5, intercept=0)
-    args = ["--image", base, "--map", fraction]
+    args = ["--simple", "--image", base, "--map", fraction]
     for path in [*bad, *good, low, below, fraction]:
         args.extend(("--labels", path))
     args.extend(("--mask", bad[0]))
@@ -246,7 +246,7 @@ def tilted_qforms(browser, work, exe):
         image.header.set_qform(affine, 1)
         assert sum(float(image.header["quatern_" + axis])**2 for axis in "bcd") > 1
         nib.save(image, path)
-        with server(exe, ["--image", path], work) as url, page_at(browser, url) as page:
+        with server(exe, ["--simple", "--image", path], work) as url, page_at(browser, url) as page:
             observe_renderer(page)
             page.wait_for_function("() => Boolean(window.nativeAcceptanceViewer)")
             go(page, world, direct=True)
@@ -273,7 +273,7 @@ def main(exe, python):
 
                 check_crops(page, segmentation, scalar, select_manual)
 
-        with server(exe, ["--image", base, "--labels", segmentation, "--map", scalar], work) as url:
+        with server(exe, ["--simple", "--image", base, "--labels", segmentation, "--map", scalar], work) as url:
             with page_at(browser, url) as page:
                 def select_direct(path):
                     kind = "labels" if path == segmentation else "map"

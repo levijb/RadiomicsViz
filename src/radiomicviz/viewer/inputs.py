@@ -266,7 +266,7 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
                 info.update(error=error.message)
         if manual:
             return jsonify(files=entries, background=base.id if base else None, workspace=manual.id,
-                           map_collections=manual.map_collections())
+                           map_collections=manual.map_collections(), opened=manual.opened)
         return jsonify(entries)
 
     @app.route("/api/files/<lid>", methods=["GET", "POST"])

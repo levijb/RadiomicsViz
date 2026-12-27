@@ -91,8 +91,8 @@ You can also name your files on the command line.
 | A dataset from [mriDICOMpipeline](https://github.com/levijb/mriDICOMpipeline) | `radiomicviz view --dataset Selected` |
 | An older run's regions manifest | `radiomicviz view --manifest regions_manifest.csv` |
 
-`--image` opens a simpler page that shows one overlay at a time. To combine layers, start with `radiomicviz view`
-and use the **File** menu. The [viewer reference](REFERENCE.md) explains every option.
+`--image` opens the same Multi viewer as the **File** menu, with the masks and the first map already on display.
+The [viewer reference](REFERENCE.md) explains every option.
 
 ## 4D feature maps
 

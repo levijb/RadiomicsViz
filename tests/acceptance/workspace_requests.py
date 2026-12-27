@@ -521,7 +521,7 @@ def main(exe, python, *selected):
             values = np.random.default_rng(4).integers(1, 90, (*SHAPE, 3)).astype(np.int16)
             base = volume(work / "direct", "Base.nii", values)
             overlay = volume(work / "direct", "Overlay.nii", values.astype(np.float32), (20, 0, 0))
-            with server(exe, ["--image", base, "--map", overlay], work) as url, page_at(browser, url) as page:
+            with server(exe, ["--simple", "--image", base, "--map", overlay], work) as url, page_at(browser, url) as page:
                 check(page)
 
         try:
