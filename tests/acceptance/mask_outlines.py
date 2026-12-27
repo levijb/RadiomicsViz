@@ -12,7 +12,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from browser import installed, observe_renderer, page_at, server, viewer_process
-from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, volume
+from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, snapshot, volume
 from open_viewer import PICKER_DRIVER
 from workspace_requests import results_index
 
@@ -176,6 +176,7 @@ def outlined(page, files):
     width = panel.get_by_role("slider", name="Region.nii line width")
     expect(width).to_have_value("2")
     lined = at(page, inside)
+    snapshot(page, "mask-outlines")
     assert lined[:2] == [plain, plain] and lined[2:] == filled[2:], (lined, filled, plain)
     # A run across an edge meets a line of two pixels, in the color of the label on that side.
     for first, second, color in (((-9, 0, 0), (-4, 0, 0), CORAL), ((4, 0, 0), (7, 0, 0), CYAN),

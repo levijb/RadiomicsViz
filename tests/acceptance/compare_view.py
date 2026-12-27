@@ -10,7 +10,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from browser import installed, page_at, server, viewer_process
-from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, volume
+from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, snapshot, volume
 from open_viewer import PICKER_DRIVER, layer_panel
 from workspace_requests import results_index
 
@@ -133,6 +133,7 @@ def linked(page, files):
     expect(page.locator("#background-readout")).to_have_text("First.nii  |  Voxel intensity: 200")
     expect(page.locator("#readout")).to_contain_text("Second.nii  |  Voxel intensity: 180")
     same_spot(page, LANDMARK)
+    snapshot(page, "two-scans-side-by-side")
     page.locator("#results-crosshairs").uncheck()
     for viewer in ("gl", "gl-compare"):
         here, beside = brightness(page, viewer, LANDMARK)

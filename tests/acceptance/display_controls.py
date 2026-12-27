@@ -11,7 +11,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from browser import installed, observe_renderer, page_at, server, viewer_process
-from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, sample, volume
+from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, sample, snapshot, volume
 from open_viewer import PICKER_DRIVER, layer_panel
 from stray_input import drag, image_point
 
@@ -267,6 +267,8 @@ def map_threshold(page, files):
 
     enter(controls["cut"], 20)
     expect(controls["cut handle"]).to_have_value("20")
+    panel.scroll_into_view_if_needed()
+    snapshot(page, "contrast-threshold-color-bar")
     # Fade: 10 and 15 are fainter the further they lie below 20. From 20 on the color is whole.
     faint = [far(color, plain[column]) for column, color in zip((14, 15, 16), colors(page, 14, 15, 16))]
     assert 0 < faint[0] < faint[1] < faint[2], faint

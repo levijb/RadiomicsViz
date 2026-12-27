@@ -10,8 +10,8 @@
 RadiomicsViz is a read-only viewer for NIfTI and NRRD images. It runs on your own computer: nothing is
 uploaded, and your files are never changed. Research software, not for clinical use.
 
-[Quick start](#quick-start) · [Open your data](#open-your-data) · [4D feature maps](#4d-feature-maps) ·
-[Viewer reference](REFERENCE.md) · [Installation](INSTALLATION_DETAILS.md)
+[Quick start](#quick-start) · [Open your data](#open-your-data) · [In the viewer](#in-the-viewer) ·
+[4D feature maps](#4d-feature-maps) · [Viewer reference](REFERENCE.md) · [Installation](INSTALLATION_DETAILS.md)
 
 <p align="center">
   <img src="docs/images/tumor-regions.png" width="100%" alt="The viewer showing a brain MRI from three sides and in 3D. A tumor in the right hemisphere is colored by region: necrotic core in red, enhancing tumor in yellow and edema in cyan. The sidebar lists the measurements recorded for the enhancing tumor.">
@@ -94,6 +94,17 @@ You can also name your files on the command line.
 `--image` opens the same Multi viewer as the **File** menu, with the masks and the first map already on display.
 The [viewer reference](REFERENCE.md) explains every option.
 
+## In the viewer
+
+- **Contrast and threshold.** Set the range of a scan or a map with two handles. Hide or fade a map below a
+  threshold, and read its values off the [color bar](REFERENCE.md#contrast-threshold-and-color-bar).
+- **Two scans side by side.** [Compare](REFERENCE.md#two-scans-side-by-side) a second scan at the same place
+  and zoom. Places are matched by the files' own coordinates.
+- **Mask outlines.** Draw a mask as a [line](REFERENCE.md#masks-and-labels), so that the scan shows through.
+- **Pictures.** [Save](REFERENCE.md#save-a-picture) the views as a PNG at up to four times their size.
+- **Keys.** The arrows step through slices, **H** hides the overlays while you hold it, and **?** lists
+  [the rest](REFERENCE.md#keyboard-shortcuts).
+
 ## 4D feature maps
 
 Open a 4D scan, add its 4D feature map, and step through both with one slider. The crosshair stays at the same
@@ -115,7 +126,8 @@ See [4D frames](REFERENCE.md#4d-frames) for pairing layers, frame times, color r
 ## Documentation
 
 - [Installation and upgrades](INSTALLATION_DETAILS.md): setup on Windows and Linux, and how to run the tests.
-- [Viewer reference](REFERENCE.md): layers, colors, alignment checks, 4D frames and remote access.
+- [Viewer reference](REFERENCE.md): layers, colors, contrast, pictures, keys, alignment checks, 4D frames and
+  remote access.
 - [Output formats](docs/output-formats.md): how to save results so that the viewer can open them.
 - [Results schema](contract/results-v1.schema.json): the exact definition of `results.json`, version 1.
 - [Changelog](CHANGELOG.md): what changed in each version.

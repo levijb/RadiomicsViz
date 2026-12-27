@@ -12,7 +12,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from browser import installed, observe_renderer, page_at, resize, server, viewer_process
-from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, volume
+from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, snapshot, volume
 from open_viewer import PICKER_DRIVER
 from workspace_requests import results_index
 
@@ -120,6 +120,7 @@ def pictures(page, files):
     expect(choice["size"]("2×")).to_have_attribute("aria-pressed", "true")
     expect(choice["note"]).to_have_text(f"{2 * width + 184} × {2 * height} pixels")
     preview = page.locator("#save-picture-preview").evaluate("canvas => [canvas.width, canvas.height]")
+    snapshot(page, "save-picture")
     assert preview[0] <= 520 and abs(preview[0] / preview[1] - (width + 92) / height) < 0.02, preview
 
     name, full = save(page)

@@ -11,7 +11,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from browser import installed, page_at, server, viewer_process
-from manual_workspace import SHAPE, displayed, masks, pick, read, ready, volume
+from manual_workspace import SHAPE, displayed, masks, pick, read, ready, snapshot, volume
 from open_viewer import PICKER_DRIVER, layer_panel
 
 # The File menu's dialogs answer from a list, as in the other checks, and the command line names files as well.
@@ -71,6 +71,7 @@ def opened(page, files):
     read(page, "Mask.nii", 1, INSIDE)
     read(page, "First map.nii", 12.5, INSIDE, quantity="Voxel value")
     read(page, "Zones.nii", 5, ZONE)
+    snapshot(page, "command-line-files")
 
     # A reload brings back what the user left, not what the command line named.
     masks(page, "Zones.nii", False)

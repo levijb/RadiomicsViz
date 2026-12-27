@@ -164,8 +164,11 @@ def manual(page, base, alternate, long_mask, map_name):
     # Opened details survive the frame change above. Close them to measure the panels alone.
     expect(panel.locator("details")).to_have_attribute("open", "")
     panel.get_by_text("Spatial geometry information").click()
-    # The folder chooser and displayed map summary add rows to the loaded panel.
+    # A window that is tall enough for everything in the sidebar. How tall that is depends on the fonts,
+    # which are larger on Linux, so the sidebar says how much it lacks.
     page.set_viewport_size({"width": 1200, "height": 2200})
+    lacking = assert_width(page, NARROW)
+    page.set_viewport_size({"width": 1200, "height": 2240 + lacking["scrollHeight"] - lacking["clientHeight"]})
     fits = assert_width(page, NARROW)
     assert fits["scrollWidth"] == fits["clientWidth"] and fits["scrollHeight"] == fits["clientHeight"], fits
     assert fits["width"] - fits["clientWidth"] == 1, fits

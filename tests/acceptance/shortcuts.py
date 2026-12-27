@@ -11,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from browser import installed, observe_renderer, page_at, server, viewer_process
 from compare_view import WATCH
-from manual_workspace import SHAPE, displayed, pick, ready, volume
+from manual_workspace import SHAPE, displayed, pick, ready, snapshot, volume
 from open_viewer import PICKER_DRIVER
 from workspace_requests import results_index
 
@@ -250,6 +250,7 @@ def controls(page, files):
     expect(opener).to_have_attribute("aria-expanded", "true")
     for key in ("↑", "←", "H", "C", "?"):
         expect(listed.locator("kbd").filter(has_text=key).first).to_be_visible()
+    snapshot(page, "keyboard-shortcuts")
     # The keys still work while the list is open.
     page.keyboard.press("c")
     expect(lines).to_be_checked()
