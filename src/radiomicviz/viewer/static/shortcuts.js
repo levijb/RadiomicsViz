@@ -179,9 +179,11 @@ function createShortcuts({viewer, compare}) {
 
   list.addEventListener("beforetoggle", event => {
     if (event.newState !== "open") return;
+    // Under its button, or in the window's corner where a narrow window has no room for the button.
     const anchor = opener.getBoundingClientRect();
-    list.style.top = anchor.bottom + 4 + "px";
-    list.style.right = Math.max(4, window.innerWidth - anchor.right) + "px";
+    const shown = anchor.width > 0;
+    list.style.top = (shown ? anchor.bottom + 4 : 8) + "px";
+    list.style.right = (shown ? Math.max(4, window.innerWidth - anchor.right) : 4) + "px";
   });
   list.addEventListener("toggle", event => opener.setAttribute("aria-expanded", String(event.newState === "open")));
 }

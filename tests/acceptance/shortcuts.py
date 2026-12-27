@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from browser import installed, observe_renderer, page_at, server, viewer_process
+from browser import installed, observe_renderer, page_at, resize, server, viewer_process
 from compare_view import WATCH
 from manual_workspace import SHAPE, displayed, pick, ready, snapshot, volume
 from open_viewer import PICKER_DRIVER
@@ -262,6 +262,21 @@ def controls(page, files):
     page.keyboard.press("Escape")
     expect(listed).to_be_hidden()
     expect(opener).to_have_attribute("aria-expanded", "false")
+    # A narrow window has no room for the button in its header, which stays as tall as it was. The key
+    # still shows the list, inside the window.
+    resize(page, 390, 760)
+    expect(opener).to_be_hidden()
+    header = page.locator(".topbar").bounding_box()["height"]
+    page.locator("#gl").focus()
+    page.keyboard.press("?")
+    expect(listed).to_be_visible()
+    box = listed.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 390 and box["y"] >= 0, box
+    assert page.locator(".topbar").bounding_box()["height"] == header
+    page.keyboard.press("?")
+    expect(listed).to_be_hidden()
+    resize(page, 1200, 900)
+    expect(opener).to_be_visible()
 
     # A key that is typed into a field, used on a slider or pressed with Ctrl is not a shortcut.
     before = crosshair(page)
