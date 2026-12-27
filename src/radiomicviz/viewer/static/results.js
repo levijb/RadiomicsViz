@@ -543,6 +543,7 @@
     outlines = createOutlines(nv);
     colorBar = createColorBar(nv);
     createPictureSaver({viewer: nv, compare, colorBar});
+    createShortcuts({viewer: nv, compare});
     nv.onLocationChange = location => {
       readout.show(location);
       colorBar.locate(location);

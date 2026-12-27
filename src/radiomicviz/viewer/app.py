@@ -95,6 +95,7 @@ def build_app(
         if opening:
             # Raises VolumeError for a file that cannot be shown. The caller reports it before anything is served.
             first = manual.open(image, (*masks, *labels), maps)
+            manual.shared = not dialogs
             image = None
     catalog = layout.Catalog(manifest_path, variant=variant) if manifest_path is not None else None
     published = None

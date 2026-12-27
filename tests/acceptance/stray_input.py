@@ -29,6 +29,8 @@ WINDOW = """() => {
 # 3D camera, the arrows the frame, and ? opens a message with NiiVue's version.
 KEYS = ("v", "c", "p", "m", "h", "j", "k", "l", "Control+u", "Control+d", "ArrowRight", "?")
 PAGE_KEYS = ("j", "k", "n", "p", "o", "r")
+# The Multi viewer has keys of its own, which shortcuts.py checks.
+WORKSPACE_KEYS = tuple(key for key in KEYS if key not in ("c", "h", "ArrowRight", "?"))
 
 
 def image_point(page, x, y):
@@ -123,11 +125,11 @@ def manual(browser, python, work, dropped):
         displayed(page, "Sparse segmentation.nii")
         check_drop(page, dropped)
         expect(page.locator("#image-name")).to_have_text("T1.nii")
-        check_keys(page)
+        check_keys(page, WORKSPACE_KEYS)
         check_mouse(page, page.get_by_role("button", name="Reset zoom"))
         # The 3D view has its own keys, which turn it.
         page.get_by_role("button", name="3D", exact=True).click()
-        check_keys(page, solid=True)
+        check_keys(page, WORKSPACE_KEYS, solid=True)
         expect(page.get_by_role("button", name="3D", exact=True)).to_have_attribute("aria-pressed", "true")
     print("File menu: a dropped file, NiiVue's keys and panning leave no change behind.")
 
@@ -141,7 +143,7 @@ def results(browser, exe, work, dropped):
         expect(page.locator("#image-name")).to_have_text("flair.nii")
         page.wait_for_function("() => window.nativeAcceptanceViewer?.volumes.length > 0")
         check_drop(page, dropped)
-        check_keys(page)
+        check_keys(page, WORKSPACE_KEYS)
     print("Results: a dropped file and NiiVue's keys leave no change behind.")
 
 

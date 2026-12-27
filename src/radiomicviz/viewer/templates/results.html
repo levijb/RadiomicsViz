@@ -70,8 +70,25 @@
     {% endif %}
     <button id="save-picture" type="button" popovertarget="save-picture-options" aria-expanded="false"
             disabled autocomplete="off">Save picture…</button>
+    <button id="shortcut-button" type="button" popovertarget="shortcut-list" aria-expanded="false"
+            aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
   </div>
 </header>
+<div id="shortcut-list" popover role="dialog" aria-labelledby="shortcut-title">
+  <h2 id="shortcut-title">Keyboard shortcuts</h2>
+  <dl>
+    <div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Next or previous slice of the pane under the pointer</dd></div>
+    <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>One voxel left or right in that pane</dd></div>
+    <div><dt><kbd>,</kbd><kbd>.</kbd></dt><dd>Previous or next frame of a 4D image</dd></div>
+    <div><dt><kbd>1</kbd><kbd>2</kbd></dt><dd>Multi view or 3D view</dd></div>
+    <div><dt><kbd>H</kbd></dt><dd>Hide the overlays while held</dd></div>
+    <div><dt><kbd>C</kbd></dt><dd>Crosshairs on or off</dd></div>
+    <div><dt><kbd>+</kbd><kbd>−</kbd></dt><dd>Zoom in or out</dd></div>
+    <div><dt><kbd>R</kbd></dt><dd>Reset zoom</dd></div>
+    <div><dt><kbd>?</kbd></dt><dd>Show or hide this list</dd></div>
+  </dl>
+  <p>Click the image first. Keys keep their own use in fields, lists, sliders and open menus.</p>
+</div>
 <div id="save-picture-options" popover role="dialog" aria-label="Save picture">
   <canvas id="save-picture-preview" aria-label="Preview of the picture"></canvas>
   <label><input id="save-picture-letters" type="checkbox" checked autocomplete="off"> Direction letters</label>
@@ -201,6 +218,7 @@
   <script src="{{ url_for('static', filename='outlines.js') }}"></script>
   <script src="{{ url_for('static', filename='compare.js') }}"></script>
   <script src="{{ url_for('static', filename='picture.js') }}"></script>
+  <script src="{{ url_for('static', filename='shortcuts.js') }}"></script>
   {% if source == "results" %}
     <script src="{{ url_for('static', filename='zone_selection.js') }}"></script>
     <script src="{{ url_for('static', filename='results.js') }}"></script>

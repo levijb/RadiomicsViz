@@ -130,7 +130,8 @@ function createOutlines(viewer) {
     },
     // Draw the lines of one slice pane. The context is clipped to the pane.
     draw(context, tile, dpr) {
-      if (!layers.length) return;
+      // A key can put every overlay away for a moment (shortcuts.js).
+      if (!layers.length || viewer.overlaysHidden) return;
       const kind = tile.axCorSag;
       const [across, up, through] = axesOf(kind);
       const background = viewer.volumes[0];

@@ -31,7 +31,7 @@ OWNED = {
     "viewer/static/study.js", "viewer/static/manual.js", "viewer/static/colors.js", "viewer/static/panes.js",
     "viewer/manual.py", "viewer/templates/manual_controls.html", "viewer/templates/ras_controls.html",
     "viewer/static/display.js", "viewer/static/compare.js", "viewer/static/outlines.js",
-    "viewer/static/picture.js",
+    "viewer/static/picture.js", "viewer/static/shortcuts.js",
 }
 
 
@@ -166,6 +166,7 @@ def check_installed_wheel(check):
                     ("pane_navigation", exe, python), ("stray_input", exe, python),
                     ("missing_script", exe), ("display_controls", exe, python), ("compare_view", exe, python),
                     ("mask_outlines", exe, python), ("save_picture", exe, python), ("command_line", exe, python),
+                    ("shortcuts", exe, python),
                 )], cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)

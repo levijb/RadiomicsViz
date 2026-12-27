@@ -204,8 +204,12 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
             return grid, revision, None
         return pair(grid, revision, _inspect_source(base.path))
 
+    # A workspace on this computer has one user, whose tabs share what they confirmed. Any other page, and a
+    # workspace that other computers reach, keeps it for each browser.
+    own = bool(manual) and not manual.shared
+
     def order_confirmed(layer, revision):
-        if manual:
+        if own:
             return manual.order_confirmed(base.id, layer.id, revision)
         return session.get(layer.id) == revision
 
@@ -290,7 +294,7 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
             if (request.args.get("same_order") != "1" or driver is None or grid.series is None
                     or driver.series is None or grid.frames != driver.frames):
                 raise VolumeError("frame", "Use overlapping sequences with the same frame count.")
-            if manual:
+            if own:
                 from .launcher import STUDY_HEADER, stale_study
 
                 if not manual.confirm_order(request.headers.get(STUDY_HEADER), base.id, lid, revision):

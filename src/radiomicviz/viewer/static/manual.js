@@ -575,6 +575,7 @@
     outlines = createOutlines(nv);
     colorBar = createColorBar(nv);
     createPictureSaver({viewer: nv, compare, colorBar});
+    createShortcuts({viewer: nv, compare});
     scan = createScanPanel();
     // The right mouse button and a double-click set the first layer's contrast.
     nv.onIntensityChange = volume => {

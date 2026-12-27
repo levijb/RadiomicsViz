@@ -52,7 +52,8 @@ system file dialogs and other desktops use Tk. On a headless host, supply
 `--allow-remote` on another interface than this computer's own, **File** and the
 **+** buttons are off. Their dialogs would open where the user is not, and no
 user should change or empty what the others see. The viewer keeps the files that
-it was started with.
+it was started with, and each browser confirms the frame order of a 4D overlay
+for itself.
 
 **File → Clear workspace** forgets the picked files and frame confirmations. If
 another tab changes the active study, reload when prompted.
@@ -202,6 +203,31 @@ frame, and a double-click restores it. Drag with the middle button to move the
 slices, and use **Reset zoom** to move them back. The `--simple`, `--dataset` and
 `--manifest` pages have **Reset view** instead, which restores the contrast,
 crosshair, position and zoom together.
+
+### Keyboard shortcuts
+
+The Multi viewer has keys for what you do most. Press **?**, or the **?** button
+at the right of the header, to see them on the page.
+
+| Key | What it does |
+| --- | --- |
+| ↑ ↓ | Next or previous slice of the pane under the pointer |
+| ← → | One voxel left or right in that pane |
+| , . | Previous or next frame of a 4D image |
+| 1 2 | Multi view or 3D view |
+| H | Hides the overlays for as long as you hold it |
+| C | Crosshairs on or off |
+| + − | Zoom in or out |
+| R | Reset zoom, which also moves the slices back |
+| ? | Shows or hides the list of keys |
+
+A step is one voxel of the background. With the pointer away from the image, the
+arrows stay with the pane they used last. With two scans side by side they act
+on the viewer under the pointer, and the other one follows.
+
+Keys are not shortcuts while you type in a field, use a list or a slider, hold
+Ctrl or Alt, or have the File menu or a popup open. Click the image to give the
+keys back to it.
 
 ## Results bundles
 

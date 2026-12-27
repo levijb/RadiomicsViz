@@ -160,3 +160,34 @@ def test_the_plain_page_is_for_an_image(tmp_path):
     app = build_app(None, image=save(tmp_path / "first.nii"), access_token=TOKEN)
     page = app.test_client().get("/?token=" + TOKEN, follow_redirects=True).get_data(as_text=True)
     assert "viewer-workspace" not in page and 'id="viewer-file"' not in page
+
+
+def test_each_browser_of_a_shared_viewer_confirms_the_frame_order_for_itself(tmp_path):
+    cine, rising = save(tmp_path / "cine.nii", (6, 6, 6, 3)), save(tmp_path / "rising.nii", (6, 6, 6, 3))
+
+    def entry(client, headers):
+        layer = client.get("/api/files", headers=headers).json["opened"]["map"]
+        listed = client.get("/api/files?layer=" + layer, headers=headers).json["files"]
+        return next(found for found in listed if found["id"] == layer)
+
+    for dialogs in (False, True):
+        app = build_app(None, image=cine, maps=(rising,), access_token=TOKEN, full=True, dialogs=dialogs)
+        browsers = []
+        for _ in range(2):
+            client = app.test_client()
+            page = client.get("/?token=" + TOKEN, follow_redirects=True).get_data(as_text=True)
+            browsers.append((client, {"X-RadiomicsViz-Study": page.split('data-study="')[1].split('"')[0]}))
+        first, second = browsers
+        found = entry(*first)
+        assert found["can_pair"] and not found["same_order"] and not entry(*second)["same_order"]
+        url = f"/api/files/{found['id']}?revision={found['revision']}"
+        assert first[0].post(url + "&same_order=1", headers=first[1]).status_code == 204
+        assert entry(*first)["same_order"]
+        assert first[0].get(url + "&frame=0", headers=first[1]).status_code == 200
+        # On this computer the tabs are one user's. A user at another computer has confirmed nothing.
+        assert entry(*second)["same_order"] == dialogs
+        answer = second[0].get(url + "&frame=0", headers=second[1])
+        assert answer.status_code == (200 if dialogs else 422), answer.status_code
+        if not dialogs:
+            assert answer.json["message"] == "Confirm same-order frame correspondence or inspect independently."
+

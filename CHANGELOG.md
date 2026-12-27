@@ -20,6 +20,10 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Contrast controls: a map sequence keeps its settings in a frame that has one
   value, and a file that scales its values by a negative number has its lowest
   value at the low end.
+- Added keyboard shortcuts to the Multi viewer: arrows for slices and voxels,
+  comma and full stop for frames, 1 and 2 for the view mode, H to hide the
+  overlays while held, C for crosshairs, + and − for zoom, R to reset it, and ?
+  for the list.
 - Added "Save picture" to the Multi viewer: a PNG of the views at one, two or
   four times their size, with or without direction letters, crosshairs and the
   color bar.

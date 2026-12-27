@@ -35,6 +35,8 @@ class ManualFiles:
         self._lock = threading.Lock()
         # What a command line asked to show: a background, and the overlays that start on it.
         self.opened = None
+        # Whether users at other computers see these files too. What one of them confirms is then theirs alone.
+        self.shared = False
 
     def open(self, image, masks=(), maps=()):
         """Start with the files of a command line. Returns the background.
