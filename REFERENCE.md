@@ -56,6 +56,13 @@ color when it disappears and returns. Above the limit the viewer shows a
 diagnostic and uses a solid color. Voxel readouts retain the original IDs in
 both modes.
 
+Each mask also has a **Style**. **Filled** paints its voxels. **Outline** draws
+lines along the edges of its voxels in the three slices and leaves the inside
+clear, so that the tissue stays visible. The lines surround exactly the voxels
+that Filled would paint, take the mask's color and opacity, and are 1 to 5
+pixels wide. The 3D view has no such lines and shows an outlined mask filled. A
+mask that is shown on its own, without a background, has no Style.
+
 ## Quantitative maps
 
 Open continuous or probability data through **Quantitative map**. Add a single

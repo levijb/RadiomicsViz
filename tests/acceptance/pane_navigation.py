@@ -202,7 +202,7 @@ def manual(browser, work, python):
             recolored = map_over_mask(page, panels, points, values)
             assert recolored[0] != original[0]
             opacity_slider(panels[-1]).fill("0.5")
-            expect(panels[-1].locator("output")).to_have_text("0.50")
+            expect(panels[-1].locator(".manual-style > label output")).to_have_text("0.50")
             settle(page)
             blended, = sample(page, points[:1])
             panels[-1].get_by_role("checkbox", name="Show layer").uncheck()

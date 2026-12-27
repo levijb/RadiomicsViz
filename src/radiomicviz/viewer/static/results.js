@@ -24,7 +24,7 @@
   ]));
   // Each layer's contrast and threshold, for as long as the page is open.
   const tones = new Map();
-  let lockedRange = null, colorBar, compare;
+  let lockedRange = null, colorBar, compare, outlines;
   let displayed = new Map(), lastView, setPaneReference, positionNotice = "";
   // "listing": the page is waiting for a file list that it will show. "roiOff": the user chose None.
   let listing = false, roiOff = false;
@@ -53,6 +53,18 @@
     style.tone = createToneControls({nv, changed: toneChanged, lock: key === "overlay"
       ? {get: () => lockedRange, set: range => { lockedRange = range; }} : null});
     style.fieldset.querySelector("[data-tone]").append(style.tone.node);
+    style.lines = createOutlineControls(() => showOutlines());
+    style.fieldset.querySelector("[data-outline]").append(style.lines.node);
+  }
+
+  function showOutlines() {
+    // The masks on display whose style is Outline.
+    outlines?.set(Array.from(styles.values(), style => {
+      const item = style.item;
+      const settings = item?.classification && item.overlay && style.visible.checked && toneOf(item.id);
+      return settings?.outline ? {volume: item.volume, width: settings.outlineWidth ?? 2,
+        opacity: Number(style.opacity.value), color: item.slotColor} : null;
+    }).filter(Boolean));
   }
 
   function showColorBar() {
@@ -106,6 +118,7 @@
       style.item = null;
       style.color.replaceChildren();
       style.tone.hide();
+      style.lines.hide();
       return;
     }
     // Keep hidden volumes on the same physical grid and frame as visible volumes.
@@ -114,10 +127,14 @@
     const apply = value => {
       const color = applyColor(item, config, value);
       if (!color) {
+        style.lines.hide();
         style.tone.show(item, toneOf(item.id), item.name);
         return;
       }
       style.tone.hide();
+      // On its own, a mask has no tissue under it to show, and NiiVue paints the first layer everywhere.
+      if (item.overlay) style.lines.show(toneOf(item.id), item.name);
+      else style.lines.hide();
       if (key === "overlay") labelLegend(get("results-legend"), item, color, item.recorded);
     };
     if (style.item !== item) {
@@ -127,6 +144,7 @@
         apply(value);
         nv.updateGLVolume();
         showColorBar();
+        showOutlines();
       });
     }
     apply(selected);
@@ -247,7 +265,7 @@
     get("results-legend").textContent = "";
     for (const key of styles.keys()) applyLayerStyle(key, displayed.get(key));
     showColorBar();
-    render.commit(drawn, world, JSON.stringify(region?.key.slice(0, 2)));
+    if (render.commit(drawn, world, JSON.stringify(region?.key.slice(0, 2)))) showOutlines();
   }
 
   function currentPosition() {
@@ -480,6 +498,7 @@
       applyOpacity(styles.get(key), displayed.get(key));
       redrawStyles.schedule(event.target.matches("[data-visible]"));
       showColorBar();
+      showOutlines();
     }
   });
   get("reconnect-submit").addEventListener("click", async (event) => {
@@ -521,6 +540,7 @@
     setPaneReference = bindWorkspaceControls(nv, {beside: () => compare?.partner(nv)});
     compare = createCompareView({viewer: nv, options: viewerOptions, onValue: readout.setBeside, onTone() {}});
     capFadeOpacity(nv);
+    outlines = createOutlines(nv);
     colorBar = createColorBar(nv);
     nv.onLocationChange = location => {
       readout.show(location);

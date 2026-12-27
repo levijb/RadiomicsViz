@@ -83,7 +83,24 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     });
   }
 
-  const draw2D = viewer.draw2D.bind(viewer);
+  const drawSlice = viewer.draw2D.bind(viewer);
+  const draw2D = (...args) => {
+    // An outlined mask is not filled in the slices: they get the overlays without it (outlines.js).
+    const slices = viewer.outlines?.slices;
+    if (!slices) return drawSlice(...args);
+    const gl = viewer.gl, whole = viewer.overlayTexture;
+    const show = overlays => {
+      viewer.overlayTexture = overlays;
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_3D, overlays);
+    };
+    show(slices);
+    try {
+      return drawSlice(...args);
+    } finally {
+      show(whole);
+    }
+  };
   viewer.draw2D = (rect, type, slice, size) => {
     if (!imageSizes.has(type)) return draw2D(rect, type, slice, size);
     // Niivue uses the same pan and scale for the raster and the screen-to-world tile.
@@ -183,6 +200,7 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
       if (tile.axCorSag === render) {
         if (enabled.checked) drawRenderGuide(tile, world, dpr);
       } else if (Number.isFinite(tile.sliceFrac)) {
+        viewer.outlines?.draw(context, tile, dpr);
         if (enabled.checked) {
           const [left, top, w, h] = tile.leftTopWidthHeight;
           const [u, v] = viewer.swizzleVec3MM(world, tile.axCorSag);

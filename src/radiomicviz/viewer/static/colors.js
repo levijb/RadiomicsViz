@@ -273,6 +273,8 @@ function applyColor(item, config, value) {
     lut.A[i] = 255;
   });
   volume.setColormapLabel(lut);
+  // The color of a value of volume.img, which holds places in this table. Outlines are drawn with it.
+  item.slotColor = slot => colors[info.overflow ? 0 : slot - firstColorSlot];
   return info.overflow ? () => colors[0] : id => colors[info.slots.get(id) - firstColorSlot];
 }
 

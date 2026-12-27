@@ -13,6 +13,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   Contrast alone never hides a value.
 - Added a color bar beside the image, for the map on display or the background,
   with a marker at the crosshair's value.
+- Added outlines for masks and segmentations. The slices show lines along the
+  edges of the voxels and nothing inside, and the 3D view stays filled.
 - Added two scans side by side. "Compare with" shows a second scan in a viewer
   of its own, linked to the first by position, zoom and view mode, with its own
   contrast. Places are matched by RAS coordinates, without registration.

@@ -36,7 +36,7 @@
   // The map being loaded. Mask, frame and other changes made meanwhile must keep it.
   let pendingMap = null;
   const layerPanels = new Map();
-  let colorBar, scan, compare, stale = false;
+  let colorBar, scan, compare, outlines, stale = false;
   // A locked range goes with the background, like its other choices.
   const mapLock = {
     get: () => selection.lock || null,
@@ -221,6 +221,11 @@
     colorBar.show(tone.look ? {id: item.volume.id, volume: item.volume, name: item.name, look: tone.look} : null);
   }
 
+  function showOutlines() {
+    // The masks on display whose style is Outline.
+    outlines.set(Array.from(layerPanels.values(), panel => panel.outlined()).filter(Boolean));
+  }
+
   function createScanPanel() {
     // The background's own panel. An overlay that is inspected on its own takes its place.
     const node = document.createElement("fieldset");
@@ -282,14 +287,24 @@
     const color = document.createElement("div"), legend = document.createElement("div");
     legend.className = "label-legend";
     const tone = createToneControls({nv, changed: toneChanged, lock: mapLock});
-    controls.append(visibility, opacity, color, legend, tone.node);
+    const lines = createOutlineControls(store => {
+      showOutlines();
+      if (store) save();
+    });
+    controls.append(visibility, opacity, color, legend, lines.node, tone.node);
 
     function apply(value) {
       const rgb = applyColor(item, config, value);
       if (rgb) {
         labelLegend(legend, item, rgb);
         tone.hide();
-      } else tone.show(item, style, layer.title);
+        // On its own, a mask has no tissue under it to show, and NiiVue paints the first layer everywhere.
+        if (item.overlay) lines.show(style, layer.title);
+        else lines.hide();
+      } else {
+        lines.hide();
+        tone.show(item, style, layer.title);
+      }
     }
     function applyOpacity() {
       item.volume.opacity = style.visible ? style.opacity : 0;
@@ -304,12 +319,14 @@
       updateOpacity(true);
       describeDisplayedMap();
       showColorBar();
+      showOutlines();
       save();
     });
     range.addEventListener("pointerdown", redrawStyles.beginDrag);
     range.addEventListener("input", () => {
       style.opacity = range.valueAsNumber;
       updateOpacity();
+      if (style.outline) showOutlines();
     });
     range.addEventListener("change", save);
 
@@ -348,16 +365,23 @@
             save();
             nv.updateGLVolume();
             showColorBar();
+            showOutlines();
           });
         }
         apply(selected);
         applyOpacity();
         rows.push(controls);
-      } else tone.hide();
+      } else {
+        item = null;
+        tone.hide();
+      }
       arrange(node, rows);
       if (confirmed) inspect.focus({preventScroll: true});
     }
-    return {node, show, tone};
+    // What to outline of this layer, if it is a mask on display in that style.
+    const outlined = () => (item?.classification && item.overlay && style.outline && style.visible
+      ? {volume: item.volume, width: style.outlineWidth ?? 2, opacity: style.opacity, color: item.slotColor} : null);
+    return {node, show, tone, outlined};
   }
 
   function showPanels(rows) {
@@ -488,6 +512,7 @@
       showColorBar();
       positionNotice = "";
       if (render.commit(drawn, world)) {
+        showOutlines();
         shownSolo = independent?.id ?? null;
         backgroundReady = true;
         enableOverlays();
@@ -534,6 +559,7 @@
     });
     compare = createCompareView({viewer: nv, options: viewerOptions, onValue: readout.setBeside, onTone: save});
     capFadeOpacity(nv);
+    outlines = createOutlines(nv);
     colorBar = createColorBar(nv);
     scan = createScanPanel();
     // The right mouse button and a double-click set the first layer's contrast.

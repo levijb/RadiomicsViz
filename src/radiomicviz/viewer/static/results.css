@@ -457,7 +457,7 @@
   border: 6px solid transparent;
   border-left: 10px solid #ffd34d;
 }
-.tone { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.tone, .outline-style { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .tone-row { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
 .tone-title { flex: 1; min-width: 0; }
 #results-sidebar .tone-row label { display: inline; flex: none; }
@@ -467,7 +467,7 @@
   text-align: right;
   font: 12px Consolas, ui-monospace, monospace;
 }
-.viewer-workspace .tone button { padding: 2px 8px; font-size: 12px; }
+.viewer-workspace :is(.tone, .outline-style) button { padding: 2px 8px; font-size: 12px; }
 .tone-presets button { flex: 1; }
 .tone-pair { display: flex; }
 .viewer-workspace .tone-pair button { border-radius: 0 4px 4px 0; }
