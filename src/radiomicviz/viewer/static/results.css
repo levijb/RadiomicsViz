@@ -38,7 +38,29 @@
 }
 /* The run title only takes the space that notices leave. */
 #results-run { flex: 1 1 0; max-width: max-content; margin-left: auto; }
-#results-rescan { flex: none; white-space: nowrap; }
+#results-rescan, #save-picture { flex: none; white-space: nowrap; }
+/* Alone in its corner of the header, the button still goes to the right. */
+#save-picture:first-child { margin-left: auto; }
+#save-picture-options {
+  position: fixed;
+  inset: auto;
+  width: min(300px, calc(100vw - 8px));
+  margin: 0;
+  padding: 10px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: 0 4px 12px #0008;
+  font-size: 12px;
+}
+#save-picture-options:popover-open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+#save-picture-preview { width: 100%; height: auto; background: #000; border: 1px solid var(--line); }
+#save-picture-options label { display: flex; align-items: center; gap: 6px; }
+#save-picture-options input { margin: 0; accent-color: var(--accent); }
+#save-picture-note { margin: 0; color: var(--muted); font: 11px Consolas, ui-monospace, monospace; }
+#save-picture-problem { margin: 0; color: #ff737a; font-size: 12px; line-height: 1.4; }
+.viewer-workspace #save-picture-save { padding: 6px; font-weight: 600; background: #172a53; border-color: #5388bd; }
 .workspace-title {
   color: var(--muted);
   font-size: 11px;
@@ -470,8 +492,9 @@
 .viewer-workspace :is(.tone, .outline-style) button { padding: 2px 8px; font-size: 12px; }
 .tone-presets button { flex: 1; }
 .tone-pair { display: flex; }
-.viewer-workspace .tone-pair button { border-radius: 0 4px 4px 0; }
-.viewer-workspace .tone-pair button:first-child { margin-right: -1px; border-radius: 4px 0 0 4px; }
+.viewer-workspace .tone-pair button { padding: 2px 8px; font-size: 12px; border-radius: 0 4px 4px 0; }
+.viewer-workspace .tone-pair button:not(:last-child) { margin-right: -1px; border-radius: 0; }
+.viewer-workspace .tone-pair button:first-child { border-radius: 4px 0 0 4px; }
 .tone-pair button[aria-pressed=true] { position: relative; }
 /* Two sliders on one track: only their handles take the pointer, and the colors lie between the handle centers. */
 .tone-track { position: relative; height: 22px; }

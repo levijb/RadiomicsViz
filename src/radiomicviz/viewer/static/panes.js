@@ -191,6 +191,9 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     const lineW = Math.max(1, Math.round(dpr));
     const lineH = Math.max(1, Math.round(canvas.height / canvas.clientHeight));
     const world = viewer.frac2mm(viewer.scene.crosshairPos, 0, true);
+    // A saved picture chooses its own marks (picture.js).
+    const lines = viewer.annotations ? viewer.annotations.crosshairs : enabled.checked;
+    const letters = viewer.annotations ? viewer.annotations.letters : true;
     for (const tile of viewer.screenSlices) {
       const bounds = paneBounds(tile);
       context.save();
@@ -198,10 +201,10 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
       context.rect(...bounds);
       context.clip();
       if (tile.axCorSag === render) {
-        if (enabled.checked) drawRenderGuide(tile, world, dpr);
+        if (lines) drawRenderGuide(tile, world, dpr);
       } else if (Number.isFinite(tile.sliceFrac)) {
         viewer.outlines?.draw(context, tile, dpr);
-        if (enabled.checked) {
+        if (lines) {
           const [left, top, w, h] = tile.leftTopWidthHeight;
           const [u, v] = viewer.swizzleVec3MM(world, tile.axCorSag);
           const x = Math.round(left + (u - tile.leftTopMM[0]) / tile.fovMM[0] * w - lineW / 2);
@@ -210,7 +213,7 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
           context.fillRect(x, bounds[1], lineW, bounds[3]);
           context.fillRect(bounds[0], y, bounds[2], lineH);
         }
-        drawDirections(tile, bounds, dpr);
+        if (letters) drawDirections(tile, bounds, dpr);
       }
       context.restore();
     }

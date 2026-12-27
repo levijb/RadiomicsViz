@@ -2,7 +2,8 @@
 
 [Start the viewer](#start-the-viewer) · [Masks and labels](#masks-and-labels) ·
 [Quantitative maps](#quantitative-maps) · [Contrast, threshold and color bar](#contrast-threshold-and-color-bar) ·
-[Two scans side by side](#two-scans-side-by-side) · [Alignment checks](#alignment-checks) ·
+[Two scans side by side](#two-scans-side-by-side) · [Save a picture](#save-a-picture) ·
+[Alignment checks](#alignment-checks) ·
 [Moving around](#moving-around) · [Results bundles](#results-bundles) ·
 [Published MRI datasets](#published-mri-datasets) · [4D frames](#4d-frames) ·
 [Regions manifest](#regions-manifest) · [Privacy and remote access](#privacy-and-remote-access) ·
@@ -130,6 +131,22 @@ slices below it. Each scan has its own contrast controls, and the footer shows
 both values at the crosshair. Masks, maps and the color bar stay with the first
 viewer. The second scan must be a 3D image that overlaps the background. A 4D
 sequence is refused there, and so is a scan that lies elsewhere.
+
+## Save a picture
+
+**Save picture…**, at the right of the header, saves what the Multi viewer shows
+as a PNG: the slices and the 3D view with their layers and mask outlines, and
+both viewers when two scans lie side by side. Tick whether the picture has the
+direction letters, the crosshairs and the color bar. At **1×** it is as large as
+on the page. **2×** and **4×** draw the views again with two or four times as
+many pixels each way. A size that the window is too large for is greyed out, and
+the popup says so if the browser could not make a picture. The preview follows
+the views while the popup is open.
+
+The file is named after the background, such as `radiomicviz-T1.png`, and your
+browser saves it where it saves downloads. The viewer itself writes nothing. In
+blind mode the name is the pseudonym, but the picture still shows the anatomy,
+so review it before you share it.
 
 ## Alignment checks
 

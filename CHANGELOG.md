@@ -13,6 +13,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   Contrast alone never hides a value.
 - Added a color bar beside the image, for the map on display or the background,
   with a marker at the crosshair's value.
+- Added "Save picture" to the Multi viewer: a PNG of the views at one, two or
+  four times their size, with or without direction letters, crosshairs and the
+  color bar.
 - Added outlines for masks and segmentations. The slices show lines along the
   edges of the voxels and nothing inside, and the 3D view stays filled.
 - Added two scans side by side. "Compare with" shows a second scan in a viewer

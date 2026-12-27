@@ -87,6 +87,8 @@
           || JSON.stringify(previous.map_collections) !== JSON.stringify(state.map_collections)
           || previous.files.length !== state.files.length || state.files.some((file, i) =>
             file.id !== previous.files[i].id || file.title !== previous.files[i].title))) listing();
+      // A scan that is picked again while it is listed changes the choice, not the list.
+      else if (selection) showBeside();
     }
     return inventory;
   }
@@ -139,6 +141,12 @@
     describeDisplayedMap();
   }
 
+  function showBeside() {
+    // The list names the scan that is chosen to lie beside the background, if it is still offered.
+    const offered = Array.from(beside.options).some(option => option.value && option.value === selection.compare);
+    beside.value = offered ? selection.compare : "";
+  }
+
   function listing() {
     const files = state.files;
     // A workspace always keeps a background once it has one. Clear workspace removes it.
@@ -150,7 +158,7 @@
     // Any other picked scan can be shown beside the background.
     const others = files.filter(file => file.kind === "image" && file.id !== state.background);
     beside.replaceChildren(new Option("None", ""), ...others.map(file => new Option(file.title, file.id)));
-    beside.value = others.some(file => file.id === selection.compare) ? selection.compare : "";
+    showBeside();
     listMaps();
     maskCount();
     maskFiles.replaceChildren();
@@ -561,6 +569,7 @@
     capFadeOpacity(nv);
     outlines = createOutlines(nv);
     colorBar = createColorBar(nv);
+    createPictureSaver({viewer: nv, compare, colorBar});
     scan = createScanPanel();
     // The right mouse button and a double-click set the first layer's contrast.
     nv.onIntensityChange = volume => {

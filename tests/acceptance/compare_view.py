@@ -244,6 +244,13 @@ def linked(page, files):
     expect(page.locator("#view-compare")).to_be_hidden()
     chooser.select_option(label="Second.nii")
     both(page)
+    # A scan that is picked again while it is listed is the one that the list names.
+    chooser.select_option(label="None")
+    expect(page.locator("#view-compare")).to_be_hidden()
+    add.click()
+    both(page)
+    expect(chooser.locator("option")).to_have_text(["None", "Second.nii"])
+    expect(chooser.locator("option:checked")).to_have_text("Second.nii")
 
     # Another background has no second scan until one is chosen for it. The first one gets it back.
     page.locator("#manual-background").select_option(label="Second.nii")
@@ -353,7 +360,7 @@ def main(exe, python, *selected):
         work = Path(tmp).resolve()
         files = make_files(work / "files")
         plans = {
-            linked: {"image": ["first"], "compare": ["second"], "segmentation": ["mask"]},
+            linked: {"image": ["first"], "compare": ["second", "second"], "segmentation": ["mask"]},
             refused: {"image": ["first", "cine"], "compare": ["far", "cine", "first"], "map": ["flow"]},
         }
         index, _ = results_index(work / "results")

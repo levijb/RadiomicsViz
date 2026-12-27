@@ -68,8 +68,27 @@
       <span class="workspace-title" id="results-run"></span>
       <button id="results-rescan" type="button" autocomplete="off">Refresh files</button>
     {% endif %}
+    <button id="save-picture" type="button" popovertarget="save-picture-options" aria-expanded="false"
+            disabled autocomplete="off">Save picture…</button>
   </div>
 </header>
+<div id="save-picture-options" popover role="dialog" aria-label="Save picture">
+  <canvas id="save-picture-preview" aria-label="Preview of the picture"></canvas>
+  <label><input id="save-picture-letters" type="checkbox" checked autocomplete="off"> Direction letters</label>
+  <label><input id="save-picture-crosshairs" type="checkbox" autocomplete="off"> Crosshairs</label>
+  <label><input id="save-picture-bar" type="checkbox" autocomplete="off"> Color bar</label>
+  <div class="tone-row">
+    <span class="tone-title">Size</span>
+    <span class="tone-pair" role="group" aria-label="Picture size">
+      <button type="button" data-size="1" title="As large as on the page">1×</button>
+      <button type="button" data-size="2">2×</button>
+      <button type="button" data-size="4">4×</button>
+    </span>
+  </div>
+  <p id="save-picture-note"></p>
+  <p id="save-picture-problem" role="alert" hidden></p>
+  <button id="save-picture-save" type="button">Save PNG</button>
+</div>
 <main class="results-layout">
   <aside id="results-sidebar" aria-label="Viewer controls">
     <section class="results-section" aria-labelledby="results-view-title">
@@ -181,6 +200,7 @@
   <script src="{{ url_for('static', filename='panes.js') }}"></script>
   <script src="{{ url_for('static', filename='outlines.js') }}"></script>
   <script src="{{ url_for('static', filename='compare.js') }}"></script>
+  <script src="{{ url_for('static', filename='picture.js') }}"></script>
   {% if source == "results" %}
     <script src="{{ url_for('static', filename='zone_selection.js') }}"></script>
     <script src="{{ url_for('static', filename='results.js') }}"></script>

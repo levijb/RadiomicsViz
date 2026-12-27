@@ -139,6 +139,8 @@ function createCompareView({viewer, options, onValue, onTone}) {
     // The viewer that is shown beside the given one, if any.
     partner: of => (shown ? (of === viewer ? second : viewer) : null),
     get viewer() { return shown ? second : null; },
+    // The name of the scan that it shows.
+    get name() { return shown ? shown.name : ""; },
     // Show a scan beside the first viewer. `layer` is the file's entry, `url` gives its volume, `settings`
     // holds its contrast, and `beside` names what the first viewer shows. Resolves to false if a later
     // call has taken over.

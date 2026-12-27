@@ -542,6 +542,7 @@
     capFadeOpacity(nv);
     outlines = createOutlines(nv);
     colorBar = createColorBar(nv);
+    createPictureSaver({viewer: nv, compare, colorBar});
     nv.onLocationChange = location => {
       readout.show(location);
       colorBar.locate(location);

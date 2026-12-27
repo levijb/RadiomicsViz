@@ -531,6 +531,16 @@ function createColorBar(nv) {
     }
   }
 
+  function steps() {
+    // About five round values between the ends of the bar.
+    const [from, to] = limits();
+    const rough = (to - from) / 5, power = 10 ** Math.floor(Math.log10(rough));
+    const step = [1, 2, 2.5, 5, 10].map(factor => factor * power).find(size => size >= rough);
+    const amounts = [];
+    for (let count = Math.ceil(from / step - 1e-9); count * step <= to + step * 1e-9; count++) amounts.push(count * step);
+    return amounts;
+  }
+
   function draw() {
     const active = toggle.checked;
     host.classList.toggle("has-color-bar", active);
@@ -544,17 +554,81 @@ function createColorBar(nv) {
     }
     const [from, to] = limits();
     paintTone(ramp, shown.look, from, to, true);
-    // About five round steps.
-    const rough = (to - from) / 5, power = 10 ** Math.floor(Math.log10(rough));
-    const step = [1, 2, 2.5, 5, 10].map(factor => factor * power).find(size => size >= rough);
-    for (let count = Math.ceil(from / step - 1e-9); count * step <= to + step * 1e-9; count++) {
-      const amount = count * step;
+    for (const amount of steps()) {
       const tick = document.createElement("span");
       tick.textContent = formatScaleMark(amount, to - from);
       place(tick, amount);
       ticks.append(tick);
     }
     mark();
+  }
+
+  function paint(context, left, top, width, height, scale, withValue) {
+    // The same strip in a saved picture, `scale` times as large as on the page. It lays out as results.css does.
+    const [from, to] = limits();
+    const px = amount => amount * scale;
+    context.save();
+    context.translate(left, top);
+    context.fillStyle = "#0b0e19";
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = "#293653";
+    context.fillRect(0, 0, Math.max(1, Math.round(scale)), height);
+    // The name, broken wherever the strip ends, on four lines at most.
+    context.font = px(11) + "px system-ui, sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "top";
+    context.fillStyle = "#a0acc5";
+    const lines = [""];
+    for (const letter of shown.name) {
+      if (context.measureText(lines.at(-1) + letter).width > width - px(12)) lines.push("");
+      lines[lines.length - 1] += letter;
+    }
+    lines.slice(0, 4).forEach((line, index) => context.fillText(line, width / 2, px(10 + index * 14.3)));
+    // Whole pixels, so that the rows of the ramp do not blend with what lies under them.
+    const start = Math.round(px(10 + Math.min(4, lines.length) * 14.3 + 12)), tall = Math.round(height - px(22)) - start;
+    const y = amount => start + (1 - Math.min(1, Math.max(0, (amount - from) / (to - from)))) * tall;
+    // Checks show through where a value is not painted.
+    for (let row = 0; row * px(8) < tall; row++) {
+      for (const column of [0, 1]) {
+        context.fillStyle = (row + column) % 2 ? "#0b0e19" : "#232b42";
+        context.fillRect(px(18 + column * 8), start + row * px(8), px(8), Math.min(px(8), tall - row * px(8)));
+      }
+    }
+    for (let row = 0; row < tall; row++) {
+      const color = toneColor(shown.look, to - (row + 0.5) / tall * (to - from));
+      if (!color) continue;
+      context.fillStyle = "rgba(" + color.join(",") + ")";
+      context.fillRect(px(18), start + row, px(16), 1);
+    }
+    context.strokeStyle = "#56617c";
+    context.lineWidth = Math.max(1, scale);
+    context.strokeRect(px(18), start, px(16), tall);
+    context.font = px(11) + "px Consolas, ui-monospace, monospace";
+    context.textAlign = "left";
+    context.textBaseline = "middle";
+    const marked = withValue && Number.isFinite(value);
+    for (const amount of steps()) {
+      if (marked && Math.abs(y(amount) - y(value)) < px(14)) continue;
+      context.fillStyle = "#8792ad";
+      context.fillRect(px(38), y(amount), px(4), Math.max(1, scale));
+      context.fillStyle = "#dde1e7";
+      context.fillText(formatScaleMark(amount, to - from), px(45), y(amount));
+    }
+    if (marked) {
+      // The value at the crosshair, as the page marks it.
+      const text = formatScaleMark(value, to - from);
+      context.font = "700 " + px(11) + "px Consolas, ui-monospace, monospace";
+      context.fillStyle = "#ffd34d";
+      context.beginPath();
+      context.moveTo(px(6), y(value) - px(6));
+      context.lineTo(px(16), y(value));
+      context.lineTo(px(6), y(value) + px(6));
+      context.fill();
+      context.fillRect(px(38), y(value) - px(8), context.measureText(text).width + px(8), px(16));
+      context.fillStyle = "#111";
+      context.fillText(text, px(42), y(value));
+    }
+    context.restore();
   }
 
   toggle.addEventListener("change", () => {
@@ -568,6 +642,10 @@ function createColorBar(nv) {
   draw();
 
   return {
+    // Whether there is a layer to describe, and whether the page shows the bar for it.
+    get available() { return Boolean(shown); },
+    get on() { return Boolean(shown) && toggle.checked; },
+    paint,
     // The layer to describe: {id, volume, name, look}, with the volume's own id, or null for none.
     show(entry) {
       if (entry?.id !== shown?.id) value = null;
