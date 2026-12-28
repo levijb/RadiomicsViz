@@ -138,8 +138,12 @@ def footer(page, *, narrow=False):
         # The navigation and the disclaimer share a column, and the readout has all the room beside it.
         assert ras["y"] + ras["height"] <= disclaimer["y"]
         assert ras["x"] <= disclaimer["x"] and ras["x"] - readout["x"] - readout["width"] < 16
-    assert page.locator("header #background-readout").count() == 1
-    assert page.locator("footer #background-readout").count() == 0
+    # The background's line is the first of the readouts, and the crosshair's place stands above its boxes.
+    assert page.locator("header #background-readout").count() == 0
+    assert page.locator("footer .footer-readouts #background-readout + #readout").count() == 1
+    place = page.locator("#position").bounding_box()
+    if not narrow and width > 900:
+        assert place["y"] + place["height"] <= ras["y"] + 1 and abs(place["x"] - ras["x"]) < 2, (place, ras)
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
     canvas_height = page.locator("#gl").bounding_box()["height"]
     assert canvas_height > page.viewport_size["height"] * 0.78, (
@@ -180,7 +184,8 @@ def faded(page, disabled):
 def mask_menu(page, *, populated=False):
     trigger = page.locator("#manual-masks")
     popup = page.locator("#manual-mask-options")
-    anchors = [trigger, page.get_by_role("button", name="Browse for mask or segmentation"), page.locator("#manual-map")]
+    anchors = [trigger, page.get_by_role("button", name="Browse for mask or segmentation"),
+               page.locator("#manual-background")]
     dimensions = [item.bounding_box() for item in anchors]
     assert dimensions[0]["height"] == dimensions[1]["height"] == dimensions[2]["height"], dimensions
     trigger.press("Home")
@@ -214,6 +219,25 @@ def mask_menu(page, *, populated=False):
     expect(popup).to_be_hidden()
     expect(trigger).to_have_text("None")
     assert [item.bounding_box() for item in anchors] == dimensions
+
+
+def no_maps_yet(page):
+    """Without a map to choose there are no lists for maps, only the words that add one."""
+    for selector in ("#manual-map-collection", "#manual-map", "#manual-map-add"):
+        expect(page.locator(selector)).to_be_hidden()
+    add = page.get_by_role("button", name="Add folder or file", exact=True)
+    expect(add).to_be_enabled()
+    heading = page.locator(".manual-map-heading").bounding_box()
+    following = page.locator("#results-crosshairs").bounding_box()
+    assert following["y"] - heading["y"] - heading["height"] < 16, (heading, following)
+    # Its two choices open under the words.
+    add.click()
+    popup = page.locator("#manual-map-actions")
+    expect(popup.get_by_role("button", name="Add file…", exact=True)).to_be_visible()
+    box = popup.bounding_box()
+    assert 0 <= box["y"] - heading["y"] - heading["height"] < 12 and abs(box["x"] - heading["x"]) <= 1, (box, heading)
+    page.keyboard.press("Escape")
+    expect(popup).to_be_hidden()
 
 
 def color_bounds(page, panel, count, points):
@@ -293,20 +317,21 @@ def check(python):
                 ready(page, "T1.nii")
                 faded(page, False)
                 mask_menu(page)
+                no_maps_yet(page)
                 for axis in "ras":
                     expect(page.locator("#world-" + axis)).to_have_value("0")
-                expect(page.locator("#readout")).to_contain_text("0, 0, 0")
+                expect(page.locator("#position")).to_contain_text("0, 0, 0")
                 r = page.locator("#world-r")
                 r.fill("3")
                 page.locator("#world-go").click()
-                expect(page.locator("#readout")).to_contain_text("3, 0, 0")
+                expect(page.locator("#position")).to_contain_text("3, 0, 0")
                 r.fill("-2.5")
                 r.press("Enter")
-                expect(page.locator("#readout")).to_contain_text("-2.5, 0, 0")
+                expect(page.locator("#position")).to_contain_text("-2.5, 0, 0")
                 r.fill("")
                 r.press("Enter")
                 expect(page.locator("#world-status")).to_contain_text("Enter all three")
-                expect(page.locator("#readout")).to_contain_text("-2.5, 0, 0")
+                expect(page.locator("#position")).to_contain_text("-2.5, 0, 0")
                 r.press("e")
                 r.press("Enter")
                 expect(page.locator("#world-status")).to_contain_text("valid numbers")
@@ -368,16 +393,19 @@ def check(python):
                 masks(page, "Sparse segmentation.nii", False)
                 print("Two simultaneous masks, independent opacity, categorical pixels, previews, zero transparency and exact original IDs.", flush=True)
 
-                page.get_by_role("button", name="Browse for quantitative map").click()
+                page.get_by_role("button", name="Add folder or file").click()
                 page.get_by_role("button", name="Add file…", exact=True).click()
                 crop = displayed(page, "Cropped map.nii")
+                # With a map to choose, the lists are there, and the + beside them adds more.
+                for selector in ("#manual-map-collection", "#manual-map", "#manual-map-add"):
+                    expect(page.locator(selector)).to_be_visible()
                 expect(crop.locator(".layer-warning")).to_have_count(0)
                 crop.get_by_text("Spatial geometry information").click()
                 expect(crop.locator("pre")).to_contain_text("Aligned crop at image voxel offset 8, 8, 11")
                 read(page, "Cropped map.nii", 41.25, (4, 0, 0), quantity="Voxel value")
                 read(page, "Cropped map.nii", -7.5, (-4, 0, 0), quantity="Voxel value")
                 expect(page.locator("#readout")).not_to_contain_text("recorded")
-                page.get_by_role("button", name="Add folder or file").click()
+                page.get_by_role("button", name="Browse for quantitative map").click()
                 page.get_by_role("button", name="Add file…", exact=True).click()
                 integer = displayed(page, "Integer map.nii")
                 expect(integer.locator(".color-trigger")).to_contain_text("Viridis")
@@ -402,7 +430,7 @@ def check(python):
 
                 pick(page, "Open background image…")
                 ready(page, "FLAIR.nii")
-                expect(page.locator("#readout")).to_contain_text("4, 0, 0")
+                expect(page.locator("#position")).to_contain_text("4, 0, 0")
                 masks(page, "ROI.nii", True)
                 shifted = displayed(page, "ROI.nii")
                 expect(shifted.locator(".layer-warning")).to_have_text("Image and mask grids differ. Check alignment visually.")
@@ -464,10 +492,23 @@ def check(python):
 
                 pick(page, "Open background image…")
                 ready(page, "Outside origin.nii")
-                center = page.locator("#readout").text_content()
+                center = page.locator("#position").text_content()
+                assert center.startswith("Position (RAS mm)  "), center
                 page.locator("#world-go").click()
                 expect(page.locator("#world-status")).to_contain_text("outside")
-                expect(page.locator("#readout")).to_have_text(center)
+                expect(page.locator("#position")).to_have_text(center)
+                # The message has the position's line until the crosshair moves.
+                expect(page.locator("#position")).to_be_hidden()
+                # A key over the upper left slice moves it.
+                page.locator("#gl").focus()
+                image = page.locator("#gl").bounding_box()
+                page.mouse.move(image["x"] + image["width"] * 0.25, image["y"] + image["height"] * 0.25)
+                page.keyboard.press("ArrowUp")
+                expect(page.locator("#world-status")).to_be_empty()
+                expect(page.locator("#position")).to_be_visible()
+                expect(page.locator("#position")).not_to_have_text(center)
+                page.keyboard.press("ArrowDown")
+                expect(page.locator("#position")).to_have_text(center)
                 pick(page, "Open background image…")
                 ready(page, "Cine.nii")
                 pick(page, "Add mask / segmentation…")

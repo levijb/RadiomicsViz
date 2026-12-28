@@ -132,6 +132,12 @@ def resize(page, width, height):
     }""", arg=[width, height])
 
 
+def position(page):
+    """Where a page says which RAS position the crosshair has: above the RAS boxes in a workspace, and as the
+    first line of the readout on the other pages."""
+    return page.locator("#position, #readout").last
+
+
 def click_world(page, world, plane="Axial"):
     """Project the known native landmark onto the canvas and click its screen position."""
     page.locator("#gl").scroll_into_view_if_needed()

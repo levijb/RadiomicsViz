@@ -130,6 +130,8 @@
     const groups = state.map_collections;
     const focused = groups.find(group => group.id === prefs.mapBrowser)
       || groups.find(group => group.id === selection.mapCollection) || groups[0];
+    // Without a map to choose, the two lists only take room. "Add folder or file" stays.
+    get("manual-map-folders").hidden = get("manual-map-choice").hidden = !groups.length;
     collection.replaceChildren(...(groups.length ? groups.map(group => new Option(group.title, group.id))
       : [new Option("No folders or files", "")]));
     collection.value = focused?.id || "";
@@ -299,7 +301,10 @@
       showOutlines();
       if (store) save();
     });
-    controls.append(visibility, opacity, color, legend, lines.node, tone.node);
+    const shown = document.createElement("div");
+    shown.className = "layer-show";
+    shown.append(visibility, lines.pair);
+    controls.append(shown, opacity, color, legend, lines.node, tone.node);
 
     function apply(value) {
       const rgb = applyColor(item, config, value);
@@ -628,7 +633,8 @@
       update();
     });
     const addMap = get("manual-map-add");
-    bindViewerPopup(addMap, get("manual-map-actions"), undefined, addMap.parentElement);
+    // Under the lists of maps, or under the heading where there are none yet.
+    bindViewerPopup(addMap, get("manual-map-actions"), undefined, get("manual-map-area"));
     get("manual-map-shortcut").addEventListener("click", () => addMap.click());
     document.addEventListener("viewer-layers-added", event => {
       const added = event.detail;

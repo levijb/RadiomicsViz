@@ -199,7 +199,9 @@ function applyTone(nv, item, tone) {
       start = justBelow(low);
       if (low > lowest) {
         firstColorBelow(false);
-        below = [start - 1, start];
+        // The gradient has one color, so its width does not matter, but NiiVue keeps its ends in single
+        // precision: around a large value, a gap of 1 would be none.
+        below = [Math.fround(start - Math.max(1, Math.abs(start))), start];
       }
     } else if (!threshold.fade && !look.negative && cut < low) {
       // The range keeps the whole gradient. The second one paints the values between the threshold and the

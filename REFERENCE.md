@@ -72,18 +72,19 @@ color when it disappears and returns. Above the limit the viewer shows a
 diagnostic and uses a solid color. Voxel readouts retain the original IDs in
 both modes.
 
-Each mask also has a **Style**. **Filled** paints its voxels. **Outline** draws
-lines along the edges of its voxels in the three slices and leaves the inside
-clear, so that the tissue stays visible. The lines surround exactly the voxels
+Beside **Show layer**, each mask has two buttons. **Filled** paints its voxels.
+**Outline** draws lines along the edges of its voxels in the three slices and
+leaves the inside clear, so that the tissue stays visible. The lines surround exactly the voxels
 that Filled would paint, take the mask's color and opacity, and are 1 to 5
 pixels wide. The 3D view has no such lines and shows an outlined mask filled. A
-mask that is shown on its own, without a background, has no Style.
+mask that is shown on its own, without a background, is always filled.
 
 ## Quantitative maps
 
-Open continuous or probability data through **Quantitative map**. Add a single
-file to display it immediately or add a folder to list its top-level NIfTI and
-NRRD maps. Browsing another folder leaves the current map in place. The
+Open continuous or probability data through **Quantitative map**. Use **Add
+folder or file**: a single file is displayed immediately, and a folder lists its
+top-level NIfTI and NRRD maps. The lists of folders and maps appear once there
+is a map to choose. Browsing another folder leaves the current map in place. The
 **Displayed** line names its folder and feature. Choose a feature to load and
 display it. Maps have 12 gradient choices and use Viridis by default.
 
@@ -141,9 +142,16 @@ coordinates. The viewer does not register images, so check that the two scans
 are aligned. Where the second scan does not reach, its viewer dims and the
 readout says so. The first scan's edge is as far as the crosshair goes.
 
+**Linked**, on the line between the two viewers, is a switch. Press it, and it
+reads **Unlinked**: each scan then has a crosshair of its own, which a click, a
+scroll or a key moves in that viewer alone. The second scan's line under the
+image gives its own RAS position, and **Go to RAS** moves the first scan. Zoom,
+panning and the view mode stay the same in both. Press the switch again, and the
+second scan returns to the first one's place.
+
 Each viewer gives the axial slice the most room, with the coronal and sagittal
-slices below it. Each scan has its own contrast controls, and the footer shows
-both values at the crosshair. Masks, maps and the color bar stay with the first
+slices below it. Each scan has its own contrast controls, and the lines under
+the image show both values at the crosshair. Masks, maps and the color bar stay with the first
 viewer. The second scan must be a 3D image that overlaps the background. A 4D
 sequence is refused there, and so is a scan that lies elsewhere.
 
@@ -188,14 +196,19 @@ between images that declare the same `space`. If the location is outside the new
 image, or the declared space differs, the crosshair moves to the image center
 and a message says so.
 
-The footer's R, A, and S targets start at 0 mm. Use **Go to RAS** or Enter to
-move the crosshair from its initial image center. The live cursor and layer
-values appear next to the target controls.
+Under the image, at the left, each file has a line with its value at the
+crosshair: the background first, then the layers over it. At the right, the
+crosshair's RAS position stands above the R, A and S boxes. The boxes start at
+0 mm. Use **Go to RAS** or Enter to move the crosshair there.
 
-In Multi, **Shift+wheel** temporarily zooms the slice under the pointer.
-Ordinary wheel scrolling restores the shared zoom before moving the slice.
-Changing the shared zoom or opening a different subject or reference grid
-clears the temporary zoom. **Reset zoom** also returns shared zoom to 1×.
+In Multi, the wheel moves through the slices of the pane under the pointer, one
+at a time, and five at a time with **Shift**. **Ctrl+wheel**, or a pinch on a
+touchpad, zooms that slice around the pointer. It stays zoomed while you move
+through its slices. Changing the shared zoom or opening a different subject or
+reference grid returns it to the shared zoom, and so does **Reset zoom**, which
+also sets the shared zoom to 1×. Over the 3D view, the wheel and a pinch zoom
+that view. The words **Zoom (Ctrl + scroll)** in the sidebar say the same when
+you point at them.
 
 Drag a box on a slice with the right mouse button to set the background's
 contrast from the values inside the box. The contrast stays when you change the
@@ -213,6 +226,8 @@ at the right of the header, to see them on the page.
 | --- | --- |
 | ↑ ↓ | Next or previous slice of the pane under the pointer |
 | ← → | One voxel left or right in that pane |
+| Shift + wheel | Five slices at a time |
+| Ctrl + wheel, or a pinch | Zooms the slice under the pointer |
 | , . | Previous or next frame of a 4D image |
 | 1 2 | Multi view or 3D view |
 | H | Hides the overlays for as long as you hold it |

@@ -5,6 +5,22 @@ function paneBounds(tile) {
   return [Math.min(x, x + w), y, Math.abs(w), h];
 }
 
+function stepCrosshair(viewer, axis, count) {
+  // Move the crosshair `count` voxels of the first layer along an axis of the image (0, 1 or 2: towards right,
+  // anterior or superior). It ends in the middle of a voxel, and no further than the last one.
+  const size = viewer.volumes[0].dimsRAS[axis + 1];
+  const position = Array.from(viewer.scene.crosshairPos).slice(0, 3);
+  // From the voxel that holds the crosshair, as NiiVue counts it. The crosshair of an image with an even number
+  // of voxels starts between two.
+  const voxel = Math.min(size - 1, Math.max(0, Math.round(position[axis] * size - 0.5) + count));
+  const next = (voxel + 0.5) / size;
+  if (next === position[axis]) return;
+  position[axis] = next;
+  viewer.scene.crosshairPos = position;
+  viewer.drawScene();
+  viewer.createOnLocationChange();
+}
+
 function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crosshairs", beside = () => null} = {}) {
   // `beside` gives the viewer that is shown next to this one, if there is one.
   const overlay = document.getElementById(overlayId);
@@ -233,6 +249,9 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
   });
 
   canvas.addEventListener("wheel", event => {
+    // Over a slice, the wheel alone moves to the next one, which NiiVue does. With Shift it moves five. With
+    // Ctrl it zooms that slice, and so does a pinch on a touchpad, which a browser reports as the wheel with
+    // Ctrl. Over the 3D view, all of them are NiiVue's, which zooms it.
     if (!viewer.volumes.length || viewer.opts.sliceType !== viewer.sliceTypeMultiplanar) return;
     const bounds = canvas.getBoundingClientRect();
     const pos = [(event.clientX - bounds.left) * canvas.width / bounds.width,
@@ -242,24 +261,26 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
       const [x, y, w, h] = paneBounds(tile);
       return pos[0] >= x && pos[0] < x + w && pos[1] >= y && pos[1] < y + h;
     });
-    if (!tile) return;
-    if (!event.shiftKey) {
-      if (localZoom.size) {
-        localZoom.clear();
-        viewer.drawScene();
-      }
-      return; // The original wheel handler performs the slice action once.
-    }
+    if (!tile || !(event.shiftKey || event.ctrlKey)) return;
+    // A browser may report the wheel with Shift as a sideways one.
     const delta = event.deltaY || event.deltaX;
     if (!delta) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (!event.ctrlKey) {
+      // The way the wheel alone goes.
+      stepCrosshair(viewer, 2 - tile.axCorSag, delta > 0 ? 5 : -5);
+      return;
+    }
     const pointed = positionInVolume(viewer.screenXY2TextureFrac(...pos, viewer.screenSlices.indexOf(tile)));
     const anchor = viewer.frac2mm(pointed || viewer.scene.crosshairPos, 0, true);
     const camera = localZoom.get(tile.axCorSag) || viewer.scene.pan2Dxyzmm;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
     const step = Math.min(250, Math.max(-250, unit * delta));
-    const scale = Math.min(5, Math.max(0.3, camera[3] * Math.exp(-step * 0.0035)));
+    // A pinch comes in many small steps, each a hundredth of how far the fingers moved the image's size.
+    // A wheel comes in few large ones.
+    const pinch = event.deltaMode === 0 && Math.abs(delta) < 40;
+    const scale = Math.min(5, Math.max(0.3, camera[3] * Math.exp(-step * (pinch ? 0.01 : 0.0035))));
     const difference = camera[3] - scale;
     localZoom.set(tile.axCorSag, [camera[0] + difference * anchor[0], camera[1] + difference * anchor[1],
       camera[2] + difference * anchor[2], scale]);

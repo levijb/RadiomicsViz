@@ -53,6 +53,8 @@ def make_files(root):
     # Each frame lies 40 lower than the one before.
     sinking = volume(root, "Sinking.nii", np.stack([columns(MAP_VALUES - 40 * frame) for frame in range(3)], axis=-1)
                      .astype(np.float32))
+    # Values so large that single precision cannot tell one from the next whole number.
+    large = volume(root, "Large.nii", columns(X * 2e7).astype(np.float32))
     # A map that is zero everywhere in its second frame.
     pulse = volume(root, "Pulse.nii", np.stack([columns(MAP_VALUES), np.zeros(SHAPE), columns(MAP_VALUES)], axis=-1)
                    .astype(np.float32))
@@ -70,7 +72,7 @@ def make_files(root):
     falling_map = scaled("Falling map.nii", columns(X).astype(np.float32), -0.5, 0)
     return {"scan": scan, "signed": signed, "other": other, "flat": flat, "saved": root / "Saved.nii", "cine": cine,
             "narrow": narrow, "below": below, "outlier": outlier, "infinite": infinite, "sinking": sinking,
-            "pulse": pulse, "falling": falling, "falling_map": falling_map}
+            "pulse": pulse, "falling": falling, "falling_map": falling_map, "large": large}
 
 
 def tone(panel, name):
@@ -441,6 +443,22 @@ def below_zero(page, files):
     print("Values of -5 to -1: own colors tell them apart, and the color bar runs from -5 at the bottom to 5.")
 
 
+def large_values(page, files):
+    """Values in the hundreds of millions keep the first color below the range, like any others."""
+    panel, plain = start_map(page, "Large.nii")
+    controls = tone(panel, "Large.nii")
+    every = (1, 2, 3, 4, 6, 12, 20, 23)
+    assert all(painted(page, plain, *every))
+    enter(controls["low"], 100000000)
+    assert page.evaluate(FIELDS)[1][0] < 1e8 < page.evaluate(FIELDS)[1][1]
+    assert all(painted(page, plain, *every)), painted(page, plain, *every)
+    # 2e7 to 8e7 lie below the range, and 1.2e8 in it.
+    found = colors(page, 1, 2, 3, 4, 6)
+    assert alike(found[:4], gradient(page, "viridis", 0, 0, 0, 0)), found
+    assert far(found[4], found[3]) > 3, found
+    print("Values up to 4.8e8: below the range they keep the first color.")
+
+
 def endless_scan(page, files):
     """A box drawn over an infinite value leaves the contrast as it was."""
     pick(page, "Open background image…")
@@ -753,7 +771,8 @@ def results_layers(page, _):
 
 def main(exe, python, *selected):
     manual = {check.__name__: check for check in (scan_contrast, map_threshold, map_ranges, narrow_range, below_zero,
-                                                    endless_scan, map_frames, flat_frame, negative_scale, color_bar,
+                                                    large_values, endless_scan, map_frames, flat_frame, negative_scale,
+                                                    color_bar,
                                                     frames_keep_range)}
     failures = []
     with tempfile.TemporaryDirectory(prefix="rvz-display-controls-") as tmp, sync_playwright() as pw:
@@ -765,6 +784,7 @@ def main(exe, python, *selected):
             "map_ranges": {"image": ["scan"], "map": ["saved", "other", "flat"]},
             "narrow_range": {"image": ["scan"], "map": ["narrow", "outlier"]},
             "below_zero": {"image": ["scan"], "map": ["below"]},
+            "large_values": {"image": ["scan"], "map": ["large"]},
             "endless_scan": {"image": ["infinite"]},
             "map_frames": {"image": ["cine"], "map": ["sinking"]},
             "flat_frame": {"image": ["cine"], "map": ["pulse"]},

@@ -108,7 +108,7 @@ def check(python):
                 center = (0, 0, 0)
                 page.locator("#world-go").click()
 
-                page.get_by_role("button", name="Browse for quantitative map").click()
+                page.get_by_role("button", name="Add folder or file", exact=True).click()
                 page.get_by_role("button", name="Add folder…", exact=True).click()
                 expect(status).to_contain_text("Added 92 of 92 map files")
                 expect(status).to_contain_text("Skipped")
@@ -195,7 +195,7 @@ def check(python):
                 for axis, value in zip("ras", ("-2.5", "1.5", "0")):
                     page.locator(f"#world-{axis}").fill(value)
                 page.locator("#world-a").press("Enter")
-                expect(readout).to_contain_text("Position (RAS mm)  -2.5, 1.5, 0")
+                expect(page.locator("#position")).to_have_text("Position (RAS mm)  -2.5, 1.5, 0")
                 footer(page)
                 expect(page.locator("#background-readout")).to_contain_text(base.name)
                 pick(page, "Open background image…")

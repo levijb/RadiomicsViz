@@ -1,11 +1,13 @@
 """Keyboard shortcuts of the Multi viewer: slices, voxels, frames, view mode, crosshairs, zoom, and hiding overlays."""
 
 import json
+import math
 import sys
 import tempfile
 import traceback
 from pathlib import Path
 
+import nibabel as nib
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
@@ -61,6 +63,17 @@ DRAWN = """() => {
 }"""
 
 
+def flipped_scan(root):
+    # Its first and third voxel axes run towards the left and towards the feet.
+    affine = np.diag([-1.0, 1.0, -1.0, 1.0])
+    affine[:3, 3] = [12, -12, 12]
+    values = np.broadcast_to((40 + 10 * np.arange(25))[:, None, None], SHAPE).astype(np.int16)
+    image = nib.Nifti1Image(values, affine)
+    image.header.set_xyzt_units("mm")
+    image.to_filename(root / "Flipped.nii")
+    return root / "Flipped.nii"
+
+
 def make_files(root):
     scan = np.broadcast_to((40 + 10 * np.arange(25))[:, None, None], SHAPE).astype(np.int16)
     mask = np.zeros(SHAPE, np.uint8)
@@ -71,7 +84,7 @@ def make_files(root):
     # rise from slice to slice.
     even = np.broadcast_to((40 + 10 * np.arange(24))[None, None, :], (24, 24, 24)).astype(np.int16)
     return {"scan": volume(root, "Scan.nii", scan), "second": volume(root, "Second.nii", scan + 20),
-            "even": volume(root, "Even.nii", even),
+            "even": volume(root, "Even.nii", even), "flipped": flipped_scan(root),
             "mask": volume(root, "Mask.nii", mask), "map": volume(root, "Spot map.nii", values),
             "cine": volume(root, "Cine.nii", np.repeat(scan[..., None], 3, axis=3))}
 
@@ -106,7 +119,7 @@ def moving(page, files):
     page.mouse.click(*point(page, "Axial"))
     assert page.evaluate("document.activeElement.id") == "gl"
     assert crosshair(page) == [12, 12, 12]
-    readout = page.locator("#readout")
+    readout = page.locator("#position")
     press(page, "ArrowUp", [12, 12, 13])
     expect(readout).to_contain_text("Position (RAS mm)  0, 0, 1")
     press(page, "ArrowDown", [12, 12, 12])
@@ -364,6 +377,108 @@ def hiding(page, files):
     print("H: the overlays and outlines are gone from the slices and the 3D view while it is held, and back afterwards.")
 
 
+def gestures(page, files):
+    """The wheel moves one slice, and five with Shift. With Ctrl, or as a pinch, it zooms the slice under the pointer."""
+    pick(page, "Open background image…")
+    shown(page, "Scan.nii")
+    page.mouse.click(*point(page, "Axial"))
+    camera = """() => {
+      const viewer = window.nativeAcceptanceViewer;
+      return {panes: Array.from(viewer.paneCameras, ([pane, camera]) => [pane, camera[3]]), shared: viewer.scene.pan2Dxyzmm[3],
+        solid: viewer.scene.volScaleMultiplier, pixels: devicePixelRatio, page: visualViewport.scale};
+    }"""
+    under = """([x, y]) => {
+      const viewer = window.nativeAcceptanceViewer, canvas = viewer.canvas, bounds = canvas.getBoundingClientRect();
+      const at = [(x - bounds.left) * canvas.width / bounds.width, (y - bounds.top) * canvas.height / bounds.height];
+      const tile = viewer.screenSlices.findIndex(tile => tile.axCorSag === viewer.sliceTypeAxial);
+      return Array.from(viewer.screenXY2TextureFrac(at[0], at[1], tile)).slice(0, 2);
+    }"""
+
+    def turn(delta, key=None, sideways=False):
+        if key:
+            page.keyboard.down(key)
+        page.mouse.wheel(delta if sideways else 0, 0 if sideways else delta)
+        if key:
+            page.keyboard.up(key)
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+    start = page.evaluate(camera)
+    assert start["panes"] == [] and start["shared"] == 1, start
+    # A place beside the crosshair, which must stay under the pointer while the slice grows around it.
+    x, y = page.evaluate(SPOT, ["gl", "Axial"])
+    spot = (x + 40, y - 25)
+    page.mouse.move(*spot)
+    held = page.evaluate(under, list(spot))
+    turn(-100, "Control")
+    zoomed = page.evaluate(camera)
+    assert len(zoomed["panes"]) == 1 and zoomed["panes"][0][0] == 0, zoomed
+    assert abs(zoomed["panes"][0][1] - math.exp(0.35)) < 1e-6, zoomed
+    assert all(abs(a - b) < 2e-3 for a, b in zip(page.evaluate(under, list(spot)), held))
+    # Only that slice has grown: the Zoom control, the 3D view and the page are as they were.
+    assert {key: zoomed[key] for key in ("shared", "solid", "pixels", "page")} == \
+        {key: start[key] for key in ("shared", "solid", "pixels", "page")}, (start, zoomed)
+    expect(page.locator("#results-zoom-value")).to_have_text("1.00×")
+    # A pinch arrives as small turns of the wheel with Ctrl: the slice follows the fingers.
+    for _ in range(5):
+        turn(-8, "Control")
+    pinched = page.evaluate(camera)["panes"][0][1]
+    assert abs(pinched - math.exp(0.35 + 0.4)) < 1e-6, pinched
+    turn(8, "Control")
+    assert abs(page.evaluate(camera)["panes"][0][1] - math.exp(0.35 + 0.32)) < 1e-6
+    assert all(abs(a - b) < 2e-3 for a, b in zip(page.evaluate(under, list(spot)), held))
+
+    # The wheel alone moves one slice and leaves the zoom, and with Shift it moves five the same way.
+    before = crosshair(page)
+    turn(100)
+    one = crosshair(page)[2] - before[2]
+    assert abs(one) == 1 and crosshair(page)[:2] == before[:2], (before, crosshair(page))
+    turn(100, "Shift")
+    assert crosshair(page)[2] == before[2] + 6 * one
+    # Some browsers report the wheel with Shift as a sideways one.
+    turn(-100, "Shift", sideways=True)
+    assert crosshair(page)[2] == before[2] + one
+    assert abs(page.evaluate(camera)["panes"][0][1] - math.exp(0.35 + 0.32)) < 1e-6
+    # No further than the last slice, in the middle of its voxel.
+    for _ in range(4):
+        turn(100 * one, "Shift")
+    assert crosshair(page)[2] == 24 and abs(page.evaluate(CROSSHAIR)[2] - 24.5 / 25) < 1e-6
+    page.locator("#results-zoom-reset").click()
+    assert page.evaluate(camera)["panes"] == []
+
+    # Over the 3D view the wheel and the pinch are NiiVue's own, which zooms that view.
+    page.mouse.move(*page.evaluate(MIDDLE, "Render"))
+    solid = page.evaluate(camera)
+    turn(-8, "Control")
+    after = page.evaluate(camera)
+    assert after["solid"] != solid["solid"] and after["panes"] == [] and after["shared"] == 1, (solid, after)
+    assert (after["pixels"], after["page"]) == (solid["pixels"], solid["page"])
+    page.keyboard.press("2")
+    page.mouse.move(*page.evaluate(MIDDLE, "Render"))
+    turn(-8, "Control")
+    assert page.evaluate(camera)["solid"] != after["solid"]
+    page.keyboard.press("1")
+    print("Wheel: one slice, five with Shift, and a zoom of the slice under the pointer with Ctrl or a pinch. "
+          "The 3D view keeps its own zoom.")
+
+
+def flipped(page, files):
+    """In an image whose voxels run the other way, the wheel with Shift goes the way the wheel alone does."""
+    pick(page, "Open background image…")
+    shown(page, "Flipped.nii")
+    for pane, axis in (("Axial", 2), ("Coronal", 1), ("Sagittal", 0)):
+        page.mouse.click(*point(page, pane))
+        before, start = crosshair(page), page.evaluate(CROSSHAIR)[axis]
+        page.mouse.wheel(0, 100)
+        page.wait_for_function("start => (" + CROSSHAIR + ")()[%d] !== start" % axis, arg=start)
+        one = crosshair(page)[axis] - before[axis]
+        assert abs(one) == 1, (pane, before, crosshair(page))
+        page.keyboard.down("Shift")
+        page.mouse.wheel(0, 100)
+        page.keyboard.up("Shift")
+        assert crosshair(page)[axis] == before[axis] + 6 * one, (pane, before, crosshair(page))
+    print("A flipped image: the wheel with Shift goes the way the wheel alone does, in every pane.")
+
+
 def frames(page, files):
     """Comma and full stop step through the frames of a 4D image."""
     pick(page, "Open background image…")
@@ -398,7 +513,7 @@ def beside(page, files):
     point(page, "Sagittal")
     page.keyboard.press("ArrowUp")
     page.wait_for_function("() => JSON.stringify((" + both + ")()) === '[[13,11,13],[13,11,13]]'")
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  1, -1, 1")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  1, -1, 1")
     print("Side by side: the keys move the viewer under the pointer, and the other one goes with it.")
 
 
@@ -452,6 +567,8 @@ def main(exe, python, *selected):
             centers: {"image": ["even"]},
             controls: {"image": ["scan"]},
             hiding: {"image": ["scan"], "segmentation": ["mask"], "map": ["map"]},
+            gestures: {"image": ["scan"]},
+            flipped: {"image": ["flipped"]},
             frames: {"image": ["cine"]},
             beside: {"image": ["scan"], "compare": ["second"]},
         }

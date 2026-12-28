@@ -81,7 +81,9 @@ def make_files(root):
         image = nib.Nifti1Image(values, even)
         image.header.set_xyzt_units("mm")
         image.to_filename(root / name)
-    extra = {name.lower(): root / (name + ".nii") for name in ("Leaning", "Slab", "Even", "Upper", "Lower")}
+    # A mask on the scan's grid whose file does not say what its units are.
+    nib.Nifti1Image(region, even).to_filename(root / "Unitless.nii")
+    extra = {name.lower(): root / (name + ".nii") for name in ("Leaning", "Slab", "Even", "Upper", "Lower", "Unitless")}
     return {**extra,
             "scan": scan, "region": volume(root, "Region.nii", region), "other": volume(root, "Other.nii", other),
             "map": volume(root, "Map.nii", values, (8, 20, 8)), "coarse": root / "Coarse.nii",
@@ -196,12 +198,12 @@ def outlined(page, files):
     # The mask's last slice has an outline too, and the next one has nothing.
     page.locator("#world-s").fill("4")
     page.locator("#world-go").click()
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  0, 0, 4")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  0, 0, 4")
     assert at(page, [(-3, 0, 4)])[0] == plain
     wide(page, (-9, 0, 4), (-4, 0, 4), CORAL, 4)
     page.locator("#world-s").fill("5")
     page.locator("#world-go").click()
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  0, 0, 5")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  0, 0, 5")
     wide(page, (-9, 0, 5), (-4, 0, 5), CORAL, 0)
     page.locator("#world-s").fill("0")
     page.locator("#world-go").click()
@@ -233,6 +235,40 @@ def outlined(page, files):
           "other layers and the 3D view filled, kept on reload.")
 
 
+def condensed(page, files):
+    """The two buttons share a line with "Show layer", and a note about units alone takes one line."""
+    start(page)
+    pick(page, "Add mask / segmentation…")
+    panel = displayed(page, "Unitless.nii")
+    group = panel.get_by_role("group", name="Unitless.nii style", exact=True)
+    expect(group).to_be_visible()
+    expect(panel.get_by_text("Style", exact=True)).to_have_count(0)
+    middle = lambda box: box["y"] + box["height"] / 2
+    label, buttons = panel.locator(".layer-show .results-check").bounding_box(), group.bounding_box()
+    assert buttons["x"] >= label["x"] + label["width"] and abs(middle(buttons) - middle(label)) < 3, (label, buttons)
+    inner = panel.locator(".manual-style").bounding_box()
+    assert abs(buttons["x"] + buttons["width"] - inner["x"] - inner["width"]) < 2, (buttons, inner)
+    # The line's width comes below, and the buttons stay where they are.
+    group.get_by_role("button", name="Outline", exact=True).click()
+    width = panel.get_by_role("slider", name="Unitless.nii line width")
+    expect(width).to_be_visible()
+    assert group.bounding_box() == buttons and width.bounding_box()["y"] > buttons["y"] + buttons["height"]
+    group.get_by_role("button", name="Filled", exact=True).click()
+    expect(width).to_be_hidden()
+    # A narrow sidebar puts the buttons on a line of their own instead of squeezing the words.
+    lines = """element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set(Array.from(range.getClientRects(), box => Math.round(box.top))).size;
+    }"""
+    warning = panel.locator(".layer-warning")
+    expect(warning).to_have_text("Spatial units are unspecified.")
+    assert warning.evaluate(lines) == 1
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    snapshot(page, "mask-style-beside-show-layer")
+    print("A mask's Filled and Outline sit beside Show layer, and the note about units alone has one line.")
+
+
 def other_grids(page, files):
     """A mask on its own grid is outlined along its own voxels, also when that grid is tilted."""
     start(page)
@@ -244,7 +280,7 @@ def other_grids(page, files):
     # Its voxels are 2 mm wide, from -9.5 to -1.5: off the scan's own edges at -9.5, -8.5 and so on.
     page.locator("#world-s").fill("-5")
     page.locator("#world-go").click()
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  0, 0, -5")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  0, 0, -5")
     assert at(page, [(-5, -5, -5)])[0] == plain
     wide(page, (-12, -5, -5), (-7, -5, -5), CORAL, 2)
     wide(page, (-4, -5, -5), (1, -5, -5), CORAL, 2)
@@ -260,7 +296,7 @@ def other_grids(page, files):
     tilted.get_by_role("slider", name="Tilted.nii opacity", exact=True).fill("1")
     page.locator("#world-s").fill("0")
     page.locator("#world-go").click()
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  0, 0, 0")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  0, 0, 0")
     whole = at(page, [(0, 0, 0), (0, 6, 0), (6, 0, 0)])
     assert near(whole[0], CYAN, 3) and whole[1] == whole[2] == plain, whole
     style(tilted, "Tilted.nii")("button", name="Outline", exact=True).click()
@@ -319,7 +355,7 @@ def between_slices(page, files):
         for axis, value in zip("ras", position):
             page.locator("#world-" + axis).fill(str(value))
         page.locator("#world-go").click()
-        expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  " + ", ".join(map(str, position)))
+        expect(page.locator("#position")).to_have_text("Position (RAS mm)  " + ", ".join(map(str, position)))
         center, edge = (0, 0, position[2]), ((-9, 0, position[2]), (-4, 0, position[2]))
         for panel in panels.values():
             panel.get_by_role("button", name="Filled", exact=True).click()
@@ -344,7 +380,7 @@ def results_masks(page, _):
     page.locator("#results-crosshairs").uncheck()
     roi = page.locator('[data-results-layer="roi"]')
     background = page.locator('[data-results-layer="image"]')
-    expect(background.locator(".outline-style")).to_be_hidden()
+    expect(background.locator(".outline-choice")).to_be_hidden()
     roi.locator("[data-opacity]").fill("1")
     inside, edge = (0, 0, 0), ((-9, 0, 0), (-2, 0, 0))
     filled = at(page, [inside])[0]
@@ -368,6 +404,7 @@ def results_masks(page, _):
     page.locator("#results-image").select_option(value="")
     page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 1")
     expect(overlay.locator(".color-trigger")).to_be_visible()
+    expect(overlay.locator(".outline-choice")).to_be_hidden()
     expect(overlay.locator(".outline-style")).to_be_hidden()
     assert near(at(page, [inside])[0], CORAL, 3)
     print("Results workspace: the ROI mask and a mask overlay as outlines.")
@@ -380,6 +417,7 @@ def main(exe, python, *selected):
         files = make_files(work / "files")
         plans = {
             outlined: {"image": [["scan"]], "segmentation": [["region", "other"]], "map": [["map"]]},
+            condensed: {"image": [["scan"]], "segmentation": [["unitless"]]},
             other_grids: {"image": [["scan"]], "segmentation": [["coarse"], ["tilted"]]},
             leaning_scan: {"image": [["leaning"]], "segmentation": [["slab"]]},
             between_slices: {"image": [["even"]], "segmentation": [["upper", "lower"]]},

@@ -116,7 +116,7 @@ def assert_t1(page, world, mean, *, label=True):
         page.locator(f"#world-{axis}").fill(str(value))
     page.locator("#world-go").click()
     readout = page.locator("#readout")
-    expect(readout).to_contain_text("33.2, 69, 59.2")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  33.2, 69, 59.2")
     expect(page.locator("#background-readout")).to_have_text("T1.nii.gz  |  Voxel intensity: 156")
     expect(readout).to_contain_text("ROI  |  Label: 1")
     click_world(page, world)

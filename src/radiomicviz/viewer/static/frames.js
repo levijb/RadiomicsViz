@@ -211,8 +211,9 @@ function gridWarning(layer, classification) {
       ? "mask" : "segmentation";
   const grids = differences.some(name => name !== "unspecified spatial units")
     ? "Image and " + type + " grids differ. " : "";
-  const units = differences.includes("unspecified spatial units") ? "Spatial units are unspecified. " : "";
-  return grids + units + "Check alignment visually.";
+  const units = differences.includes("unspecified spatial units") ? "Spatial units are unspecified." : "";
+  // Units alone leave nothing to look for that the grids do not show.
+  return grids ? grids + (units && units + " ") + "Check alignment visually." : units;
 }
 
 function crosshairMoved(world, name, otherSpace = false) {

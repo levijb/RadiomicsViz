@@ -200,10 +200,9 @@ const viewerNotices = (() => {
     folded = folded ? null : warnings();
     update();
   });
-  // Notice text arrives through setViewerNotice. The space for it changes with the window and the readout.
+  // Notice text arrives through setViewerNotice. The space for it changes with the window.
   const resized = new ResizeObserver(update);
   resized.observe(slot.closest(".topbar"));
-  resized.observe(document.getElementById("background-readout"));
   return {update};
 })();
 
@@ -341,21 +340,27 @@ function scheduleLayerRedraw(viewer) {
 }
 
 function createWorkspaceReadout(isVisible = () => true) {
-  const readout = document.getElementById("readout");
+  // Under the image: the background's name and value, then a line for each layer over it. The crosshair's
+  // place stands above the boxes that move it.
+  const readout = document.getElementById("readout"), position = document.getElementById("position");
+  // A message about the RAS boxes takes the position's line (results.css). It has said its piece once the
+  // crosshair is somewhere else.
+  const refusal = document.getElementById("world-status");
   const name = document.getElementById("image-name");
   const intensity = document.getElementById("background-voxel-value");
   let displayed = new Map();
-  let background, rows = [], beside = "";
+  let background, rows = [], beside = "", located = false;
   function clear() {
     displayed.clear();
     background = undefined;
     rows = [];
-    readout.textContent = "";
+    located = false;
+    readout.textContent = position.textContent = "";
     name.textContent = intensity.textContent = "";
     name.title = "";
   }
   function write() {
-    readout.textContent = [...rows, ...(rows.length && beside ? [beside] : [])].join("\n");
+    readout.textContent = [...rows, ...(located && beside ? [beside] : [])].join("\n");
   }
   return {
     clear,
@@ -374,7 +379,11 @@ function createWorkspaceReadout(isVisible = () => true) {
     show(location) {
       if (!displayed.size) return;
       const mm = Array.from(location.mm).slice(0, 3).map(value => Number(value.toFixed(3)));
-      rows = ["Position (RAS mm)  " + mm.join(", ")];
+      const place = "Position (RAS mm)  " + mm.join(", ");
+      if (position.textContent && position.textContent !== place) refusal.textContent = "";
+      position.textContent = place;
+      rows = [];
+      located = true;
       let value;
       for (const sample of location.values) {
         const layer = displayed.get(sample.id);

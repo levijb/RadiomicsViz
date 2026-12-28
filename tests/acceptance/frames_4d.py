@@ -15,7 +15,7 @@ import nibabel as nib
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from browser import observe_renderer, page_at, resize, server
+from browser import observe_renderer, page_at, position, resize, server
 from fixtures import snapshot_tree, write_csv, write_json
 from zone_click import assert_clear, assert_selected, assert_voxel, click_label, field, setup
 from zone_fixtures import BLOCKED, KEY, fingerprint, indexed as indexed_zones
@@ -100,7 +100,7 @@ def go_to_landmark(page):
     for axis, value in zip("ras", WORLD):
         page.locator("#world-" + axis).fill(str(value))
     page.locator("#world-go").click()
-    expect(page.locator("#readout")).to_contain_text(WORLD_TEXT)
+    expect(position(page)).to_contain_text(WORLD_TEXT)
 
 
 def frame(page, index):
@@ -113,7 +113,8 @@ def read(page, value, *overlays, direct=False, image=None):
         expected = [f"Position (RAS mm)  {WORLD_TEXT}", f"{image or 't1.nii.gz'}  {value}", *overlays]
         expect(locator).to_have_text("\n".join(expected), use_inner_text=True)
     else:
-        expected = [f"Position (RAS mm)  {WORLD_TEXT}"]
+        expect(page.locator("#position")).to_have_text(f"Position (RAS mm)  {WORLD_TEXT}")
+        expected = []
         background = page.locator("#background-readout")
         if image == "Unmapped labels":
             expected.append(f"{image}  |  Label: {value}")

@@ -10,7 +10,7 @@ import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
 from browser import installed, page_at, server, viewer_process
-from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, snapshot, volume
+from manual_workspace import SHAPE, T1_AFFINE, displayed, masks, pick, ready, snapshot, volume
 from open_viewer import PICKER_DRIVER, layer_panel
 from workspace_requests import results_index
 
@@ -67,7 +67,7 @@ def go(page, world):
     for axis, value in zip("ras", world):
         page.locator("#world-" + axis).fill(str(value))
     page.locator("#world-go").click()
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  " + ", ".join(map(str, world)))
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  " + ", ".join(map(str, world)))
 
 
 def spot(page, viewer, world):
@@ -142,7 +142,7 @@ def linked(page, files):
 
     # A click in the second viewer moves the first one, and the other way round.
     click(page, "gl-compare", (-8, 6, 0))
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  -8, 6, 0")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  -8, 6, 0")
     expect(page.locator("#readout")).to_contain_text("Second.nii  |  Voxel intensity: 70")
     click(page, "gl", LANDMARK)
     expect(page.locator("#readout")).to_contain_text("Second.nii  |  Voxel intensity: 180")
@@ -153,9 +153,9 @@ def linked(page, files):
     wide = same_spot(page, LANDMARK)
     box = page.locator("#gl-compare").bounding_box()
     page.mouse.move(box["x"] + wide[0], box["y"] + wide[1])
-    page.keyboard.down("Shift")
+    page.keyboard.down("Control")
     page.mouse.wheel(0, -300)
-    page.keyboard.up("Shift")
+    page.keyboard.up("Control")
     page.wait_for_function("() => window.viewers.gl.paneCameras.size === 1")
     assert same_spot(page, LANDMARK) != wide
     page.locator("#results-zoom-reset").click()
@@ -182,7 +182,7 @@ def linked(page, files):
     expect(name).to_have_text("Second.nii (outside this image)")
     expect(page.locator("#view-compare")).to_have_class("view is-outside")
     click(page, "gl-compare", ONLY_SECOND)
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  -12, 2, 0")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  -12, 2, 0")
     expect(page.locator("#readout")).to_contain_text("Second.nii  |  Voxel intensity: 70")
     expect(page.locator("#view-compare")).to_have_class("view")
 
@@ -269,6 +269,85 @@ def linked(page, files):
                            arg=alone["width"])
     print("Two scans: one place and one zoom in both, own contrast, places that one of them does not reach, "
           "and the choice kept for each background.")
+
+
+def apart(page, files):
+    """The switch between the viewers gives each scan a crosshair of its own, and brings them together again."""
+    pick(page, "Open background image…")
+    watch(page, "First.nii")
+    page.get_by_role("button", name="Browse for a scan to show side by side").click()
+    both(page)
+    switch = page.get_by_role("button", name="Linked", exact=True)
+    place, readout, first = page.locator("#position"), page.locator("#readout"), page.locator("#background-readout")
+    expect(switch).to_have_attribute("aria-pressed", "true")
+    go(page, LANDMARK)
+    same_spot(page, LANDMARK)
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 180")
+    switch.click()
+    switch = page.get_by_role("button", name="Unlinked", exact=True)
+    expect(switch).to_have_attribute("aria-pressed", "false")
+    # Its line of the readout says where the second scan's own crosshair is.
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 180  |  RAS 4, -3, 0")
+    click(page, "gl-compare", (-8, 6, 0))
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 70  |  RAS -8, 6, 0")
+    expect(place).to_have_text("Position (RAS mm)  4, -3, 0")
+    expect(first).to_have_text("First.nii  |  Voxel intensity: 200")
+    # A new layer in the first viewer draws both again. The second scan stays where it is.
+    pick(page, "Add mask / segmentation…")
+    displayed(page, "Mask.nii")
+    page.wait_for_function("() => window.viewers.gl.volumes.length === 2")
+    expect(readout).to_have_text("Mask.nii  |  Label: 1\nSecond.nii  |  Voxel intensity: 70  |  RAS -8, 6, 0")
+    masks(page, "Mask.nii", False)
+    page.wait_for_function("() => window.viewers.gl.volumes.length === 1")
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 70  |  RAS -8, 6, 0")
+    # The first scan moves on its own too, also to a place that the second one does not reach.
+    click(page, "gl", (2, 2, 0))
+    expect(place).to_have_text("Position (RAS mm)  2, 2, 0")
+    expect(first).to_have_text("First.nii  |  Voxel intensity: 60")
+    go(page, ONLY_FIRST)
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 70  |  RAS -8, 6, 0")
+    expect(page.locator("#view-compare")).to_have_class("view")
+    expect(page.locator("#compare-name")).to_have_text("Second.nii")
+    # The keys and the wheel move the viewer under the pointer alone.
+    x, y = spot(page, "gl-compare", (-8, 6, 0))
+    box = page.locator("#gl-compare").bounding_box()
+    page.mouse.move(box["x"] + x, box["y"] + y)
+    page.keyboard.press("ArrowUp")
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 70  |  RAS -8, 6, 1")
+    page.keyboard.press("ArrowDown")
+    expect(place).to_have_text("Position (RAS mm)  " + ", ".join(map(str, ONLY_FIRST)))
+    # Zoom and the view mode are still those of both.
+    page.locator("#results-zoom").fill("2")
+    page.wait_for_function("() => window.viewers['gl-compare'].scene.pan2Dxyzmm[3] === 2")
+    page.locator("#results-zoom-reset").click()
+    page.wait_for_function("() => window.viewers['gl-compare'].scene.pan2Dxyzmm[3] === 1")
+    # The page keeps the choice. The second scan starts where the first one is, and goes its own way from there.
+    go(page, LANDMARK)
+    page.reload()
+    watch(page, "First.nii")
+    expect(page.locator("#view-compare")).to_be_visible()
+    expect(page.locator("#compare-name")).to_have_text("Second.nii")
+    # A step there and back with the keys, so that this check has the second viewer to read from.
+    box = page.locator("#gl-compare").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] * 0.3)
+    expect(readout).to_contain_text("RAS 4, -3, 0")
+    page.keyboard.press("ArrowUp")
+    expect(readout).to_contain_text("RAS 4, -3, 1")
+    page.keyboard.press("ArrowDown")
+    both(page)
+    expect(switch).to_have_attribute("aria-pressed", "false")
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 180  |  RAS 4, -3, 0")
+    click(page, "gl-compare", (-8, 6, 0))
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 70  |  RAS -8, 6, 0")
+    expect(place).to_have_text("Position (RAS mm)  4, -3, 0")
+    # Linked again, the second scan comes to where the first one is.
+    switch.click()
+    expect(page.get_by_role("button", name="Linked", exact=True)).to_have_attribute("aria-pressed", "true")
+    expect(readout).to_have_text("Second.nii  |  Voxel intensity: 180")
+    same_spot(page, LANDMARK)
+    click(page, "gl-compare", (-8, 6, 0))
+    expect(place).to_have_text("Position (RAS mm)  -8, 6, 0")
+    print("The switch between two scans: a crosshair for each, the same zoom, and back to one place.")
 
 
 def refused(page, files):
@@ -362,6 +441,7 @@ def main(exe, python, *selected):
         files = make_files(work / "files")
         plans = {
             linked: {"image": ["first"], "compare": ["second", "second"], "segmentation": ["mask"]},
+            apart: {"image": ["first"], "compare": ["second"], "segmentation": ["mask"]},
             refused: {"image": ["first", "cine"], "compare": ["far", "cine", "first"], "map": ["flow"]},
         }
         index, _ = results_index(work / "results")

@@ -180,16 +180,12 @@ let nextOutlineControls = 0;
 
 function createOutlineControls(changed) {
   // "Filled" or "Outline" for one mask, with the width of its lines. show() binds them to the layer's settings.
+  // `pair` holds the two buttons, for the line that shows or hides the layer, and `node` the width.
   const number = ++nextOutlineControls;
   const node = document.createElement("div");
   node.className = "outline-style";
-  const row = document.createElement("div");
-  row.className = "tone-row";
-  const title = document.createElement("span");
-  title.className = "tone-title";
-  title.textContent = "Style";
   const pair = document.createElement("span");
-  pair.className = "tone-pair";
+  pair.className = "tone-pair outline-choice";
   pair.setAttribute("role", "group");
   const [filled, outline] = ["Filled", "Outline"].map(text => {
     const button = document.createElement("button");
@@ -199,7 +195,7 @@ function createOutlineControls(changed) {
   });
   outline.title = "Lines along the edges in the slices. The 3D view stays filled.";
   pair.append(filled, outline);
-  row.append(title, pair);
+  pair.hidden = node.hidden = true;
   const widthRow = document.createElement("label");
   widthRow.htmlFor = "outline-width-" + number;
   widthRow.textContent = "Line width";
@@ -210,14 +206,15 @@ function createOutlineControls(changed) {
   const amount = document.createElement("output");
   range.append(width, amount);
   widthRow.append(range);
-  node.append(row, widthRow);
+  node.append(widthRow);
   let style;
 
   function refresh() {
     const on = Boolean(style.outline);
     filled.setAttribute("aria-pressed", String(!on));
     outline.setAttribute("aria-pressed", String(on));
-    widthRow.hidden = !on;
+    // The width has a line of its own, which a filled mask does not need.
+    node.hidden = !on;
     width.value = String(style.outlineWidth ?? 2);
     amount.value = width.valueAsNumber + " px";
   }
@@ -236,17 +233,17 @@ function createOutlineControls(changed) {
   width.addEventListener("change", () => changed(true));
 
   return {
-    node,
+    node, pair,
     // `style` holds outline (true or false) and outlineWidth in pixels. `name` is the layer's, for the labels.
     show(settings, name) {
       style = settings;
-      node.hidden = false;
+      pair.hidden = false;
       pair.setAttribute("aria-label", name + " style");
       width.setAttribute("aria-label", name + " line width");
       refresh();
     },
     hide() {
-      node.hidden = true;
+      node.hidden = pair.hidden = true;
     },
   };
 }

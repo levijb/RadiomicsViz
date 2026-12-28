@@ -26,7 +26,7 @@
   white-space: nowrap;
 }
 /* The header always keeps one notice line, so notices never change its height or the image area.
-   Up to 900 px wide it has two fixed rows: title and run, then readout and notices. */
+   Up to 900 px wide it has two fixed rows: title and run, then notices. */
 .toolbar-status, .toolbar-context { display: contents; }
 .toolbar-notifications {
   display: flex;
@@ -54,9 +54,9 @@
   font-size: 12px;
 }
 #shortcut-list h2 { margin: 0 0 8px; font-size: 13px; }
-#shortcut-list dl { display: grid; gap: 5px; margin: 0; }
-#shortcut-list dl > div { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; align-items: baseline; }
-#shortcut-list dt { display: flex; gap: 3px; }
+#shortcut-list dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 10px; align-items: baseline; margin: 0; }
+#shortcut-list dl > div { display: contents; }
+#shortcut-list dt { display: flex; align-items: baseline; gap: 3px; white-space: nowrap; }
 #shortcut-list dd { margin: 0; }
 #shortcut-list kbd {
   min-width: 14px;
@@ -346,14 +346,16 @@
 }
 /* The second name starts beside the sign that lies on the line between the two viewers. */
 #compare-name { left: 44px; }
-#compare-link {
+/* A switch: pressed, both viewers show one place. */
+.viewer-workspace #compare-link {
   left: calc((100% - var(--color-bar-width)) / 2);
   z-index: 3;
   transform: translateX(-50%);
-  background: #172a53;
-  border: 1px solid #5388bd;
   border-radius: 999px;
+  cursor: pointer;
+  pointer-events: auto;
 }
+.viewer-workspace #compare-link[aria-pressed=false] { color: var(--muted); background: #131b30; border-color: var(--line); }
 #canvas-status {
   position: absolute;
   inset: 0 var(--color-bar-width) 0 0;
@@ -389,14 +391,31 @@
   color: var(--muted);
   font-size: 11px;
 }
-.viewer-disclaimer { justify-self: end; text-align: right; }
+/* The footer is as tall as its readouts, whatever stands in them, so that the image never moves. Beside them
+   are the crosshair's place, the boxes that move it under that, and the disclaimer. */
+.viewer-disclaimer { grid-column: 3; grid-row: 1 / 3; justify-self: end; text-align: right; }
 .footer-readouts {
+  grid-column: 1;
+  grid-row: 1 / 3;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   align-items: start;
   height: 5.6em;
   min-width: 0;
 }
+.results-status #position {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  min-height: 1.2em;
+  line-height: 1.2;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* A message about the boxes takes the place's line, so that the footer stays as tall. */
+.results-status:has(#world-status:not(:empty)) #position { display: none; }
 .results-status .readout {
   color: #a5c3df;
   min-width: 0;
@@ -410,18 +429,19 @@
 #background-readout {
   display: flex;
   align-items: baseline;
-  flex: none;
-  width: max-content;
-  max-width: min(40%, 34em);
+  max-width: 100%;
   min-width: 0;
   min-height: 0;
-  color: var(--fg);
+  overflow: hidden;
   white-space: nowrap;
   font-size: 11px;
 }
 #background-readout:not(:has(#image-name:not(:empty))) { display: none; }
 #background-voxel-value { flex: none; white-space: pre; }
 #ras-controls {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -440,7 +460,7 @@
   color: var(--fg);
   font: inherit;
 }
-#world-status { flex: 0 0 100%; margin: 0; text-align: center; }
+#world-status { flex: 0 0 100%; order: -1; margin: 0; }
 #world-status:empty { display: none; }
 /* The color bar has a strip of its own, so that it never covers a pane's direction letters. */
 #color-bar {
@@ -510,6 +530,10 @@
   border-left: 10px solid #ffd34d;
 }
 .tone, .outline-style { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+/* "Show layer", and to its right how a mask is drawn. */
+.layer-show { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-width: 0; }
+#results-sidebar .layer-show .results-check { flex: 0 1 auto; min-width: 0; }
+.outline-choice { flex: none; }
 .tone-row { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
 .tone-title { flex: 1; min-width: 0; }
 #results-sidebar .tone-row label { display: inline; flex: none; }
@@ -519,7 +543,7 @@
   text-align: right;
   font: 12px Consolas, ui-monospace, monospace;
 }
-.viewer-workspace :is(.tone, .outline-style) button { padding: 2px 8px; font-size: 12px; }
+.viewer-workspace :is(.tone, .outline-style, .outline-choice) button { padding: 2px 8px; font-size: 12px; }
 .tone-presets button { flex: 1; }
 .tone-pair { display: flex; }
 .viewer-workspace .tone-pair button { padding: 2px 8px; font-size: 12px; border-radius: 0 4px 4px 0; }
@@ -568,16 +592,18 @@
 .tone-threshold { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding-top: 6px; border-top: 1px solid var(--line); }
 #results-sidebar .results-range .tone-number { flex: 0 0 4.8em; }
 .tone-threshold .color-preview { margin: 0 0 0 auto; }
-.zoom-heading { display: flex; align-items: center; justify-content: space-between; }
-.viewer-workspace #results-zoom-reset { padding: 1px 5px; font-size: 11px; }
+.zoom-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#results-sidebar .zoom-heading label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-workspace #results-zoom-reset { flex: none; padding: 1px 5px; font-size: 11px; }
 .manual-picks { display: grid; gap: 4px; }
+.manual-map-area { display: grid; gap: 4px; }
 .manual-map-collection { display: grid; gap: 3px; }
 .manual-map-collection select { width: 100%; }
 .manual-map-displayed { display: grid; gap: 4px; overflow-wrap: anywhere; color: var(--muted); }
 .manual-map-displayed button { justify-self: start; }
 #manual-mask-label { color: var(--muted); font-size: 12px; }
 .manual-pick { display: grid; grid-template-columns: minmax(0, 1fr) 28px; grid-auto-rows: 28px; gap: 5px; }
-.manual-pick:not(:last-child) { margin-bottom: 4px; }
+.manual-pick:not(:last-child), .manual-map-area .manual-pick { margin-bottom: 4px; }
 .manual-pick .pick-add { font-size: 16px; line-height: 1; font-weight: 600; }
 .manual-map-heading { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .viewer-workspace #manual-map-shortcut {
@@ -682,13 +708,11 @@
     flex: 1 0 100%;
     min-width: 0;
   }
-  #background-readout { max-width: min(60%, 34em); }
   .toolbar-notifications { flex: 1 1 0; }
-  /* Side by side, the navigation and the disclaimer would leave no room for the readout. */
-  .results-status { grid-template-columns: minmax(0, 1fr) auto; }
-  .footer-readouts { grid-row: 1 / 3; }
-  #ras-controls { grid-column: 2; grid-row: 1; }
-  .viewer-disclaimer { grid-column: 2; grid-row: 2; }
+  /* Side by side, the navigation and the disclaimer would leave no room for the readouts. */
+  .results-status { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .footer-readouts { grid-row: 1 / 4; }
+  .viewer-disclaimer { grid-column: 2; grid-row: 3; }
 }
 @media (max-width: 650px) {
   /* Too little room: the sidebar already lies over the image. */
@@ -703,12 +727,14 @@
     left: var(--sidebar-width);
   }
   .results-canvas { overflow: visible; }
-  .footer-readouts { grid-column: 1 / -1; grid-row: 1; height: min(5.6em, 7.4dvh); }
+  /* The place has the first line, and the readouts are that much lower, so that the footer is no taller. */
+  .results-status #position { grid-column: 1 / -1; grid-row: 1; }
+  .footer-readouts { grid-column: 1 / -1; grid-row: 2; height: calc(min(5.6em, 7.4dvh) - 1.2em - 2px); }
   .viewer-disclaimer { max-width: 13em; }
-  #ras-controls { grid-column: 1; grid-row: 2; justify-content: flex-end; }
+  #ras-controls { grid-column: 1; grid-row: 3; justify-content: flex-end; }
 }
 @media (max-width: 480px) {
-  .footer-readouts { grid-column: 1; }
-  .viewer-disclaimer { grid-row: 1; max-width: 10em; }
+  .results-status #position, .footer-readouts { grid-column: 1; }
+  .viewer-disclaimer { grid-row: 1 / 3; max-width: 10em; }
   #ras-controls { grid-column: 1 / -1; }
 }

@@ -22,7 +22,7 @@ def set_world(page, point):
     for axis, value in zip("ras", point):
         page.locator(f"#world-{axis}").fill(str(value))
     page.locator("#world-go").click()
-    expect(page.locator("#readout")).to_contain_text(", ".join(map(str, point)))
+    expect(page.locator("#position")).to_contain_text(", ".join(map(str, point)))
 
 
 def profiles(page, *, legacy=False):
@@ -208,10 +208,12 @@ def check(python):
                 expect(status).to_be_visible()
                 expect(page.locator("#image-name")).to_have_text(flair.name)
                 expect(view).to_have_text(f"{flair.name}  |  Voxel intensity: 99")
+                # The notice has the header's room beside the title. The background's line is under the image.
                 notice = status.bounding_box()
-                background = view.bounding_box()
-                assert background["x"] + background["width"] <= notice["x"]
+                title = page.locator(".topbar h1").bounding_box()
+                assert title["x"] + title["width"] <= notice["x"]
                 assert notice["x"] + notice["width"] <= page.viewport_size["width"]
+                assert view.bounding_box()["y"] > page.locator("#gl").bounding_box()["y"] + 100
                 page.locator("#manual-background").select_option(label=base.name)
                 ready(page, base.name)
                 set_world(page, (0, 0, 0))

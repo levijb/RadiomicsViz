@@ -2,7 +2,8 @@
 
 // A second viewer beside the first one, for one more scan. Both show the same place at the same size: the
 // crosshair, the zoom, the panning and the view mode of either one go to the other. Places are matched by the
-// files' own RAS coordinates. Nothing is registered.
+// files' own RAS coordinates. Nothing is registered. A switch between the two lets each have a crosshair of
+// its own, at the same size.
 
 function createCompareView({viewer, options, onValue, onTone}) {
   const get = id => document.getElementById(id);
@@ -18,6 +19,16 @@ function createCompareView({viewer, options, onValue, onTone}) {
   const latest = latestRequest();
   // For each viewer, the view that it last had or was last given.
   const seen = new Map();
+  // Whether both viewers show one place. The page keeps the choice while its tab is open.
+  let linked = sessionStorage.getItem("rvz-compare-apart") !== "true";
+
+  function showLink() {
+    link.setAttribute("aria-pressed", String(linked));
+    link.textContent = linked ? "Linked" : "Unlinked";
+    link.title = linked ? "Both scans show the same place. Press to give each one a crosshair of its own."
+      : "Each scan has a crosshair of its own. Press to show the same place in both.";
+  }
+  showLink();
 
   // The second scan's contrast. Gradients are shared by all viewers of a page, so the first one serves.
   const panel = document.createElement("fieldset");
@@ -86,11 +97,22 @@ function createCompareView({viewer, options, onValue, onTone}) {
     if (!inside) onValue(shown.name + "  |  outside this image");
   }
 
+  function apart() {
+    // The second viewer keeps the crosshair that it has, and its line of the readout says where that is.
+    frame.classList.remove("is-outside");
+    secondName.textContent = secondName.title = shown.name;
+    second.createOnLocationChange();
+  }
+
   function moved(location) {
     if (!shown || !viewer.volumes.length) return;
-    if (placing) {
+    if (placing || !linked) {
       const [sample] = location.values;
-      if (sample) onValue(shown.name + "  |  Voxel intensity: " + formatValue(sample.value, shown.item.volume));
+      const where = linked ? ""
+        : "  |  RAS " + Array.from(location.mm).slice(0, 3).map(value => Number(value.toFixed(3))).join(", ");
+      if (sample) {
+        onValue(shown.name + "  |  Voxel intensity: " + formatValue(sample.value, shown.item.volume) + where);
+      }
       return;
     }
     // The user moved the second viewer. The first one goes there, as far as its image reaches, and then
@@ -116,6 +138,15 @@ function createCompareView({viewer, options, onValue, onTone}) {
     watch(created);
     second = created;
   }
+
+  link.addEventListener("click", () => {
+    linked = !linked;
+    sessionStorage.setItem("rvz-compare-apart", String(!linked));
+    showLink();
+    if (!shown || !viewer.volumes.length) return;
+    if (linked) place(Array.from(viewer.frac2mm(viewer.scene.crosshairPos, 0, true)).slice(0, 3));
+    else apart();
+  });
 
   function open(visible) {
     frame.hidden = link.hidden = firstName.hidden = section.hidden = !visible;
@@ -165,6 +196,8 @@ function createCompareView({viewer, options, onValue, onTone}) {
         hide();
         return false;
       }
+      // The scan that is on display already, drawn again because the first viewer's layers changed.
+      const again = shown?.item.id === item.id;
       shown = {item, name: item.name};
       firstName.textContent = firstName.title = beside;
       title.textContent = item.name;
@@ -179,14 +212,16 @@ function createCompareView({viewer, options, onValue, onTone}) {
       }
       give(viewer, second);
       seen.set(viewer, view(viewer));
-      place(Array.from(viewer.frac2mm(viewer.scene.crosshairPos, 0, true)).slice(0, 3));
+      // It starts where the first viewer is. On its own, it then keeps the place that it has.
+      if (linked || !again) place(Array.from(viewer.frac2mm(viewer.scene.crosshairPos, 0, true)).slice(0, 3));
+      if (!linked) apart();
       viewer.drawScene();
       return true;
     },
     hide,
     // The first viewer's crosshair moved.
     locate(location) {
-      if (shown) place(Array.from(location.mm).slice(0, 3));
+      if (shown && linked) place(Array.from(location.mm).slice(0, 3));
     },
   };
 }

@@ -55,6 +55,7 @@
     style.fieldset.querySelector("[data-tone]").append(style.tone.node);
     style.lines = createOutlineControls(() => showOutlines());
     style.fieldset.querySelector("[data-outline]").append(style.lines.node);
+    style.fieldset.querySelector(".layer-show").append(style.lines.pair);
   }
 
   function showOutlines() {

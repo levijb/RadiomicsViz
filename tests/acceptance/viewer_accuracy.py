@@ -12,7 +12,7 @@ import numpy as np
 from nibabel.eulerangles import euler2mat
 from playwright.sync_api import expect, sync_playwright
 
-from browser import click_world, installed, observe_renderer, page_at, server, viewer_process
+from browser import click_world, installed, observe_renderer, page_at, position, server, viewer_process
 from manual_workspace import SHAPE, T1_AFFINE, displayed, pick, ready, sample, volume
 from open_viewer import PICKER_DRIVER
 from results_workspace import phantom
@@ -35,7 +35,7 @@ def go(page, world, *, direct=False):
             page.locator(f"#world-{axis}").fill(str(value))
         page.locator("#world-go").click()
         expect(page.locator("#world-status")).to_be_empty()
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  " + ", ".join(f"{v:g}" for v in world))
+    expect(position(page)).to_contain_text("Position (RAS mm)  " + ", ".join(f"{v:g}" for v in world))
 
 
 def cropped_files(root):
@@ -227,7 +227,7 @@ def image_edges(browser, work, python):
                 go(page, world)
                 page.reload()
                 ready(page, path.name)
-                expect(page.locator("#readout")).to_contain_text(
+                expect(page.locator("#position")).to_have_text(
                     "Position (RAS mm)  " + ", ".join(f"{value:g}" for value in world))
                 expect(page.locator("#manual-message")).to_be_empty()
     print("Go to RAS accepted three faces of the image, and a reload kept the crosshair on each.")

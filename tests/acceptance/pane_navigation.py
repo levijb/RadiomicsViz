@@ -175,7 +175,7 @@ def manual(browser, work, python):
 
             shared_zoom = page.locator("#results-zoom")
             shared_zoom.fill("1.2")
-            wheel(page, screen(tile_state(page), (5, 5, 0), 2), shift=True)
+            wheel(page, screen(tile_state(page), (5, 5, 0), 2), key="Control")
             kept = tile_state(page)
             with page.expect_response("**/api/open/image") as canceled:
                 pick(page, "Open background image…")
@@ -255,15 +255,17 @@ def screen(state, point, plane):
     return bx + x * sx, by + y * sy
 
 
-def wheel(page, point, *, shift=False, horizontal=False):
+def wheel(page, point, *, key=None, horizontal=False):
+    """Turn the wheel over a point, with Shift or Control held if asked. Some browsers report the wheel with
+    Shift as a sideways one."""
     page.mouse.move(*point)
-    if shift:
-        page.keyboard.down("Shift")
+    if key:
+        page.keyboard.down(key)
     try:
         page.mouse.wheel(-95 if horizontal else 0, 0 if horizontal else -95)
     finally:
-        if shift:
-            page.keyboard.up("Shift")
+        if key:
+            page.keyboard.up(key)
     settle(page)
 
 
@@ -373,10 +375,10 @@ def indexed(browser, work, exe):
             goto(page, reference)
             base = tile_state(page)
             anchor = screen(base, reference, plane)
-            wheel(page, anchor, shift=True, horizontal=plane == 2)
+            wheel(page, anchor, key="Control")
             zoomed = tile_state(page)
             expect(page.locator("#results-zoom")).to_have_value("1.35")
-            expect(page.locator("#readout")).to_contain_text(", ".join(f"{v:g}" for v in reference))
+            expect(page.locator("#position")).to_contain_text(", ".join(f"{v:g}" for v in reference))
             for old,new in zip(base["tiles"], zoomed["tiles"]):
                 if old["type"] == plane:
                     assert new["fov"][0] < old["fov"][0]
@@ -384,7 +386,7 @@ def indexed(browser, work, exe):
                     assert new == old
             assert math.dist(screen(zoomed, reference, plane), anchor) < 1.5
             page.mouse.click(*screen(zoomed, target, plane))
-            expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  33.2, 69, 59.2")
+            expect(page.locator("#position")).to_have_text("Position (RAS mm)  33.2, 69, 59.2")
             expect(page.locator("#readout")).to_contain_text("Fixed k2  |  Label: 2")
             expect(page.locator("#background-readout")).to_contain_text("Voxel intensity: 156")
             assert_selected(page, zone="1", name="central_habitat", label=2, modality="T1",
@@ -395,13 +397,28 @@ def indexed(browser, work, exe):
                 page.mouse.click(*screen(tile_state(page), target, plane))
                 assert_selected(page, zone="1", name="central_habitat", label=2, modality="T1",
                                 status="Complete", reason="", value=means["T1"])
-            restored = screen(tile_state(page), target, plane)
-            wheel(page, restored)
+            # The wheel alone moves one slice, and the pane keeps its zoom.
+            position = lambda: [float(v) for v in
+                                page.locator("#position").inner_text().split(")")[1].split(",")]
+            fields = lambda state: [tile["fov"][0] for tile in state["tiles"] if tile["type"] <= 2]
+            before = tile_state(page)
+            wheel(page, screen(before, target, plane))
             after = tile_state(page)
-            assert all(abs(t["fov"][0] - b["fov"][0]) < 1e-4 for t,b in zip(after["tiles"], base["tiles"]) if t["type"] <= 2)
-            coords = [float(v) for v in page.locator("#readout").inner_text().splitlines()[0].split(")")[1].split(",")]
-            axis = 2 - plane
-            assert math.isclose(abs(coords[axis] - target[axis]), (1.6, 1.4, 1.1)[plane], abs_tol=.002)
+            assert all(math.isclose(a, b, abs_tol=1e-4) for a, b in zip(fields(after), fields(before))), (before, after)
+            assert fields(after)[[tile["type"] for tile in after["tiles"]].index(plane)] < min(
+                tile["fov"][0] for tile in base["tiles"] if tile["type"] == plane) - 1e-3
+            coords, axis = position(), 2 - plane
+            one = coords[axis] - target[axis]
+            assert math.isclose(abs(one), (1.6, 1.4, 1.1)[plane], abs_tol=.002)
+            # With Shift it moves five slices the same way, also where the browser reports a sideways wheel.
+            wheel(page, screen(after, target, plane), key="Shift", horizontal=plane == 2)
+            assert math.isclose(position()[axis] - coords[axis], 5 * one, abs_tol=.01), (coords, position())
+            assert all(math.isclose(a, b, abs_tol=1e-4) for a, b in zip(fields(tile_state(page)), fields(before)))
+            # A change of the shared zoom returns every pane to it.
+            for shared in ("1.3", "1.35"):
+                page.locator("#results-zoom").fill(shared)
+            settle(page)
+            assert all(math.isclose(a, b, abs_tol=1e-4) for a, b in zip(fields(tile_state(page)), fields(base)))
         for width, height in ((1800, 820), (1200, 900)):
             page.set_viewport_size({"width": width, "height": height})
             goto(page, target)
@@ -410,7 +427,7 @@ def indexed(browser, work, exe):
             assert_sagittal_directions(page)
             for plane in range(3):
                 page.mouse.click(*screen(state, target, plane))
-                expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  33.2, 69, 59.2")
+                expect(page.locator("#position")).to_have_text("Position (RAS mm)  33.2, 69, 59.2")
                 assert_selected(page, zone="1", name="central_habitat", label=2, modality="T1",
                                 status="Complete", reason="", value=means["T1"])
             page.get_by_role("button", name="qc", exact=True).click()
@@ -478,7 +495,7 @@ def subject_switch(browser, work, exe):
 
         def zoom_twice(target, pane):
             for _ in range(2):
-                wheel(page, screen(tile_state(page), target, pane), shift=True)
+                wheel(page, screen(tile_state(page), target, pane), key="Control")
 
         def visible_landmark(target, pane):
             state = tile_state(page)
@@ -489,7 +506,7 @@ def subject_switch(browser, work, exe):
                         width=w * .64 * sx, height=h * .64 * sy)
             assert lit_pixel_fraction(page, page.screenshot(clip=clip)) > 0.1
             page.mouse.click(*screen(state, target, pane))
-            expect(page.locator("#readout")).to_contain_text(", ".join(f"{mm:g}" for mm in target))
+            expect(page.locator("#position")).to_contain_text(", ".join(f"{mm:g}" for mm in target))
             expect(page.locator("#background-readout")).to_contain_text("Voxel intensity: 156")
             expect(slider).to_have_value("1.35")
 
@@ -542,7 +559,7 @@ def sequence(browser, work, exe):
         page.locator("#results-zoom").fill("1.2")
         go_to_landmark(page)
         before = tile_state(page)
-        wheel(page, screen(before, WORLD, 0), shift=True)
+        wheel(page, screen(before, WORLD, 0), key="Control")
         frame(page, 2)
         expect(page.locator("#background-readout")).to_contain_text("Voxel intensity: 30")
         after = tile_state(page)

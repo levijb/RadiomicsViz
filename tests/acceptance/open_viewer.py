@@ -159,7 +159,7 @@ def check(python):
                     expect(panel.locator(".color-trigger")).to_be_visible()
                     expect(panel.locator(".layer-warning")).to_have_count(0)
                     click_world(page, (18, -12, 38))
-                    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  18, -12, 38")
+                    expect(page.locator("#position")).to_have_text("Position (RAS mm)  18, -12, 38")
                     expect(page.locator("#background-readout")).to_have_text("image.nii.gz  |  Voxel intensity: 87")
                     quantity = "Voxel value" if action == "Add file" else "Label"
                     expect(page.locator("#readout")).to_contain_text(f"{name}  |  {quantity}: {value}")

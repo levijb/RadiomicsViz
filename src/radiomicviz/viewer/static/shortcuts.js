@@ -67,16 +67,7 @@ function createShortcuts({viewer, compare}) {
       if (!widest) return false;
       direction *= Math.sign(widest);
     }
-    // From the voxel that holds the crosshair, as NiiVue counts it, to the center of the next one, and no
-    // further than the last. The crosshair of an image with an even number of voxels starts between two.
-    const count = sizes[axis];
-    const voxel = Math.min(count - 1, Math.max(0, Math.round(position[axis] * count - 0.5) + direction));
-    const next = (voxel + 0.5) / count;
-    if (next === position[axis]) return true;
-    position[axis] = next;
-    of.scene.crosshairPos = position;
-    of.drawScene();
-    of.createOnLocationChange();
+    stepCrosshair(of, axis, direction);
     return true;
   }
 

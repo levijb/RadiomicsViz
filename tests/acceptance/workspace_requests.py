@@ -87,7 +87,9 @@ def go(page, *world):
 
 
 def position(page, *world):
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  " + ", ".join(map(str, world)))
+    # Above the RAS boxes in a workspace, and the first line of the readout on the plain page.
+    expect(page.locator("#position, #readout").last).to_contain_text(
+        "Position (RAS mm)  " + ", ".join(map(str, world)))
 
 
 def crosshair_position(page, _):

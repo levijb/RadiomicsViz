@@ -24,6 +24,14 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   comma and full stop for frames, 1 and 2 for the view mode, H to hide the
   overlays while held, C for crosshairs, + and − for zoom, R to reset it, and ?
   for the list.
+- In the Multi viewer, the wheel with Ctrl, or a pinch on a touchpad, zooms the
+  slice under the pointer, and the slice stays zoomed while you move through it.
+  The wheel with Shift, which zoomed before, moves five slices at a time.
+- In the Multi viewer, the background's name and value now stand at the bottom
+  left with the other layers' values, and the crosshair's RAS position above
+  the R, A and S boxes. The lists of quantitative maps appear once there is a
+  map to choose, a mask's Filled and Outline buttons share a line with Show
+  layer, and the note about unspecified units has one line.
 - Added "Save picture" to the Multi viewer: a PNG of the views at one, two or
   four times their size, with or without direction letters, crosshairs and the
   color bar.
@@ -31,7 +39,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   edges of the voxels and nothing inside, and the 3D view stays filled.
 - Added two scans side by side. "Compare with" shows a second scan in a viewer
   of its own, linked to the first by position, zoom and view mode, with its own
-  contrast. Places are matched by RAS coordinates, without registration.
+  contrast. Places are matched by RAS coordinates, without registration. A
+  switch between the two gives each scan a crosshair of its own.
 - Licensed RadiomicsViz under Apache 2.0. The package carries the license texts,
   including those of the bundled NiiVue code, and its metadata names them all.
 - Moved the scientific producer, environments and extraction tests to the
