@@ -703,6 +703,14 @@ def results_layers(page, _):
     expect(name).to_have_text("T1")
     scan = tone(background, "T1")
     expect(background.get_by_role("checkbox", name="Threshold")).to_have_count(0)
+    # Each layer has its spatial information, read from the file that the browser received.
+    for layer, title in ((background, "T1"), (page.locator('[data-results-layer="roi"]'), "ROI")):
+        layer.get_by_text("Spatial geometry information", exact=True).click()
+        expect(layer.locator("pre")).to_have_text(
+            title + " · 25 × 25 × 25\nOrigin RAS -12, -12, -12\nSpacing 1, 1, 1\nOrientation\n1 0 0\n0 1 0\n0 0 1",
+            use_inner_text=True)
+        layer.get_by_text("Spatial geometry information", exact=True).click()
+        expect(layer.locator("pre")).to_be_hidden()
     expect(page.locator('[data-results-layer="roi"] .tone')).to_be_hidden()
     page.locator("#results-roi").select_option(value="")
     page.wait_for_function("() => window.nativeAcceptanceViewer.volumes.length === 1")

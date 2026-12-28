@@ -141,7 +141,8 @@ function createShortcuts({viewer, compare}) {
   function typing(target) {
     // A field, a list or a slider has its own use for keys, and so has a popup that is open.
     if (!(target instanceof Element)) return false;
-    if (target.closest("input, select, textarea, [contenteditable], [role=separator], details[open]")) return true;
+    // The open File menu too. An open "Spatial geometry information" has no use for keys.
+    if (target.closest("input, select, textarea, [contenteditable], [role=separator], #viewer-file[open]")) return true;
     // A list that the page has switched off for a moment gets the keyboard back (keepFocus in workspace.js).
     // Its keys are not for the image meanwhile.
     const active = document.activeElement;

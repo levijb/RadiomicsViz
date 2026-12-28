@@ -240,6 +240,18 @@ def no_maps_yet(page):
     expect(popup).to_be_hidden()
 
 
+def scan_grid(page, lines):
+    """The background has its spatial information too, closed until it is asked for."""
+    panel = page.locator("#manual-scan fieldset")
+    details = panel.locator("details")
+    expect(details).not_to_have_attribute("open", "")
+    expect(panel.locator("pre")).to_be_hidden()
+    panel.get_by_text("Spatial geometry information", exact=True).click()
+    expect(panel.locator("pre")).to_have_text("\n".join(lines), use_inner_text=True)
+    panel.get_by_text("Spatial geometry information", exact=True).click()
+    expect(panel.locator("pre")).to_be_hidden()
+
+
 def color_bounds(page, panel, count, points):
     trigger, menu = panel.locator(".color-trigger"), panel.locator(".color-options")
     trigger.press("Home")
@@ -318,6 +330,8 @@ def check(python):
                 faded(page, False)
                 mask_menu(page)
                 no_maps_yet(page)
+                scan_grid(page, ["T1.nii · 25 × 25 × 25 · mm", "Origin RAS -12, -12, -12", "Spacing 1, 1, 1",
+                                 "Orientation", "1 0 0", "0 1 0", "0 0 1"])
                 for axis in "ras":
                     expect(page.locator("#world-" + axis)).to_have_value("0")
                 expect(page.locator("#position")).to_contain_text("0, 0, 0")

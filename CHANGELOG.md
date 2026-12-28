@@ -31,7 +31,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   left with the other layers' values, and the crosshair's RAS position above
   the R, A and S boxes. The lists of quantitative maps appear once there is a
   map to choose, a mask's Filled and Outline buttons share a line with Show
-  layer, and the note about unspecified units has one line.
+  layer, and the note about unspecified units has one line. Every image has
+  "Spatial geometry information" in its panel, also the background and a second
+  scan.
 - Added "Save picture" to the Multi viewer: a PNG of the views at one, two or
   four times their size, with or without direction letters, crosshairs and the
   color bar.

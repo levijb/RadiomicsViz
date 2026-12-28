@@ -314,6 +314,20 @@ def controls(page, files):
         page.keyboard.press(key)
     expect(lines).not_to_be_checked()
     assert crosshair(page) == before
+    # An open "Spatial geometry information" keeps the keyboard, but has no use for these keys.
+    grid = page.locator("#manual-scan fieldset").get_by_text("Spatial geometry information", exact=True)
+    grid.click()
+    expect(page.locator("#manual-scan details")).to_have_attribute("open", "")
+    assert page.evaluate("document.activeElement.tagName") == "SUMMARY"
+    point(page, "Axial")
+    press(page, "ArrowUp", [before[0], before[1], before[2] + 1])
+    press(page, "ArrowDown", before)
+    page.keyboard.press("c")
+    expect(lines).to_be_checked()
+    page.keyboard.press("c")
+    expect(lines).not_to_be_checked()
+    grid.click()
+    page.mouse.click(*point(page, "Axial"))
     # Nor is one that is pressed while a popup or the File menu is open.
     page.get_by_role("button", name="Save picture…", exact=True).click()
     expect(page.locator("#save-picture-options")).to_be_visible()
@@ -402,6 +416,10 @@ def gestures(page, files):
             page.keyboard.up(key)
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
+    hint = page.locator(".zoom-heading label")
+    expect(hint).to_have_text("Zoom (Ctrl + scroll)")
+    expect(hint).to_have_attribute("title", "Ctrl + scroll, or a pinch on a touchpad, zooms the slice under the pointer. "
+                                   "Shift + scroll moves 5 slices at a time.")
     start = page.evaluate(camera)
     assert start["panes"] == [] and start["shared"] == 1, start
     # A place beside the crosshair, which must stay under the pointer while the slice grows around it.

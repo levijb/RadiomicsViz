@@ -54,6 +54,8 @@
       ? {get: () => lockedRange, set: range => { lockedRange = range; }} : null});
     style.fieldset.querySelector("[data-tone]").append(style.tone.node);
     style.lines = createOutlineControls(() => showOutlines());
+    style.grid = createGridDetails();
+    style.fieldset.querySelector("legend").after(style.grid.node);
     style.fieldset.querySelector("[data-outline]").append(style.lines.node);
     style.fieldset.querySelector(".layer-show").append(style.lines.pair);
   }
@@ -139,6 +141,7 @@
       if (key === "overlay") labelLegend(get("results-legend"), item, color, item.recorded);
     };
     if (style.item !== item) {
+      style.grid.text.textContent = describeGrid(volumeGrid(item.name, item.volume));
       style.item = item;
       colorMenu(style.color, item.name, config, selected, value => {
         style.selected = value;

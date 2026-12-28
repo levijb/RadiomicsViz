@@ -187,6 +187,13 @@ would place it differently.
 Sequences have separate controls for temporal correspondence and independent
 inspection.
 
+In the Multi viewer, every image has **Spatial geometry information** in its
+panel: the background, a second scan, each mask and each map. Open it to read
+the image's size, where its grid starts in RAS, its voxel spacing and the
+direction of its axes. A mask or map also lists the background's grid and how
+the two differ. In a results bundle these facts come from the file's header as
+the browser received it.
+
 ## Moving around
 
 Returning to a previously picked background restores that tab's layer

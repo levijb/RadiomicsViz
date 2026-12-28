@@ -189,6 +189,12 @@ def linked(page, files):
     # Each scan has its own contrast, which the page keeps.
     panel = page.locator("#compare-panel fieldset")
     expect(panel.locator("legend")).to_have_text("Second.nii")
+    # Its spatial information says where its own grid starts.
+    panel.get_by_text("Spatial geometry information", exact=True).click()
+    expect(panel.locator("pre")).to_have_text(
+        "Second.nii · 25 × 25 × 25 · mm\nOrigin RAS -17, -12, -12\nSpacing 1, 1, 1\nOrientation\n1 0 0\n0 1 0\n0 0 1",
+        use_inner_text=True)
+    panel.get_by_text("Spatial geometry information", exact=True).click()
     low = panel.get_by_role("spinbutton", name="Second.nii contrast low", exact=True)
     high = panel.get_by_role("spinbutton", name="Second.nii contrast high", exact=True)
     before = page.evaluate(RANGES, "gl")
@@ -400,6 +406,11 @@ def results_pair(page, _):
     same_spot(page, (5, 3, 2))
     panel = page.locator("#compare-panel fieldset")
     expect(panel.locator("legend")).to_have_text("FLAIR")
+    # A results bundle tells the page nothing about a grid, so the file's header does.
+    panel.get_by_text("Spatial geometry information", exact=True).click()
+    expect(panel.locator("pre")).to_contain_text("FLAIR · ")
+    expect(panel.locator("pre")).to_contain_text("Origin RAS ")
+    expect(panel.locator("pre")).not_to_contain_text("mm")
     # A background that cannot be shown brings back the one before, with the scan beside it.
     message = page.locator("#results-message")
     page.locator("#results-image").select_option(label="DWI (external root unbound)")

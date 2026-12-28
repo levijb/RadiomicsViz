@@ -680,7 +680,8 @@
   .map-select option { min-width: 0; padding: 4px 7px; overflow-wrap: anywhere; }
   .map-select option:hover, .map-select option:focus-visible { background: #172a53; }
 }
-#manual-layers pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.grid-details pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+#results-sidebar .grid-details summary { margin-top: 0; }
 .manual-style { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; border-top: 1px solid var(--line); padding-top: 5px; }
 .color-notice { color: var(--muted); padding-top: 5px; }
 .color-preview {

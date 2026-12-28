@@ -192,6 +192,37 @@ function voxelInLayer(volume, voxel) {
   return voxel.every((value, axis) => value >= 0 && value < volume.dimsRAS[axis + 1]);
 }
 
+function describeGrid({title, size, affine, units}) {
+  // An image's grid in words: its size, where it starts in RAS, its voxel size, and which way its axes run.
+  if (!affine) return title;
+  const [r, a, s] = affine;
+  const fmt = value => Number(value.toFixed(6));
+  // Divide by the exact spacing. A rounded one makes an aligned image look tilted.
+  const spacing = r.slice(0, 3).map((_, i) => Math.hypot(r[i], a[i], s[i]));
+  const direction = affine.map(row => row.slice(0, 3).map((n, i) => fmt(n / spacing[i])).join(" "));
+  return title + " · " + size.join(" × ") + (units ? " · " + units : "")
+    + "\nOrigin RAS " + [r[3], a[3], s[3]].map(fmt).join(", ")
+    + "\nSpacing " + spacing.map(fmt).join(", ") + "\nOrientation\n" + direction.join("\n");
+}
+
+function volumeGrid(title, volume) {
+  // The same facts from the header that the browser received, for a page that is told no others. The header
+  // does not say which units the file itself named.
+  const {dims, affine} = volume.hdr;
+  return {title, size: Array.from(dims).slice(1, 4), affine: Array.from(affine).slice(0, 3).map(row => Array.from(row))};
+}
+
+function createGridDetails() {
+  // "Spatial geometry information", closed until it is asked for.
+  const node = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Spatial geometry information";
+  const text = document.createElement("pre");
+  node.className = "grid-details";
+  node.append(summary, text);
+  return {node, text};
+}
+
 function gridDetails(layer) {
   const comparison = layer.comparison;
   if (!comparison) return "";

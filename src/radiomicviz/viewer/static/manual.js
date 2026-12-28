@@ -61,18 +61,6 @@
     setViewerNotice(message, text, severity);
   }
 
-  function describe(layer) {
-    if (!layer.affine) return layer.title;
-    const [r, a, s] = layer.affine;
-    const fmt = value => Number(value.toFixed(6));
-    // Divide by the exact spacing. A rounded one makes an aligned image look tilted.
-    const spacing = r.slice(0, 3).map((_, i) => Math.hypot(r[i], a[i], s[i]));
-    const direction = layer.affine.map(row => row.slice(0, 3).map((n, i) => fmt(n / spacing[i])).join(" "));
-    return layer.title + " · " + layer.size.join(" × ") + " · " + layer.units
-      + "\nOrigin RAS " + [r[3], a[3], s[3]].map(fmt).join(", ")
-      + "\nSpacing " + spacing.map(fmt).join(", ") + "\nOrientation\n" + direction.join("\n");
-  }
-
   async function fileList(ids = []) {
     const ticket = ++fileRequest;
     const query = new URLSearchParams();
@@ -240,16 +228,20 @@
     // The background's own panel. An overlay that is inspected on its own takes its place.
     const node = document.createElement("fieldset");
     const title = document.createElement("legend");
+    const grid = createGridDetails();
     const tone = createToneControls({nv, changed: toneChanged});
-    node.append(title, tone.node);
+    node.append(title, grid.node, tone.node);
     const panel = {
       tone, item: null,
       show(base, item) {
         panel.item = item;
-        if (item) title.textContent = base.title;
-        const shown = Boolean(item) && tone.show(item, styleFor(base.id), base.title);
-        if (!shown) tone.hide();
-        arrange(scanHost, shown ? [node] : []);
+        if (item) {
+          title.textContent = base.title;
+          grid.text.textContent = describeGrid(base);
+        }
+        // An image with one value has no contrast to set, but it has a grid.
+        if (!item || !tone.show(item, styleFor(base.id), base.title)) tone.hide();
+        arrange(scanHost, item ? [node] : []);
       },
     };
     return panel;
@@ -261,11 +253,7 @@
     const node = document.createElement("fieldset");
     node.dataset.layer = id;
     const title = document.createElement("legend");
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Spatial geometry information";
-    const geometry = document.createElement("pre");
-    details.append(summary, geometry);
+    const {node: details, text: geometry} = createGridDetails();
     const relationship = document.createElement("p");
     relationship.className = "manual-relationship";
     const warning = document.createElement("p");
@@ -347,7 +335,7 @@
       layer = shownLayer;
       const rows = [title, details];
       title.textContent = layer.title;
-      geometry.textContent = describe(base) + "\n\n" + describe(layer) + gridDetails(layer);
+      geometry.textContent = describeGrid(base) + "\n\n" + describeGrid(layer) + gridDetails(layer);
       relationship.textContent = issue || (layer.error && solo !== id)
         ? "Overlay unavailable — " + (issue || layer.error)
         : solo === id ? "Inspecting independently"

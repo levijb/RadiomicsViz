@@ -242,6 +242,13 @@ def condensed(page, files):
     panel = displayed(page, "Unitless.nii")
     group = panel.get_by_role("group", name="Unitless.nii style", exact=True)
     expect(group).to_be_visible()
+    # The scan has one value: no contrast to set, but its grid to read.
+    scan = page.locator("#manual-scan fieldset")
+    expect(scan.locator("legend")).to_have_text("Scan.nii")
+    expect(scan.locator(".tone")).to_be_hidden()
+    scan.get_by_text("Spatial geometry information", exact=True).click()
+    expect(scan.locator("pre")).to_contain_text("Scan.nii · 25 × 25 × 25 · mm")
+    scan.get_by_text("Spatial geometry information", exact=True).click()
     expect(panel.get_by_text("Style", exact=True)).to_have_count(0)
     middle = lambda box: box["y"] + box["height"] / 2
     label, buttons = panel.locator(".layer-show .results-check").bounding_box(), group.bounding_box()

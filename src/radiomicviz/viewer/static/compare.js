@@ -33,12 +33,13 @@ function createCompareView({viewer, options, onValue, onTone}) {
   // The second scan's contrast. Gradients are shared by all viewers of a page, so the first one serves.
   const panel = document.createElement("fieldset");
   const title = document.createElement("legend");
+  const grid = createGridDetails();
   const tone = createToneControls({nv: viewer, changed: ({drag, save}) => {
     if (drag) return redraw.beginDrag(drag);
     redraw.schedule();
     if (save) onTone();
   }});
-  panel.append(title, tone.node);
+  panel.append(title, grid.node, tone.node);
   section.append(panel);
 
   const center = of => Array.from(of.volumes[0].convertFrac2MM([0.5, 0.5, 0.5], true)).slice(0, 3);
@@ -201,6 +202,8 @@ function createCompareView({viewer, options, onValue, onTone}) {
       shown = {item, name: item.name};
       firstName.textContent = firstName.title = beside;
       title.textContent = item.name;
+      // What the page was told about the file, or else what the file's header says.
+      grid.text.textContent = describeGrid(layer.affine ? {...layer, title: item.name} : volumeGrid(item.name, item.volume));
       tone.show(item, settings, item.name);
       placing = true;
       try {
