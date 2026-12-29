@@ -420,19 +420,23 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
     viewer.setSliceType(mode === render3d ? viewer.sliceTypeRender : viewer.sliceTypeMultiplanar);
   }
 
-  viewer.enlarge = (type, place = null) => {
+  viewer.enlarge = (type, place = null, of = viewer) => {
     // One view on its own, or all of them for null. The 3D view on its own is the 3D mode. `place` is a slice of the
-    // sheet, in RAS mm, that is the one to open.
+    // sheet, in RAS mm, that is the one to open, and `of` the viewer that it was chosen in: this one or the one
+    // beside it.
     if (type === viewer.sliceTypeRender) return show(render3d);
     const mode = viewer.sheet || fromSheet ? sheetMode : multi;
     show(mode, type);
     if (!place) return;
     const axis = type === viewer.sliceTypeAxial ? 2 : type === viewer.sliceTypeCoronal ? 1 : 0;
-    const position = Array.from(viewer.scene.crosshairPos).slice(0, 3);
-    position[axis] = viewer.mm2frac(place, 0, true)[axis];
-    viewer.scene.crosshairPos = position;
-    viewer.drawScene();
-    viewer.createOnLocationChange();
+    const share = of.mm2frac(place, 0, true)[axis];
+    // The scan beside this one may not have the slice.
+    if (!(share >= 0 && share < 1)) return;
+    const position = Array.from(of.scene.crosshairPos).slice(0, 3);
+    position[axis] = share;
+    of.scene.crosshairPos = position;
+    of.drawScene();
+    of.createOnLocationChange();
   };
 
   function applyZoom() {

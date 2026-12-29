@@ -31,10 +31,12 @@ function createSheetControls(viewer) {
   }
 
   function filled() {
-    // From the first to the last slice with something to see. A look at some of the voxels is enough for that.
+    // From the first to the last slice with something to see. In a scan, a look at some of the voxels is enough for
+    // that, and a few bright ones can be noise. In a mask or a label map, each voxel with a label counts.
     const volume = viewer.volumes[0], sizes = volume.dimsRAS.slice(1, 4), through = axis();
     const [across, up] = [0, 1, 2].filter(index => index !== through);
-    const steps = [across, up].map(index => Math.max(1, Math.floor(sizes[index] / 48)));
+    const {hasLabels} = volume;
+    const steps = [across, up].map(index => (hasLabels ? 1 : Math.max(1, Math.floor(sizes[index] / 48))));
     const dark = volume.cal_min + 0.1 * (volume.cal_max - volume.cal_min);
     const seen = slice => {
       const voxel = [0, 0, 0];
@@ -43,10 +45,12 @@ function createSheetControls(viewer) {
       for (voxel[across] = 0; voxel[across] < sizes[across]; voxel[across] += steps[0]) {
         for (voxel[up] = 0; voxel[up] < sizes[up]; voxel[up] += steps[1]) {
           all += 1;
-          if (volume.getValue(...voxel) > dark) bright += 1;
+          const value = volume.getValue(...voxel);
+          if (hasLabels && value) return true;
+          if (value > dark) bright += 1;
         }
       }
-      return bright > all / 100;
+      return !hasLabels && bright > all / 100;
     };
     let first = 0, last = sizes[through] - 1;
     while (first < last && !seen(first)) first += 1;

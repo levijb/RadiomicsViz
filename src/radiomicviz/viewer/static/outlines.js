@@ -10,7 +10,14 @@ function createOutlines(viewer) {
   // What the slices show of the overlays: all of them but the outlined ones. NiiVue keeps one picture of the
   // overlays for the slices and the 3D view alike, so the viewer makes a second one and hands it to the slices.
   let slices = null;
+  // The lines of each slice, by what they depend on: the mask's values, the background's grid and the slice.
   const traced = new Map();
+  const numbers = new WeakMap();
+  let nextNumber = 0;
+  const numberOf = values => {
+    if (!numbers.has(values)) numbers.set(values, ++nextNumber);
+    return numbers.get(values);
+  };
 
   function composeSlices() {
     if (slices) gl.deleteTexture(slices);
@@ -122,7 +129,7 @@ function createOutlines(viewer) {
       const before = layers.map(layer => layer.volume);
       if (!before.length && !next.length) return;
       layers = next;
-      traced.clear();
+      if (!layers.length) traced.clear();
       // Another set of masks changes what the slices show of the overlays. A width or a color only the lines.
       const changed = before.length !== next.length || next.some((layer, index) => layer.volume !== before[index]);
       if (changed) viewer.updateGLVolume();
@@ -150,22 +157,22 @@ function createOutlines(viewer) {
         return [left + (u - tile.leftTopMM[0]) / tile.fovMM[0] * width,
           top + (1 - (v - tile.leftTopMM[1]) / tile.fovMM[1]) * height];
       };
+      const grid = background.dimsRAS.join() + ":" + background.matRAS.join();
       const start = corner(0, 0), right = corner(1, 0), above = corner(0, 1);
       const onScreen = new DOMMatrix([right[0] - start[0], right[1] - start[1], above[0] - start[0],
         above[1] - start[1], start[0], start[1]]);
       context.save();
       context.lineCap = context.lineJoin = "round";
       for (const layer of layers) {
-        const key = [layer.volume.id, background.id, kind, slice].join(":");
-        let found = traced.get(key);
-        if (found?.img !== layer.volume.img) found = {img: layer.volume.img, paths: trace(layer.volume, kind, slice)};
+        const key = [numberOf(layer.volume.img), kind, slice, grid].join(":");
+        const paths = traced.get(key) || trace(layer.volume, kind, slice);
         // The slices that were drawn last are at the end. A sheet of slices needs all of its own again and again.
         traced.delete(key);
-        traced.set(key, found);
-        if (traced.size > 64 * layers.length) traced.delete(traced.keys().next().value);
+        traced.set(key, paths);
+        while (traced.size > 64 * layers.length) traced.delete(traced.keys().next().value);
         context.lineWidth = layer.width * dpr;
         context.globalAlpha = layer.opacity;
-        for (const [value, path] of found.paths) {
+        for (const [value, path] of paths) {
           const shown = new Path2D();
           shown.addPath(path, onScreen);
           context.strokeStyle = "rgb(" + layer.color(value).join(",") + ")";

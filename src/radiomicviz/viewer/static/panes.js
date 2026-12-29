@@ -448,7 +448,7 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     event.preventDefault();
     event.stopImmediatePropagation();
     const slot = slotAt(viewer, event.clientX, event.clientY);
-    if (slot) viewer.enlarge(slot.sliceType, slot.place);
+    if (slot) viewer.enlarge(slot.sliceType, slot.place, viewer);
   }, true);
 
   canvas.addEventListener("wheel", event => {

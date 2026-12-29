@@ -326,6 +326,8 @@ function createFrameRenderer(nv, displayed, readout,
           let ranges = null;
           if (discrete) {
             setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
+            // Its values are numbers of labels, and not more or less of anything (sheet.js).
+            volume.hasLabels = true;
           } else {
             const {cal_min, cal_max} = volume.hdr;
             // Lowest first. NiiVue has its pairs the other way round for a file that scales its values by a

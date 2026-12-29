@@ -36,9 +36,10 @@ function createShortcuts({viewer, compare}) {
     // The pane under the pointer on its own, or all of them again.
     if (!viewer.volumes.length) return false;
     // A slice can be narrower than its pane, which is under the pointer all the same.
-    const slot = (pointer ? views() : []).map(of => slotAt(of, ...pointer)).find(Boolean);
+    const of = pointer && views().find(of => slotAt(of, ...pointer)), slot = of && slotAt(of, ...pointer);
     if (viewer.isAlone()) viewer.enlarge(null);
-    else viewer.enlarge(slot?.sliceType ?? activePane()?.type ?? null, slot?.place);
+    else if (slot) viewer.enlarge(slot.sliceType, slot.place, of);
+    else viewer.enlarge(activePane()?.type ?? null);
     return true;
   }
 

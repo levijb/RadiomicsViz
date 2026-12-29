@@ -249,6 +249,19 @@ def layers(page, files):
     edges = [page.evaluate(LINE, page.evaluate(SPOT, ["gl", number, [4.5, 1, z]])) for number, z in enumerate((-8, -5, -1, 2, 6, 9))]
     assert edges == [False, False, True, True, False, False], edges
     snapshot(page, "slice-sheet-outline")
+    # Another width draws the same lines again, and does not look for them again.
+    page.evaluate("""() => {
+      const own = Path2D.prototype.moveTo;
+      window.traced = 0;
+      Path2D.prototype.moveTo = function (...args) { window.traced += 1; own.apply(this, args); };
+    }""")
+    panel.get_by_role("slider", name="Mask.nii line width").fill("4")
+    settled(page)
+    assert page.evaluate("() => window.traced") == 0
+    page.locator("#sheet-count").fill("18")
+    settled(page)
+    assert page.evaluate("() => window.traced") > 0
+    page.locator("#sheet-count").fill("6")
     before = page.evaluate(SPOT, ["gl", 2, [6, 0, -1]])
     page.locator("#results-radiological").check()
     found = sheet(page)
@@ -303,6 +316,23 @@ def beside(page, files):
     assert page.evaluate("() => ['gl', 'gl-compare'].map(id => window.viewers[id].large)") == [0, 0]
     page.keyboard.press("Escape")
     assert len(sheet(page, "gl-compare")["labels"]) == 6
+    # Unlinked, each scan has a crosshair of its own, and opening a slice moves that of its own scan.
+    where = """() => ['gl', 'gl-compare'].map(id => {
+      const {scene} = window.viewers[id];
+      return Array.from(window.viewers[id].frac2mm(scene.crosshairPos, 0, true)).slice(0, 3).map(Math.round);
+    })"""
+    page.get_by_role("button", name="Linked", exact=True).click()
+    page.mouse.move(*page.evaluate(SPOT, ["gl-compare", 5, [0, 0, 9]]))
+    page.keyboard.press("f")
+    settled(page)
+    assert page.evaluate(where) == [[3, 4, 2], [3, 4, 9]], page.evaluate(where)
+    page.keyboard.press("f")
+    settled(page)
+    page.mouse.dblclick(*page.evaluate(SPOT, ["gl", 1, [1, 2, -5]]))
+    settled(page)
+    assert page.evaluate(where) == [[1, 2, -5], [3, 4, 9]], page.evaluate(where)
+    page.keyboard.press("f")
+    page.get_by_role("button", name="Unlinked", exact=True).click()
     page.get_by_role("button", name="Multi", exact=True).click()
     settled(page)
     assert page.evaluate("() => window.viewers['gl-compare'].sheet") is None
@@ -334,9 +364,14 @@ def results_view(page, _):
     count.fill("5")
     enter(first, 3)
     page.get_by_role("button", name="Axial", exact=True).click()
+    # Labels on their own: a small one with a low number counts as much as the others.
+    page.locator("#results-overlay").select_option(index=1)
+    expect(first).to_have_value("-17")
+    expect(page.locator("#sheet-last")).to_have_value("4")
     image.select_option(label="T1")
     expect(page.locator("#world-go")).to_be_enabled()
-    expect(first).to_have_value("-20")
+    # The same grid keeps its range.
+    expect(first).to_have_value("-17")
     assert len(places(sheet(page))) == 5
     print("Results workspace: the same sheet.")
 
@@ -349,6 +384,10 @@ def main(exe, python, *selected):
         plans = {slices: {"image": ["scan"]}, visits: {"image": ["scan"]},
                  layers: {"image": ["scan"], "segmentation": ["mask"]}, beside: {"image": ["scan"], "compare": ["second"]}}
         index, _ = results_index(work / "results")
+        labels = np.zeros((40, 40, 40), np.int16)
+        labels[15:25, 15:25, 15:25] = 2035
+        labels[20, 20, 3:15] = 7
+        volume(index.parent, "roi.nii", labels, (-8, -8, -8))
         browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         try:
             for check in (*plans, results_view):
