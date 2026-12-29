@@ -1,6 +1,6 @@
 # RadiomicsViz viewer reference
 
-[Start the viewer](#start-the-viewer) · [Masks and labels](#masks-and-labels) ·
+[Start the viewer](#start-the-viewer) · [Drop files](#drop-files) · [Masks and labels](#masks-and-labels) ·
 [Quantitative maps](#quantitative-maps) · [Contrast, threshold and color bar](#contrast-threshold-and-color-bar) ·
 [Two scans side by side](#two-scans-side-by-side) · [Save a picture](#save-a-picture) ·
 [Alignment checks](#alignment-checks) ·
@@ -57,6 +57,24 @@ for itself.
 
 **File → Clear workspace** forgets the picked files and frame confirmations. If
 another tab changes the active study, reload when prompted.
+
+### Drop files
+
+In a workspace with the **File** menu you can also drag files from a folder onto
+the window. Frames show what they can be opened as: the background, masks, maps
+or a second scan to compare with. Drop the files on the one you want. Without a
+background there is only one choice, and the whole window takes the file. Masks
+and maps can be several files at once. Folders and results bundles open from the
+**File** menu.
+
+A browser does not tell a page where a dropped file is, only what is in it. So
+the viewer opens a temporary copy, in a folder of its own among your system's
+temporary files. The copies are deleted when you clear the workspace, stop the
+viewer or close its terminal window. If the viewer ends in another way, as when
+the computer loses power, they are deleted the next time a viewer starts. Your
+own files stay as they are, and a copy does not follow later changes to them.
+Files that you pick from the **File** menu are read where they are, without a
+copy, which suits very large files. A drop needs free disk space for the copy.
 
 ## Masks and labels
 
@@ -167,9 +185,9 @@ the popup says so if the browser could not make a picture. The preview follows
 the views while the popup is open.
 
 The file is named after the background, such as `radiomicviz-T1.png`, and your
-browser saves it where it saves downloads. The viewer itself writes nothing. In
-blind mode the name is the pseudonym, but the picture still shows the anatomy,
-so review it before you share it.
+browser saves it where it saves downloads. In blind mode the name is the
+pseudonym, but the picture still shows the anatomy, so review it before you
+share it.
 
 ## Alignment checks
 
@@ -440,6 +458,10 @@ read the data. Use `--no-browser` for a remote session.
 is a display aid, not de-identification: it does not alter image anatomy or
 arbitrary metadata embedded in source files. Use de-identified inputs and review
 screenshots before sharing them.
+
+The viewer never writes into your data folders. [Dropped files](#drop-files) are
+the one thing it copies, to your account's temporary files on the computer that
+runs the viewer, and it deletes those copies again.
 
 ## Python API
 

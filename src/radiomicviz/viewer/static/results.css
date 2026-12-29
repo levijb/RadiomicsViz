@@ -407,6 +407,48 @@
   font-size: clamp(1.8rem, 7vw, 52px);
   line-height: 1.12;
 }
+/* While a file is dragged over the page. */
+#drop-zones {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 16px;
+  color: var(--fg);
+  background: #060912d9;
+  border: 0;
+}
+#drop-zones:popover-open { display: grid; place-content: safe center; justify-items: center; gap: 14px; }
+#drop-zones h2 { margin: 0; font-size: 19px; }
+#drop-zones p { margin: 0; max-width: 660px; color: var(--muted); font-size: 12.5px; text-align: center; }
+/* The files are over the frame or over its words. Either way they are over the frame. */
+#drop-zones [data-drop] * { pointer-events: none; }
+.drop-targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; width: min(660px, 100vw - 32px); }
+.drop-targets [data-drop] {
+  padding: 24px 18px;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+  background: #0f1630;
+  border: 2px dashed #4b659c;
+  border-radius: 10px;
+}
+.drop-targets [data-drop][hidden] { display: none; }
+.drop-targets small { display: block; margin-top: 4px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.drop-targets .is-target { background: #1a3265; border-color: var(--accent); border-style: solid; }
+#drop-progress {
+  width: min(360px, 100vw - 32px);
+  padding: 14px 16px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px #000a;
+}
+#drop-progress:popover-open { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+#drop-progress span { grid-column: 1 / -1; overflow-wrap: anywhere; }
+#drop-progress progress { width: 100%; accent-color: var(--accent); }
 #results-sidebar-toggle {
   position: absolute;
   inset: 50% auto auto 0;

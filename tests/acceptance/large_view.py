@@ -186,7 +186,7 @@ def buttons(page, files):
     expect(back).to_be_visible()
     page.get_by_role("button", name="Multi", exact=True).click()
     pick(page, "Clear workspace")
-    expect(page.locator("#canvas-status")).to_have_text("Click File to begin.")
+    expect(page.locator("#canvas-status")).to_have_text("Drop a file here, or click File to begin.")
     expect(page.locator(".pane-button:visible")).to_have_count(0)
     print("Buttons: each pane fills the viewer on its own and comes back, and clicks, wheel and zoom stay right.")
 

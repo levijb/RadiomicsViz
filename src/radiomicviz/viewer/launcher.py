@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import secrets
 import threading
+from urllib.parse import unquote
 
 from flask import abort, jsonify, request
+from werkzeug.exceptions import ClientDisconnected
 
 from . import desktop_picker
+from ._dropped import DropError, DroppedFiles
 from ._volumes import VolumeError
 from .catalog import CatalogError
 from .manual import ManualFiles
 
 
 STUDY_HEADER = "X-RadiomicsViz-Study"
+NAME_HEADER = "X-RadiomicsViz-File-Name"
 STALE_MESSAGE = "Another tab changed the active study. Reload this tab to continue."
 NO_DIALOG_MESSAGE = ("The File menu is off while other computers can reach the viewer. "
                      "Name the files when you start it: --image with --mask, --labels and --map.")
@@ -47,6 +51,7 @@ def register_launcher(app, initial_study, selected_app, manual, *, first=None, d
     picker_lock = threading.Lock()
     launcher = app.wsgi_app
     overlays = {"segmentation": "labels", "map": "map"}
+    dropped = DroppedFiles()
 
     def dispatch(environ, start_response):
         _, viewer, _ = active
@@ -77,19 +82,79 @@ def register_launcher(app, initial_study, selected_app, manual, *, first=None, d
     if first is not None:
         switch(background=first)
 
+    def words(body):
+        """What the page calls the copies of the files that were dropped on it, or None if none were."""
+        found = body.get("copies") if isinstance(body, dict) else None
+        if found is not None and not (isinstance(found, list) and found and all(isinstance(word, str) for word in found)):
+            abort(404)
+        return found
+
+    @app.post("/api/open/drop")
+    def receive_file():
+        """Take the content of a file that was dropped on the page. It is opened by its word, like a picked file."""
+        if not dialogs:
+            return jsonify(message=NO_DIALOG_MESSAGE), 503
+        with lock:
+            study = active[0]
+            if stale := _require_study(study):
+                return stale
+        size = request.content_length
+        if size is None:
+            return jsonify(message="The file could not be copied. Open it from the File menu instead."), 411
+        # Other requests are small, and the app allows no more than that. Here the free disk space is the limit.
+        request.max_content_length = size
+        try:
+            word = dropped.receive(request.stream, size,
+                                   unquote(request.headers.get(NAME_HEADER, ""), errors="replace"))
+        except (DropError, ClientDisconnected) as error:
+            return jsonify(message=str(error)), 422
+        except OSError:
+            return jsonify(message="The file could not be copied. Open it from the File menu instead."), 422
+        with lock:
+            if active[0] == study:
+                return jsonify(copy=word)
+        dropped.forget([word])
+        return stale_study()
+
+    @app.post("/api/open/forget")
+    def forget_files():
+        """The user stopped before all of the dropped files had arrived."""
+        dropped.forget(words(request.get_json(silent=True)) or [])
+        return jsonify(cancelled=True)
+
     @app.post("/api/open/<role>")
     def open_selection(role):
         if role not in {*overlays, "map-folder", "compare", "results", "image", "background", "clear"}:
             abort(404)
         if not dialogs:
             return jsonify(message=NO_DIALOG_MESSAGE), 503
+        copies = words(request.get_json(silent=True))
+        if copies is None:
+            return open_files(role)
+        if role not in {*overlays, "compare", "image"}:
+            abort(404)
+        try:
+            return open_files(role, copies)
+        finally:
+            dropped.forget(copies)
+
+    def open_files(role, copies=None):
+        """Open what the user picks in a dialog, or the copies of what was dropped."""
+        def add(kind, paths, **options):
+            added = manual.add(kind, paths, **options)
+            if copies:
+                dropped.keep(copies)
+            return added
+
         try:
             with lock:
                 study, _, background = active
                 if stale := _require_study(study):
                     return stale
                 if role == "clear":
-                    return activate(workspace=ManualFiles(manual.cache_mb, manual.blind))
+                    cleared = activate(workspace=ManualFiles(manual.cache_mb, manual.blind))
+                    dropped.clear()
+                    return cleared
                 if role == "background":
                     body = request.get_json(silent=True)
                     identifier = body.get("id") if isinstance(body, dict) else None
@@ -102,15 +167,22 @@ def register_launcher(app, initial_study, selected_app, manual, *, first=None, d
                     return jsonify(message="Open a background image before adding an overlay."), 409
                 if role == "compare" and background is None:
                     return jsonify(message="Open a background image before choosing a scan to compare it with."), 409
-            if not picker_lock.acquire(blocking=False):
+            if copies:
+                if role in {"image", "compare"} and len(copies) > 1:
+                    return jsonify(message="Drop one file at a time here."), 422
+                paths = dropped.paths(copies)
+                if paths is None:
+                    return jsonify(message="The temporary copy is gone. Drop the file again."), 422
+            elif not picker_lock.acquire(blocking=False):
                 return jsonify(message="Finish the open file dialog first."), 409
-            try:
-                with lock:
-                    if active[0] != study:
-                        return stale_study()
-                paths = desktop_picker.choose_paths(role)
-            finally:
-                picker_lock.release()
+            else:
+                try:
+                    with lock:
+                        if active[0] != study:
+                            return stale_study()
+                    paths = desktop_picker.choose_paths(role)
+                finally:
+                    picker_lock.release()
             with lock:
                 if active[0] != study:
                     return stale_study()
@@ -121,17 +193,17 @@ def register_launcher(app, initial_study, selected_app, manual, *, first=None, d
                     return jsonify(added=[layer.id for layer in indexed], collection=collection,
                                    kind=role, message=message, severity="warning" if skipped else "info")
                 if role in overlays:
-                    added = manual.add(overlays[role], paths, background=background)
+                    added = add(overlays[role], paths, background=background)
                     return jsonify(added=[layer.id for layer in added], kind=overlays[role],
                                    collection="loose" if role == "map" else None)
                 if role == "compare":
                     if paths[0].resolve(strict=True) == background.path:
                         return jsonify(message="That is the background itself. Choose another scan."), 422
-                    added = manual.add("image", paths[:1], background=background, beside=True)
+                    added = add("image", paths[:1], background=background, beside=True)
                     return jsonify(added=[layer.id for layer in added], kind=role)
                 if role == "results":
                     return activate(results=paths[0])
-                return activate(background=manual.add("image", paths[:1])[0])
+                return activate(background=add("image", paths[:1])[0])
         except desktop_picker.PickerUnavailable as error:
             return jsonify(message=str(error)), 503
         except (CatalogError, VolumeError) as error:

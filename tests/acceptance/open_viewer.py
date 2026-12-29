@@ -77,7 +77,7 @@ def check(python):
                 multi = page.get_by_role("button", name="Multi", exact=True)
                 canvas = page.get_by_label("Image viewer")
                 canvas_status = page.locator("#canvas-status")
-                idle = "Click File to begin."
+                idle = "Drop a file here, or click File to begin."
 
                 def pick(action):
                     menu.click()

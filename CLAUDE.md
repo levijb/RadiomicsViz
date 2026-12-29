@@ -21,7 +21,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - Acceptance (Playwright) needs a controller env on a supported Python: `pip install -r tests/acceptance/requirements.txt` and `python -m playwright install chromium`, then
   `python tools/check_split.py viewer-wheel | zone-click | frames-4d | coexist --viewer-only`.
   Each builds a wheel, installs it in a fresh venv under the system temp dir (must be outside the checkout) and copies the wheel to `dist/`. Never run with `python -O`.
-- `viewer-wheel` is slow (18 legacy-command redirect cases, 29 acceptance scripts, then pytest; about 14 min here): run it in the background. The other three checks take 1–2.5 min each.
+- `viewer-wheel` is slow (18 legacy-command redirect cases, 32 acceptance scripts, then pytest; about 14 min here): run it in the background. The other three checks take 1–2.5 min each.
 - To iterate on one browser script, install a built wheel in a venv and run `python tests/acceptance/<script>.py <radiomicviz exe> [<viewer python>]`, with arguments as `tools/check_split.py` passes them. Set `RVZ_MANUAL_SCREENSHOTS=<dir>` to keep screenshots.
 - The pages forbid `eval` (CSP). Playwright's first try of `page.wait_for_function` is exempt, but its later tries are not, so a predicate that calls `eval` fails only when it has to wait. Put the expression into the predicate's text instead.
 - After `page.set_viewport_size`, wait for NiiVue to relayout before reading pane geometry (see `resize()` in `browser.py`); reading too early returns the old layout. Rerun a browser failure once before debugging, and report that you did.
@@ -45,7 +45,7 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - Old compute verbs print a notice naming BrainMRIanalysis `AddtionalClusterScripts/legacy/radiomics_compute` (folder name misspelled upstream) and exit 2 (`cli.py`, README, INSTALLATION_DETAILS). Keep that path in step with BrainMRIanalysis.
 
 ## Rules
-- Read-only: never write into data, results or study folders, and never compute scientific results. Label display-only values (windows, percentiles) as viewer-derived.
+- Read-only: never write into data, results or study folders, and never compute scientific results. The only thing the viewer writes is its temporary copies of dropped files (`_dropped.py`), and they must go when the workspace is cleared and however the viewer ends. Label display-only values (windows, percentiles) as viewer-derived.
 - Synthetic fixtures only (`tests/acceptance/fixtures.py`, `zone_fixtures.py`). No real subject data, lab paths or IDs in code, tests, docs, screenshots, PR text or CI artifacts: the repo is public. Recreate a problem seen in real data with synthetic data.
   One exception: the README pictures in `docs/images/` show a scan from a public CC0 dataset, credited in the README. Never commit the scan itself or its subject ID.
 - Don't edit `static/vendor/niivue/` (vendored 0.69.0, hash-pinned in VENDOR.json). If the bundled code ever changes, update `viewer/THIRD_PARTY_NOTICES` and the `license` expression in `pyproject.toml` with it.

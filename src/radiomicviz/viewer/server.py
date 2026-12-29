@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import signal
 import socket
 import sys
 import threading
@@ -33,6 +34,17 @@ class RequestHandler(WSGIRequestHandler):
             self.connection.settimeout(CLOSE_WAIT_SECONDS)
             while self.connection.recv(65536):
                 pass
+
+
+def stop_on_signals() -> None:
+    """End as after Ctrl+C when the terminal is closed or the program is asked to stop, so that it can clean up."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        # nohup has the program ignore a closed terminal. That stays.
+        if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+            signal.signal(number, signal.default_int_handler)
 
 
 def create_server(host: str, port: int, app):
@@ -68,9 +80,12 @@ def run_server(
         )
     if host not in LOOPBACK and all(source is None for source in (manifest_path, image, dataset, results)):
         raise ViewerStartError("The desktop file picker requires a loopback host. Choose an explicit viewer source for remote access.")
+    from radiomicviz.viewer._dropped import delete_abandoned
     from radiomicviz.viewer._volumes import VolumeError
     from radiomicviz.viewer.app import build_app
 
+    stop_on_signals()
+    delete_abandoned()
     token = secrets.token_urlsafe(32)
     try:
         app = build_app(

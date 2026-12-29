@@ -48,6 +48,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Added a radiological view to the Multi viewer: a switch that shows the
   patient's left on the right of the axial and coronal slices. The direction
   letters move with it.
+- Added drag and drop: drop an image, masks, maps or a second scan on the window
+  to open them. The viewer opens temporary copies, and deletes them when you
+  clear the workspace or close it.
 - Added a slice sheet to the Multi viewer: up to 60 slices on one page, each with
   its place in mm. The direction, the number of slices and the range are yours to
   choose. A click goes to a slice, and a double-click or F opens it.

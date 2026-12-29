@@ -28,16 +28,23 @@
     open(action.dataset.pick);
   });
   document.addEventListener("viewer-background", event => open("background", {id: event.detail}));
+  document.addEventListener("viewer-dropped", event => open(event.detail.role, event.detail.copy));
 
   async function open(role, body) {
+    // `body` can be a function that gets it, or null if the user stopped. The files that it copies are opened then.
     if (pending) return;
     menu.open = false;
     pending = true;
     const restoreFocus = keepFocus();
     setViewerDialogOpen(true);
     summary.setAttribute("aria-disabled", "true");
-    setViewerNotice(status, ["clear", "background"].includes(role) ? "" : "Select a file/folder in file explorer");
+    setViewerNotice(status, body || role === "clear" ? "" : "Select a file/folder in file explorer");
     try {
+      if (typeof body === "function") {
+        body = await body();
+        if (!body) return;
+        setViewerNotice(status, "Opening…");
+      }
       const options = {method: "POST"};
       if (body) {
         options.headers = {"Content-Type": "application/json"};

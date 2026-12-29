@@ -233,7 +233,7 @@
     </div>
     <button id="compare-link" type="button" aria-pressed="true" hidden autocomplete="off">Linked</button>
     {% set idle = source == "manual" and not background %}
-    <p id="canvas-status"{% if not idle %} class="is-loading"{% endif %}>{{ "Click File to begin." if idle else "Loading…" }}</p>
+    <p id="canvas-status"{% if not idle %} class="is-loading"{% endif %}>{{ "Drop a file here, or click File to begin." if idle else "Loading…" }}</p>
     <div id="color-bar" role="group" aria-label="Color bar" hidden>
       <p id="color-bar-name"></p>
       <div id="color-bar-scale">
@@ -246,6 +246,24 @@
             aria-label="Hide sidebar" title="Hide sidebar">‹</button>
   </div>
 </main>
+{% if desktop_study and dialogs %}
+<div id="drop-zones" popover="manual">
+  <h2></h2>
+  <div class="drop-targets">
+    <div data-drop="image">Background image<small>{{ "Replaces the scan on display" if background else "NIfTI or NRRD" }}</small></div>
+    <div data-drop="segmentation">Mask / segmentation<small>One or more files</small></div>
+    <div data-drop="map">Quantitative map<small>One or more files</small></div>
+    <div data-drop="compare">Compare with<small>A second scan, side by side</small></div>
+  </div>
+  <p>Your file stays as it is. The viewer opens a temporary copy, and deletes it when you clear the workspace or close
+    the viewer.</p>
+</div>
+<div id="drop-progress" popover="manual">
+  <span role="status"></span>
+  <progress max="1" value="0" aria-label="Copied so far"></progress>
+  <button type="button">Cancel</button>
+</div>
+{% endif %}
 <footer class="results-status">
   <div class="footer-readouts" aria-live="polite">
     <div id="background-readout" class="readout">
@@ -264,6 +282,7 @@
   <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>
   <script src="{{ url_for('static', filename='colors.js') }}"></script>
   <script src="{{ url_for('static', filename='frames.js') }}"></script>
+  {% if desktop_study and dialogs %}<script src="{{ url_for('static', filename='drop.js') }}"></script>{% endif %}
   <script src="{{ url_for('static', filename='series.js') }}"></script>
   <script src="{{ url_for('static', filename='display.js') }}"></script>
   <script src="{{ url_for('static', filename='panes.js') }}"></script>

@@ -8,8 +8,9 @@ function createNiivue(options) {
   return viewer;
 }
 
-// The browser would leave the viewer to open a file dropped elsewhere on the page.
-for (const type of ["dragover", "drop"]) {
+// The browser would leave the viewer to open a file dropped elsewhere on the page. Where the viewer takes dropped files,
+// drop.js says so after this.
+for (const type of ["dragenter", "dragover", "drop"]) {
   window.addEventListener(type, event => {
     if (!event.dataTransfer?.types.includes("Files")) return;
     event.preventDefault();
