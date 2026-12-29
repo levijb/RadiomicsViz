@@ -132,6 +132,7 @@ function createShortcuts({viewer, compare}) {
     ArrowLeft: () => move("across", -1),
     ",": () => frame(-1),
     ".": () => frame(1),
+    p: () => press("frame-play"),
     "1": () => press("results-multi"),
     "2": () => press("results-3d"),
     f: enlarge,
@@ -165,15 +166,17 @@ function createShortcuts({viewer, compare}) {
   }
 
   document.addEventListener("keydown", event => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    // The frame slider has no use for the keys that are about frames too, such as P to play on from there.
+    if (typing(event.target) && !([",", ".", "p"].includes(key) && event.target.id === "frame-index")) return;
     if (key === "h") {
       // The browser repeats a key that is held.
       event.preventDefault();
       return hide(true);
     }
     // A key that is held down goes on stepping and zooming, but switches nothing back and forth.
-    if (event.repeat && ["1", "2", "f", "c", "r", "?"].includes(key)) return event.preventDefault();
+    if (event.repeat && ["1", "2", "f", "p", "c", "r", "?"].includes(key)) return event.preventDefault();
     if (keys[key]?.()) event.preventDefault();
   });
   document.addEventListener("keyup", event => {

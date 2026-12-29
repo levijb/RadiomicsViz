@@ -641,3 +641,123 @@ def test_a_damaged_end_does_not_hide_the_frames_before_it(tmp_path):
     assert 80 < header["cal_max"] < 100
     with pytest.raises(VolumeError, match="truncated"):
         store.response(path, "layer", series, 2, kind="image", validate=lambda: None)
+
+
+def curve(path, voxel, *, store=None, client=None):
+    grid = spatial_grid(path)
+    return (store or FrameStore(64)).curve(path, grid.series, voxel, validate=lambda: None, client=client)
+
+
+@pytest.mark.parametrize("name", ["series.nii", "series.nii.gz"])
+def test_a_curve_holds_the_stored_values_of_one_voxel(tmp_path, monkeypatch, name):
+    path = tmp_path / name
+    data = growing([5, 700, 30, 9, 2000, 1], (7, 5, 4), np.int16)
+    write_series(path, data)
+    voxels = ((0, 0, 0), (6, 4, 3), (2, 3, 1), (3, 0, 1))
+    for kept in (_frames.KEPT_SLICES, 7 * 5 * 2 * 6 - 1):
+        monkeypatch.setattr(_frames, "KEPT_SLICES", kept)
+        store = FrameStore(64)
+        assert all(curve(path, voxel, store=store) == data[voxel].tolist() for voxel in voxels)
+    # The recorded scaling applies, as in the value under the image.
+    write_series(path, data, slope=0.5, inter=-3)
+    assert curve(path, (2, 3, 1)) == (data[2, 3, 1] * 0.5 - 3).tolist()
+    # JSON has no number for these.
+    values = data.astype(np.float32)
+    values[2, 3, 1, 1:4] = np.nan, np.inf, -np.inf
+    write_series(path, values)
+    assert curve(path, (2, 3, 1)) == [values[2, 3, 1, 0], None, None, None, *values[2, 3, 1, 4:]]
+
+
+def test_a_curve_reads_a_compressed_slice_once(tmp_path, read):
+    path, data, store = tmp_path / "series.nii.gz", growing([1, 2, 3], (6, 5, 4)), FrameStore(64)
+    write_series(path, data)
+    grid = spatial_grid(path)
+    for voxel, passes in (((1, 1, 1), 1), ((5, 4, 1), 0), ((1, 1, 2), 1), ((1, 1, 1), 1)):
+        read.clear()
+        assert store.curve(path, grid.series, voxel, validate=lambda: None) == data[voxel].tolist()
+        assert bool(read) == bool(passes)
+    store.invalidate(1)
+    read.clear()
+    store.curve(path, grid.series, (1, 1, 1), validate=lambda: None)
+    assert read
+    # Another file in its place is read again.
+    write_series(path, data + 1)
+    os.utime(path, ns=(1, 1))
+    assert store.curve(path, spatial_grid(path).series, (1, 1, 1), validate=lambda: None) == (data[1, 1, 1] + 1).tolist()
+
+
+def test_a_curve_ends_where_a_sequence_can_no_longer_be_read(tmp_path):
+    data = growing([1, 2, 3, 4], (6, 5, 4))
+    for name in ("series.nii", "series.nii.gz"):
+        path = tmp_path / name
+        write_series(path, data)
+        raw = path.read_bytes() if path.suffix == ".nii" else gzip.decompress(path.read_bytes())
+        for frames in (2, 0):
+            cut = raw[:352 + frames * data[..., 0].nbytes + 8]
+            path.write_bytes(gzip.compress(cut) if path.suffix == ".gz" else cut)
+            if frames:
+                assert curve(path, (1, 1, 1)) == data[1, 1, 1, :2].tolist()
+            else:
+                with pytest.raises(VolumeError, match="cannot be read"):
+                    curve(path, (1, 1, 1))
+    write_series(path, data)
+    store = FrameStore(64)
+    store.limits = replace(store.limits, expanded=352 + 3 * data[..., 0].nbytes)
+    assert curve(path, (1, 1, 1), store=store) == data[1, 1, 1, :3].tolist()
+    store.limits = replace(store.limits, expanded=0)
+    assert curve(path, (1, 1, 1), store=store) == []
+
+
+@pytest.mark.parametrize("viewer", ["frames.nii.gz"], indirect=True)
+def test_a_curve_stops_when_the_browser_has_gone(viewer, monkeypatch):
+    host, cookie, url = viewer
+    query = url(0).replace("?", "/curve?") + "&at=1,2,3"
+    slow = threading.Event()
+
+    def read(reader, size, exact=_frames._read_exact):
+        slow.set()
+        time.sleep(0.005)
+        return exact(reader, size)
+
+    whole = json.loads(content(host, cookie, query))["values"]
+    assert len(whole) == 4
+    # A frame can be sent while a curve is being read, and a curve that nobody waits for makes way for the next one.
+    monkeypatch.setattr(_frames, "_read_exact", read)
+    client = ask(host, cookie, query.replace("at=1,2,3", "at=1,2,9"))
+    assert slow.wait(5)
+    monkeypatch.undo()
+    assert status(host, cookie, url(0)) == 200
+    client.close()
+    start = time.monotonic()
+    assert json.loads(content(host, cookie, query.replace("at=1,2,3", "at=1,2,10")))["values"]
+    assert time.monotonic() - start < 5
+
+
+def test_a_curve_needs_a_position_in_a_sequence(tmp_path):
+    affine = np.diag([-2.0, 3, 4, 1])
+    affine[:3, 3] = 10, -20, 30
+    data = growing([1, 2, 3], (6, 5, 4), np.int16)
+    for name, values in (("series.nii", data), ("one.nii", data[..., 0])):
+        nib.Nifti1Image(values, affine).to_filename(tmp_path / name)
+    for name in ("series.nii", "one.nii"):
+        client = build_app(None, image=tmp_path / name, access_token=TOKEN).test_client()
+        client.get("/?token=" + TOKEN)
+        layer, = client.get("/api/files").json
+
+        def ask_for(at, revision=layer["revision"]):
+            return client.get(f"/api/files/{layer['id']}/curve", query_string={"revision": revision, "at": at})
+
+        if name == "one.nii":
+            assert ask_for("10,-20,30").status_code == 422
+            continue
+        for voxel in ((0, 0, 0), (5, 4, 3), (2, 1, 3)):
+            world = affine[:3, :3] @ voxel + affine[:3, 3]
+            # Anywhere in the voxel.
+            for shift in (0, 0.9, -0.9):
+                answer = ask_for(",".join(map(str, world + shift)))
+                assert answer.status_code == 200 and answer.json == {"values": data[voxel].tolist()}
+        for at in ("", "1,2", "1,2,x", "1,2,nan", "1,2,inf", "11.1,-20,30", "10,-20,60"):
+            answer = ask_for(at)
+            assert answer.status_code == 422 and str(tmp_path) not in answer.get_data(as_text=True), at
+        assert ask_for("10,-20,30", "old").status_code == 409
+        assert client.get("/api/files/unknown/curve").status_code == 404

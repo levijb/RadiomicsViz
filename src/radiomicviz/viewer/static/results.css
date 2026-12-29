@@ -286,6 +286,23 @@
 }
 #results-sidebar input[type=range], #results-sidebar input[type=checkbox] { accent-color: var(--accent); }
 #frame-index { width: 100%; min-width: 0; margin: 0; }
+.frame-heading { display: flex; justify-content: space-between; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
+.frame-heading output { flex: none; font: 11px/1.5 Consolas, monospace; color: var(--fg); }
+#frame-play { flex: none; width: 30px; height: 26px; padding: 0; font-size: 11px; }
+#results-sidebar #frame-speed { flex: none; width: auto; padding: 3px 2px; font-size: 11px; }
+#frame-curves summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+#frame-curve-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 5px; }
+.frame-curve .frame-heading span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame-curve svg { display: block; width: 100%; height: 92px; cursor: pointer; }
+.frame-curve [hidden] { display: none; }
+.frame-curve.is-waiting svg { opacity: .45; }
+.frame-curve text { fill: var(--muted); font: 10px Consolas, monospace; }
+.frame-curve p { color: var(--muted); font-size: 11px; }
+.curve-line { fill: none; stroke: #7eb8f7; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.curve-axis { stroke: var(--line); }
+.curve-now { stroke: #ffd34d; }
+.curve-pointer { stroke: var(--muted); stroke-dasharray: 2 2; }
+.curve-dot { fill: #ffd34d; stroke: #0b0e19; stroke-width: 1.5; }
 .results-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .results-range { display: flex; align-items: center; gap: 6px; }
 .results-range input { flex: 1; min-width: 0; margin: 0; }

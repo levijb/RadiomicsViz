@@ -36,12 +36,13 @@
   };
   const nv = createNiivue(viewerOptions);
   const renderer = createFrameRenderer(nv, null, null, {
-    loadStarted: () => setViewerLoading(true),
+    loadStarted: () => { if (!nav.playing) setViewerLoading(true); },
     displayLayers: readout.setLayers,
     referenceChanged: volume => setPaneReference(volume),
     positionLost: text => { positionNotice = text; },
   });
   const nav = createFrameNavigation(nv, () => renderVolumes(), true);
+  const curves = createSeriesControls(nv, nav);
   const redrawStyles = scheduleLayerRedraw(nv);
 
   function toneChanged({drag}) {
@@ -385,6 +386,12 @@
     showRenderNotices([...issues, positionNotice].filter(Boolean), notes);
     if ((driver || selectedImage) && !drawn.length) nav.failed();
     else nav.display(frame);
+    curves.show(driver, (drawn.length ? [driver, overlay !== driver && frameMap(overlay, image) && overlay] : [])
+      .filter(layer => layer?.sequence && (layer.role === "image" || layer.role === "map"))
+      .map(layer => ({id: layer.id, name: layer.name, frames: layer.frames,
+        volume: Array.from(active.values()).find(item => item.id === layer.id)?.volume,
+        mapping: layer === driver ? null : frameMap(layer, image),
+        url: layerUrl(layer) + "/curve?revision=" + layer.revision})));
     const source = image && overlay !== driver ? {id: image.id, frame, revision: image.revision} : null;
     if (label) picker.setLayer({viewer: nv, volume: label.volume, url: layerUrl(overlay) + "/zone",
       bindings: overlay.bindings, modalities: overlay.measurement_modalities, source});
@@ -552,6 +559,7 @@
       readout.show(location);
       colorBar.locate(location);
       compare.locate(location);
+      curves.locate();
     };
     // The right mouse button and a double-click set the first layer's contrast.
     nv.onIntensityChange = volume => {

@@ -485,9 +485,41 @@ def quick_frames(page):
         expect(message).to_be_empty()
 
 
+def late_curve(page):
+    """The curve of the voxel that the crosshair has left never replaces the one of the voxel where it is."""
+    for name in ("T1.nii", "Near.nii", "T1.nii", "Distant.nii", "Cine.nii.gz"):
+        pick(page, "Open background image…")
+        ready(page, name)
+    reading, note = page.locator(".frame-curve output"), page.locator(".frame-curve p")
+    intensity = page.locator("#background-voxel-value")
+
+    def same():
+        expect(page.locator(".frame-curve.is-waiting")).to_have_count(0)
+        expect(intensity).to_have_text("  |  Voxel intensity: " + reading.inner_text())
+
+    expect(reading).not_to_be_empty()
+    go(page, 5, 3, 2)
+    same()
+    # The first answer arrives while the second is being asked for, or after it.
+    path = file_paths(page)["Cine.nii.gz"] + "/curve"
+    for late in (False, True):
+        with hold_response(page, path):
+            go(page, 6, 3, 2)
+            wait_held(page)
+            go(page, 9, 4, 1 + late)
+            if late:
+                same()
+            shown = reading.inner_text()
+        released(page)
+        same()
+        assert not late or reading.inner_text() == shown
+    expect(note).to_be_empty()
+
+
 RESULTS = (crosshair_position, crosshair_other_subject, crosshair_after_failure, roi_stays_off, reconnect_elsewhere,
            reconnect_during_refresh, refresh_during_reconnect, reconnect_during_drawing, roi_returns)
-MANUAL = (pending_map, mask_after_failed_map, independent_map_kept, failed_inspection, manual_position, quick_frames)
+MANUAL = (pending_map, mask_after_failed_map, independent_map_kept, failed_inspection, manual_position, quick_frames,
+          late_curve)
 DIRECT = (failed_pair,)
 
 

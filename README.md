@@ -111,7 +111,8 @@ The [viewer reference](REFERENCE.md) explains every option.
 
 ## 4D feature maps
 
-Open a 4D scan, add its 4D feature map, and step through both with one slider. The crosshair stays at the same
+Open a 4D scan, add its 4D feature map, and step through both with one slider, or play them. A curve shows the
+stored values at the crosshair in every frame. The crosshair stays at the same
 place in the brain, so you can follow one spot over time.
 
 <p align="center">
