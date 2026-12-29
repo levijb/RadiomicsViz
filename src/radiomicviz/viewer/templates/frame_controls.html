@@ -1,24 +1,4 @@
 <div id="frame-controls" hidden>
-  {% if source in ("manual", "results") %}
-  <div class="frame-heading">
-    <label for="frame-index">Frame</label>
-    <output id="frame-position" for="frame-index" aria-live="polite"></output>
-  </div>
-  <div class="results-range">
-    <button id="frame-play" type="button" autocomplete="off"></button>
-    <input id="frame-index" type="range" min="0" max="0" value="0" step="1" autocomplete="off">
-    <select id="frame-speed" aria-label="Frames per second" title="Frames per second, or as many as the file allows" autocomplete="off">
-      <option value="2">2 / s</option>
-      <option value="5" selected>5 / s</option>
-      <option value="10">10 / s</option>
-    </select>
-  </div>
-  <details id="frame-curves" open>
-    <summary>Curve at the crosshair</summary>
-    <div id="frame-curve-list"></div>
-  </details>
-  {% else %}
   <label>Frame <input id="frame-index" type="range" min="0" max="0" value="0" step="1" autocomplete="off"></label>
   <output id="frame-position" for="frame-index" aria-live="polite"></output>
-  {% endif %}
 </div>

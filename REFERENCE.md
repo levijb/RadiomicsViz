@@ -307,7 +307,6 @@ at the right of the header, to see them on the page.
 | Shift + wheel | Five slices at a time |
 | Ctrl + wheel, or a pinch | Zooms the slice under the pointer |
 | , . | Previous or next frame of a 4D image |
-| P | Play or pause a 4D image |
 | 1 2 3 | Multi view, 3D view or slice sheet |
 | F | Enlarges the pane under the pointer, or shows all of them again |
 | Esc | Shows all panes again |
@@ -378,22 +377,6 @@ The Frame slider preserves the crosshair's RAS location. Timing appears when
 the header supplies temporal units. Indexed overlays follow their declared
 frame maps. Direct sequences can be inspected independently or paired in the
 same order after session confirmation.
-
-**▶** plays the frames from the one on display, and starts over after the last
-one. Choose at most 2, 5 or 10 frames per second. A large or compressed file can
-be slower, because every frame is shown. Playing ends when you pause it, choose a
-frame yourself or open another image, or when a frame cannot be read.
-
-**Curve at the crosshair** draws the stored values of the voxel at the crosshair in
-all frames, with the scaling that the file records, so each one is the value that
-stands under the image. The yellow line marks the frame on display. Point at the
-curve to read another frame, and click to go there. A 4D map that is paired with
-the image has a curve of its own. A value that is not a finite number leaves a gap.
-Close the panel to stop reading curves. A click in another slice of a large
-compressed file takes a while, because the viewer has to read through the file: about
-half a second for 126 MB of expanded data on the test computer. A curve holds up to
-20,000 frames, and of a compressed file only those that can also be shown. The
-`--dataset` and `--simple` pages have the slider alone.
 
 All frames of a layer share one display range, so a color means the same value in
 every frame. If the file has no saved range, the viewer measures one, using a

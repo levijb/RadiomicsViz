@@ -18,13 +18,12 @@
   const nv = createNiivue(viewerOptions);
   let setPaneReference;
   const renderer = createFrameRenderer(nv, null, null, {
-    loadStarted: layer => { if ((layer.kind === "image" || layer.sequence) && !nav.playing) setViewerLoading(true); },
+    loadStarted: layer => { if (layer.kind === "image" || layer.sequence) setViewerLoading(true); },
     displayLayers: readout.setLayers,
     referenceChanged: volume => setPaneReference(volume),
     positionLost: text => { positionNotice = text; },
   });
   const nav = createFrameNavigation(nv, () => update(), true);
-  const curves = createSeriesControls(nv, nav);
   const redrawStyles = scheduleLayerRedraw(nv);
   let workspace, storage, prefs, selection;
   // The sequence to inspect on its own, and the one that is shown that way.
@@ -420,15 +419,6 @@
     }).catch(failed);
   }
 
-  function showCurves(driver, files, drawn) {
-    // An overlay is on display with its sequence only in the same order.
-    curves.show(driver, drawn.filter(item => item.sequence && (item.kind === "image" || item.kind === "map")).map(item => {
-      const file = files.find(file => file.id === item.id);
-      return {id: file.id, name: item.name, volume: item.volume, frames: file.frames,
-        url: "/api/files/" + file.id + "/curve?revision=" + file.standalone_revision};
-    }));
-  }
-
   function restoreNavigation() {
     if (!displayedNavigation) {
       nav.failed();
@@ -531,7 +521,6 @@
         else if (!afterFailure && changeNotice && message.textContent === changeNotice) report("");
         displayedNavigation = {layer: driver, frame};
         nav.display(frame);
-        showCurves(driver, [driver, ...selected], drawn);
         showCompare(files, driver);
       }
     } catch (error) {
@@ -596,7 +585,6 @@
       readout.show(location);
       colorBar.locate(location);
       compare.locate(location);
-      curves.locate();
     };
     beside.addEventListener("change", () => {
       selection.compare = beside.value;

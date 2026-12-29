@@ -45,10 +45,6 @@ RETRY_SOON_SECONDS = 2
 # Some programs record this for data of any type, so NiiVue uses it only for 8-bit data.
 IGNORED_RANGE = (0, 255)
 MAX_BROWSER_FRAME_COUNT = 2**53 - 1
-# For the values of one voxel in all frames: the frames that are read, and how many bytes of compressed files' slices are
-# kept, one slice for each file, so that the next voxel of that slice does not need another pass through the file.
-CURVE_FRAMES = 20_000
-KEPT_SLICES = 128 * MIB
 
 
 class _Inflate:
@@ -300,20 +296,6 @@ def frame_number(value, count):
     return int(value)
 
 
-def voxel_at(grid, text):
-    """The voxel of this grid at a position in RAS mm, which a request names as ``x,y,z``."""
-    try:
-        world = [float(value) for value in (text or "").split(",")]
-    except ValueError:
-        world = []
-    if len(world) != 3 or not all(map(math.isfinite, world)):
-        raise VolumeError("position", "Name one position as three coordinates in mm.")
-    voxel = np.rint(np.linalg.solve(grid.affine[:3, :3], np.array(world) - grid.affine[:3, 3]))
-    if (voxel < 0).any() or (voxel >= grid.geometry.size).any():
-        raise VolumeError("position", "This position is outside the volume.")
-    return tuple(int(value) for value in voxel)
-
-
 def frame_metadata(series):
     return {"frames": series.count if series else 1, "sequence": series is not None,
             "time": series.time() if series else None,
@@ -462,9 +444,6 @@ class FrameStore:
         self._bytes = 0
         self._cache_lock = threading.Lock()
         self._generation = 0
-        self._curve_lock = threading.Lock()
-        # For each compressed file, the slice that was read last, in every frame.
-        self._slices = OrderedDict()
 
     def invalidate(self, generation):
         # Clearing retained packets must not release the slot of a WSGI body still using one.
@@ -472,7 +451,6 @@ class FrameStore:
             self._generation = generation
             self._cache.clear()
             self._bytes = 0
-            self._slices.clear()
 
     def _trim(self, target):
         while self._cache and self._bytes > target:
@@ -605,70 +583,6 @@ class FrameStore:
         except BaseException:
             self._slot.release()
             raise
-
-    def curve(self, path, series, voxel, *, validate, generation=None, client=None):
-        """The stored values of one voxel, one for each frame, with the scaling that the file records.
-
-        A value that is not a finite number is None. The list is shorter than the sequence if the file is damaged, or
-        compressed and so large that its later frames cannot be shown either.
-        """
-        count = min(series.count, CURVE_FRAMES)
-        if _is_gzip(path):
-            count = min(count, max(0, self.limits.expanded - series.offset) // series.frame_bytes)
-        # One at a time. The browser gives up a request when the crosshair moves on, and then nobody waits for it.
-        while not self._curve_lock.acquire(timeout=0.1):
-            _require_client(client)
-        try:
-            values = self._voxel_values(path, series, voxel, count, client,
-                                        self._generation if generation is None else generation)
-        finally:
-            self._curve_lock.release()
-        validate()
-        slope, intercept = series.header.get_slope_inter()
-        values = values.astype(np.float64) * (1.0 if slope is None else slope) + (intercept or 0.0)
-        return [value if math.isfinite(value) else None for value in values.tolist()]
-
-    def _voxel_values(self, path, series, voxel, count, client, generation):
-        dtype = series.header.get_data_dtype()
-        columns, rows, _ = series.geometry.size
-        place, first = voxel[0] + columns * voxel[1], columns * rows * voxel[2]
-        key = signature(path), series.header.binaryblock, count, voxel[2]
-        with self._cache_lock:
-            kept, values = self._slices.get(path, (None, None))
-            if kept == key and generation == self._generation:
-                self._slices.move_to_end(path)
-                return values[:, place]
-        # An uncompressed file is read at the voxel alone.
-        size = columns * rows if _is_gzip(path) and count * columns * rows * dtype.itemsize <= KEPT_SLICES else 1
-        if size == 1:
-            first, place = first + place, 0
-        values = np.empty((count, size), dtype)
-        target = memoryview(values).cast("B") if count else memoryview(b"")
-        length, done = size * dtype.itemsize, 0
-        try:
-            with path.open("rb") as stream:
-                reader = _Inflate(stream, series.offset + count * series.frame_bytes) if _is_gzip(path) else stream
-                for done in range(count):
-                    start = series.offset + done * series.frame_bytes + first * dtype.itemsize
-                    if reader is stream:
-                        stream.seek(start)
-                    else:
-                        _skip(reader, start - reader.expanded, client)
-                    _read_into(target[done * length:(done + 1) * length], reader, client)
-        except (OSError, zlib.error, VolumeError) as error:
-            if getattr(error, "code", "") == "cancelled":
-                raise
-            if not done:
-                raise VolumeError("unreadable", "the NIfTI frames cannot be read") from None
-            # The frames before a damaged part can still be shown.
-            return values[:done, place]
-        with self._cache_lock:
-            if size > 1 and generation == self._generation:
-                self._slices.pop(path, None)
-                self._slices[path] = key, values
-                while sum(values.nbytes for _, values in self._slices.values()) > KEPT_SLICES:
-                    self._slices.popitem(last=False)
-        return values[:, place]
 
     @staticmethod
     def _decode(path, header, offset, count, client, states):
