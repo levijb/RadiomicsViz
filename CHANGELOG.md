@@ -48,6 +48,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Added a radiological view to the Multi viewer: a switch that shows the
   patient's left on the right of the axial and coronal slices. The direction
   letters move with it.
+- Added a cut through the 3D view of the Multi viewer, from left to right, back to
+  front or bottom to top. A slider moves it, or it follows the crosshair. Either
+  side can stay, and the overlays stay whole unless they are cut too.
 - Added two scans side by side. "Compare with" shows a second scan in a viewer
   of its own, linked to the first by position, zoom and view mode, with its own
   contrast. Places are matched by RAS coordinates, without registration. A

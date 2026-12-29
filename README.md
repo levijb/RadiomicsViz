@@ -104,6 +104,8 @@ The [viewer reference](REFERENCE.md) explains every option.
   [fill the viewer](REFERENCE.md#moving-around).
 - **Radiological view.** Show the patient's left on the right, as radiologists
   [read scans](REFERENCE.md#moving-around).
+- **3D cut.** Take a part of the 3D view away along any axis, to
+  [see inside](REFERENCE.md#cut-the-3d-view). The cut can follow the crosshair.
 - **Mask outlines.** Draw a mask as a [line](REFERENCE.md#masks-and-labels), so that the scan shows through.
 - **Pictures.** [Save](REFERENCE.md#save-a-picture) the views as a PNG at up to four times their size.
 - **Keys.** The arrows step through slices, **H** hides the overlays while you hold it, and **?** lists

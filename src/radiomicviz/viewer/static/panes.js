@@ -199,6 +199,7 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     });
   }
 
+  drawWithCut(viewer);
   const drawSlice = viewer.draw2D.bind(viewer);
   const draw2D = (...args) => {
     // An outlined mask is not filled in the slices: they get the overlays without it (outlines.js).

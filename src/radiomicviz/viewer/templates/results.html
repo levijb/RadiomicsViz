@@ -123,6 +123,25 @@
       <label class="results-check"><input id="results-crosshairs" type="checkbox" checked autocomplete="off"> Crosshairs</label>
       <label class="results-check" title="Shows the patient's left on the right of the axial and coronal slices, as radiologists read scans."><input id="results-radiological" type="checkbox" autocomplete="off"> Radiological view (left on right)</label>
       <label class="results-check"><input id="results-colorbar" type="checkbox" checked autocomplete="off"> Color bar</label>
+      <div class="tone-row">
+        <span id="cut-title" class="tone-title" title="Takes a part of the head away, so that the 3D view shows its inside">Cut 3D view</span>
+        <span class="tone-pair" role="group" aria-labelledby="cut-title">
+          {% for axis, name, label in [("", "Off", "No cut"), ("0", "L–R", "Cut from left to right"), ("1", "P–A", "Cut from back to front"), ("2", "I–S", "Cut from bottom to top")] %}
+          <button type="button" data-cut="{{ axis }}" aria-pressed="{{ 'false' if axis else 'true' }}" aria-label="{{ label }}" title="{{ label }}" {% if source == "manual" %}data-ready disabled{% endif %} autocomplete="off">{{ name }}</button>
+          {% endfor %}
+        </span>
+      </div>
+      <div id="cut-controls" hidden>
+        <div class="results-range">
+          <input id="cut-depth" type="range" min="0" max="1" step="1" value="0" aria-label="Place of the cut" autocomplete="off">
+          <output id="cut-place" for="cut-depth"></output>
+        </div>
+        <div class="cut-options">
+          <label class="results-check"><input id="cut-follow" type="checkbox" autocomplete="off"> Follow the crosshair</label>
+          <button id="cut-flip" type="button">Flip side</button>
+        </div>
+        <label class="results-check"><input id="cut-overlays" type="checkbox" autocomplete="off"> Cut the overlays too</label>
+      </div>
       <div class="zoom-heading">
         <label for="results-zoom" title="Ctrl + scroll, or a pinch on a touchpad, zooms the slice under the pointer. Shift + scroll moves 5 slices at a time.">Zoom <span class="zoom-hint">(Ctrl + scroll)</span></label>
         <button id="results-zoom-reset" type="button">Reset zoom</button>
@@ -224,6 +243,7 @@
   <script src="{{ url_for('static', filename='series.js') }}"></script>
   <script src="{{ url_for('static', filename='display.js') }}"></script>
   <script src="{{ url_for('static', filename='panes.js') }}"></script>
+  <script src="{{ url_for('static', filename='cut.js') }}"></script>
   <script src="{{ url_for('static', filename='outlines.js') }}"></script>
   <script src="{{ url_for('static', filename='compare.js') }}"></script>
   <script src="{{ url_for('static', filename='picture.js') }}"></script>

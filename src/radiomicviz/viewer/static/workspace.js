@@ -437,6 +437,7 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
     viewer.drawScene();
   });
 
+  createCutControls(viewer);
   multi.addEventListener("click", () => enlarge(null));
   render3d.addEventListener("click", () => enlarge(viewer.sliceTypeRender));
   get("results-zoom-reset").addEventListener("click", () => {

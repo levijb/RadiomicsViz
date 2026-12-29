@@ -236,6 +236,26 @@ slices, and use **Reset zoom** to move them back. The `--simple`, `--dataset` an
 `--manifest` pages have **Reset view** instead, which restores the contrast,
 crosshair, position and zoom together.
 
+### Cut the 3D view
+
+**Cut 3D view** in the sidebar takes a part of the 3D view away, so that you can
+see inside. Choose **L–R**, **P–A** or **I–S** for the direction in which the
+slider moves the cut, and **Off** to see all of it again. A new cut starts at the
+crosshair and opens the side that you are looking at.
+
+- The slider moves the cut by one voxel of the background. The number beside it is
+  the place of the last voxels that stay, in RAS mm. The 3D view draws the cut to
+  within about one voxel, so read exact places from the slices.
+- **Follow the crosshair** keeps the cut at the crosshair. Moving the slider turns
+  it off.
+- **Flip side** shows the other part instead.
+- **Cut the overlays too** cuts masks and maps in the same place. Otherwise they
+  stay whole, so you can see all of a mask inside the cut head.
+
+A double-click on the cut moves the crosshair to that place. The slices and all
+values stay as they are. Saved pictures show the cut, and two scans side by side
+are cut in the same place.
+
 ### Keyboard shortcuts
 
 The Multi viewer has keys for what you do most. Press **?**, or the **?** button

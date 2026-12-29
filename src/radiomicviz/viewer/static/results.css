@@ -304,6 +304,10 @@
 .curve-pointer { stroke: var(--muted); stroke-dasharray: 2 2; }
 .curve-dot { fill: #ffd34d; stroke: #0b0e19; stroke-width: 1.5; }
 .results-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#cut-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#results-sidebar #cut-place { width: auto; min-width: 9ch; white-space: nowrap; }
+.cut-options { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cut-options button { padding: 2px 7px; font-size: 11px; }
 .results-range { display: flex; align-items: center; gap: 6px; }
 .results-range input { flex: 1; min-width: 0; margin: 0; }
 .results-range output { width: 5ch; text-align: right; font: 11px Consolas, monospace; }
