@@ -42,6 +42,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Added one large view. A button in the corner of each pane, or F with the
   pointer on it, makes that pane fill the viewer. The same button, F or Escape
   brings all of them back.
+- Added a play button for 4D images, with a choice of 2, 5 or 10 frames per second,
+  and a curve of the stored values at the crosshair in all frames. A click in the
+  curve goes to that frame.
 - Added a radiological view to the Multi viewer: a switch that shows the
   patient's left on the right of the axial and coronal slices. The direction
   letters move with it.

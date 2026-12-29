@@ -13,7 +13,7 @@ import numpy as np
 from flask import Response, abort, jsonify, request, session
 
 from ._frames import (FrameSeries, FrameStore, browser_header, frame_metadata, frame_number, nifti_affine,
-                      nifti_header)
+                      nifti_header, voxel_at)
 from ._volumes import Geometry, VolumeError, is_nifti, ras_affine, read_geometry, signature, volume_response
 
 
@@ -272,6 +272,25 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
             return jsonify(files=entries, background=base.id if base else None, workspace=manual.id,
                            map_collections=manual.map_collections(), opened=manual.opened)
         return jsonify(entries)
+
+    @app.get("/api/files/<lid>/curve")
+    def file_curve(lid):
+        """The stored values of one voxel of a sequence, one for each frame."""
+        layer = (manual.layers if manual else layers).get(lid)
+        if layer is None or (manual and base is None):
+            abort(404)
+        grid, revision = _inspect_source(layer.path)
+
+        def validate():
+            if _inspect_source(layer.path)[1] != revision:
+                raise VolumeError("changed", "File geometry changed. Select the layer again to review its geometry.")
+
+        if request.args.get("revision") != revision:
+            return jsonify(message="File geometry changed. Select the layer again to review its geometry."), 409
+        if not grid.series:
+            raise VolumeError("frame", "This volume has only one frame.")
+        return jsonify(values=frames.curve(layer.path, grid.series, voxel_at(grid, request.args.get("at")),
+                                           validate=validate, client=request.environ.get("werkzeug.socket")))
 
     @app.route("/api/files/<lid>", methods=["GET", "POST"])
     def file_layer(lid):

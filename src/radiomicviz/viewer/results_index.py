@@ -13,10 +13,10 @@ from pathlib import Path
 
 from flask import jsonify, request
 
-from ._frames import FrameStore, frame_metadata, frame_number
+from ._frames import FrameStore, frame_metadata, frame_number, voxel_at
 from ._privacy import identifier_scrubber, path_scrubber
 from ._tables import RowLookupError
-from ._volumes import VolumeError, volume_response
+from ._volumes import VolumeError, signature, volume_response
 from .catalog import CatalogError, stable_id
 from .inputs import _inspect_source, overlaps
 from .zones import ZONE_KEY, ZoneBinding, ZoneScope
@@ -405,6 +405,8 @@ def _public_integrity(artifact, scrub):
 def register_results(app, index, volumes, tables, *, blind, cache_mb):
     """Expose only declared, region-scoped artifact IDs through the shared server."""
     frames = FrameStore(cache_mb)
+    # The artifacts whose curves were read, with the generation and the file that their integrity was checked for.
+    verified = {}
     generation = 0
     cache_lock = threading.Lock()
 
@@ -558,6 +560,35 @@ def register_results(app, index, volumes, tables, *, blind, cache_mb):
                                          mask=artifact.role == "mask", generation=requested_generation)
         validate()
         return volume_response(kind, payload)
+
+    @app.get("/api/results/<rid>/layer/<lid>/curve")
+    def result_curve(rid, lid):
+        """The stored values of one voxel of a sequence, one for each frame."""
+        artifact = region_layers.get(rid, {}).get(lid)
+        if artifact is None or artifact.role not in _VOLUMES:
+            return jsonify(message="Unknown volume artifact."), 404
+        requested_generation = cache_generation()
+        # This reads the whole file if its fingerprint is recorded, and a crosshair that moves asks again and again. So
+        # a file that was present is so until it changes, or until the user refreshes the files.
+        path = index.path(artifact)
+        state = requested_generation, signature(path) if path and path.is_file() else None
+        if state[1] is None or verified.get((rid, artifact.id)) != state:
+            availability = index.availability(artifact)
+            if availability != "present":
+                return jsonify(message=availability), 404
+            verified[rid, artifact.id] = state
+        grid, revision = inspect(artifact)
+
+        def validate():
+            if inspect(artifact)[1] != revision:
+                raise VolumeError("changed", "File geometry changed. Refresh files before viewing this frame.")
+
+        if request.args.get("revision") != revision:
+            raise VolumeError("changed", "File geometry changed. Refresh files before viewing this frame.")
+        if not grid.series:
+            raise VolumeError("frame", "This volume has only one frame.")
+        return jsonify(values=frames.curve(path, grid.series, voxel_at(grid, request.args.get("at")), validate=validate,
+                                           generation=requested_generation, client=request.environ.get("werkzeug.socket")))
 
     @app.post("/api/results/<rid>/layer/<lid>/reconnect")
     def reconnect(rid, lid):
