@@ -1,6 +1,7 @@
 """The cut through the 3D view: where it lies, what it takes away, and what it leaves alone."""
 
 import json
+import re
 import sys
 import tempfile
 import traceback
@@ -16,6 +17,7 @@ from large_view import shown
 from manual_workspace import SHAPE, displayed, pick, ready, sample, snapshot, volume
 from open_viewer import PICKER_DRIVER
 from save_picture import options, save
+from shortcuts import crosshair
 from workspace_requests import results_index
 
 NAMES = ("Cut from left to right", "Cut from back to front", "Cut from bottom to top")
@@ -189,6 +191,15 @@ def overlays(page, files):
     snapshot(page, "cut-mask-whole")
     page.get_by_role("checkbox", name="Cut the overlays too").check()
     assert not colored(middle(page, camera)), middle(page, camera)
+    # A double-click finds what is seen there, and not the mask that was cut away.
+    box = page.locator("#gl").bounding_box()
+    page.mouse.dblclick(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(page.locator("#position")).not_to_have_text("Position (RAS mm)  0, 0, 0")
+    assert abs(crosshair(page)[0] - 11.5) <= 2, crosshair(page)
+    page.get_by_role("checkbox", name="Cut the overlays too").uncheck()
+    page.mouse.dblclick(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_function("() => window.nativeAcceptanceViewer.scene.crosshairPos[0] > 0.7")
+    page.get_by_role("checkbox", name="Cut the overlays too").check()
     # Behind the cut, the mask is there either way.
     at(page, 9)
     assert colored(middle(page, camera)), middle(page, camera)
@@ -245,6 +256,22 @@ def results_view(page, _):
     page.get_by_role("checkbox", name="Cut the overlays too").check()
     page.locator("#cut-depth").fill("5")
     assert middle(page, CAMERAS[1][0]) != before
+    # Without an image there is nothing to cut. The cut is back with the next image.
+    controls, place, image = page.locator("#cut-controls"), page.locator("#cut-place"), page.locator("#results-image")
+    page.get_by_role("button", name=NAMES[0]).click()
+    held = place.inner_text()
+    assert held in ("R 0 mm", "R -1 mm"), held
+    page.locator("#results-overlay").select_option(index=0)
+    image.select_option(label="None")
+    expect(controls).to_be_hidden()
+    expect(page.get_by_role("button", name="No cut")).to_have_attribute("aria-pressed", "true")
+    page.get_by_role("button", name="No cut").click()
+    image.select_option(label="T1")
+    expect(controls).to_be_visible()
+    expect(place).to_have_text(held)
+    # An image that starts further to the right is cut at its crosshair.
+    image.select_option(label="PD")
+    expect(place).to_have_text(re.compile("^R 3[12] mm$"))
     page.get_by_role("button", name="No cut").click()
     settled(page)
     assert page.evaluate("() => window.nativeAcceptanceViewer.cut") is None

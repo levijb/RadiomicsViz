@@ -10,6 +10,27 @@ function drawWithCut(viewer) {
   viewer.cut = null;
   viewer.opts.clipPlaneColor = [0, 0, 0, 0];
   const draw = viewer.draw3D.bind(viewer);
+
+  function pick(args, away) {
+    // A double-click asks NiiVue for the place under the pointer. It can find an overlay in the part that was cut
+    // away, and then has to look again, for the first layer alone.
+    const {scene, uiData, gl, pickingImageShader} = viewer, before = scene.crosshairPos;
+    const count = overlays => {
+      pickingImageShader.use(gl);
+      gl.uniform1f(pickingImageShader.uniforms.overlays, overlays);
+    };
+    draw(...args);
+    if (!away(scene.crosshairPos)) return;
+    scene.crosshairPos = before;
+    uiData.mouseDepthPicker = true;
+    count(0);
+    try {
+      draw(...args);
+    } finally {
+      count(viewer.overlays.length);
+    }
+  }
+
   viewer.draw3D = (...args) => {
     const {cut, scene, opts} = viewer;
     if (!cut) return draw(...args);
@@ -26,7 +47,9 @@ function drawWithCut(viewer) {
     scene.clipPlaneDepthAziElevs = [[(cut.flip ? -1 : 1) * (share - 0.5), ...direction]];
     opts.isClipAllVolumes = cut.overlays;
     try {
-      return draw(...args);
+      if (!cut.overlays || !viewer.uiData.mouseDepthPicker) return draw(...args);
+      // A place comes back in steps of 1/255 of the image.
+      return pick(args, at => (cut.flip ? share - at[cut.axis] : at[cut.axis] - share) > 0.5 / size + 1 / 255);
     } finally {
       scene.clipPlaneDepthAziElevs = whole;
       opts.isClipAllVolumes = isClipAllVolumes;
@@ -65,7 +88,8 @@ function createCutControls(viewer) {
   }
 
   function show() {
-    const cut = viewer.cut;
+    // Without an image there is nothing to cut. The cut is back with the next one.
+    const cut = viewer.volumes.length ? viewer.cut : null;
     const index = cut && voxel(viewer.mm2frac(cut.world, 0, true)[cut.axis], cut.axis);
     const next = JSON.stringify([cut, cut && size(cut.axis), index]);
     if (next === shown) return;
@@ -82,11 +106,15 @@ function createCutControls(viewer) {
   const draw = viewer.drawScene;
   viewer.drawScene = (...args) => {
     const cut = viewer.cut;
-    if (cut && follow.checked && viewer.volumes.length) {
-      const world = through(cut.axis, voxel(crosshair()[cut.axis], cut.axis));
-      if (world.some((value, axis) => value !== cut.world[axis])) viewer.cut = {...cut, world};
+    if (cut && viewer.volumes.length) {
+      // Another image may not reach the place of the cut. It then starts at the crosshair again.
+      const share = viewer.mm2frac(cut.world, 0, true)[cut.axis];
+      if (follow.checked || share < 0 || share >= 1) {
+        const world = through(cut.axis, voxel(crosshair()[cut.axis], cut.axis));
+        if (world.some((value, axis) => value !== cut.world[axis])) viewer.cut = {...cut, world};
+      }
     }
-    if (viewer.volumes.length) show();
+    show();
     return draw(...args);
   };
 
