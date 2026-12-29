@@ -9,7 +9,7 @@ import socket
 import sys
 import threading
 import webbrowser
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from werkzeug.serving import WSGIRequestHandler, make_server
@@ -36,15 +36,23 @@ class RequestHandler(WSGIRequestHandler):
                 pass
 
 
-def stop_on_signals() -> None:
+@contextmanager
+def stop_on_signals():
     """End as after Ctrl+C when the terminal is closed or the program is asked to stop, so that it can clean up."""
-    if threading.current_thread() is not threading.main_thread():
-        return
-    for name in ("SIGTERM", "SIGHUP"):
-        number = getattr(signal, name, None)
-        # nohup has the program ignore a closed terminal. That stays.
-        if number is not None and signal.getsignal(number) == signal.SIG_DFL:
-            signal.signal(number, signal.default_int_handler)
+    changed = []
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP", "SIGBREAK"):
+            number = getattr(signal, name, None)
+            # nohup has the program ignore a closed terminal. That stays.
+            if number is not None and signal.getsignal(number) == signal.SIG_DFL:
+                signal.signal(number, signal.default_int_handler)
+                changed.append(number)
+    try:
+        yield
+    finally:
+        # A program that calls serve() goes on with something else.
+        for number in changed:
+            signal.signal(number, signal.SIG_DFL)
 
 
 def create_server(host: str, port: int, app):
@@ -84,7 +92,6 @@ def run_server(
     from radiomicviz.viewer._volumes import VolumeError
     from radiomicviz.viewer.app import build_app
 
-    stop_on_signals()
     delete_abandoned()
     token = secrets.token_urlsafe(32)
     try:
@@ -144,14 +151,17 @@ def run_server(
         timer = threading.Timer(0.8, lambda: webbrowser.open(url))
         timer.daemon = True
         timer.start()
-    try:
-        while thread.is_alive():
-            thread.join(timeout=0.5)
-    except KeyboardInterrupt:
-        print("Viewer stopped.", file=out)
-    finally:
-        if timer is not None:
-            timer.cancel()
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5.0)
+    with stop_on_signals():
+        try:
+            while thread.is_alive():
+                thread.join(timeout=0.5)
+        except KeyboardInterrupt:
+            print("Viewer stopped.", file=out)
+        finally:
+            if timer is not None:
+                timer.cancel()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5.0)
+            if "radiomicviz_dropped" in app.extensions:
+                app.extensions["radiomicviz_dropped"].close()

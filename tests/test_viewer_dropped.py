@@ -1,11 +1,16 @@
 """Files dropped on the page: the temporary copies, what opens them, and when they are deleted."""
 
+import errno
 import io
+import itertools
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import urllib.request
 
 import nibabel as nib
 import numpy as np
@@ -14,8 +19,10 @@ import pytest
 from radiomicviz.viewer import _dropped
 from radiomicviz.viewer._dropped import PREFIX, DropError, DroppedFiles, _file_name, delete_abandoned
 from radiomicviz.viewer.app import build_app
+from radiomicviz.viewer.server import stop_on_signals
 
 TOKEN = "synthetic-drop"
+NEW_WORDS = map("word-{}".format, itertools.count())
 
 
 @pytest.fixture(autouse=True)
@@ -56,15 +63,19 @@ class Page:
         page = self.client.get("/").get_data(as_text=True)
         self.headers = {"X-RadiomicsViz-Study": page.partition('data-study="')[2].partition('"')[0]}
 
-    def drop(self, name, data, **headers):
+    def drop(self, name, data, word="word", **headers):
         return self.client.post("/api/open/drop", data=data, content_type="application/octet-stream",
-                                headers={**self.headers, "X-RadiomicsViz-File-Name": name, **headers})
+                                headers={**self.headers, "X-RadiomicsViz-File-Name": name, "X-RadiomicsViz-Copy": word,
+                                         **headers})
 
     def open(self, role, *words):
         return self.client.post("/api/open/" + role, json={"copies": list(words)}, headers=self.headers)
 
     def add(self, role, *files):
-        answer = self.open(role, *(self.drop(name, data).json["copy"] for name, data in files))
+        words = [next(NEW_WORDS) for _ in files]
+        for word, (name, data) in zip(words, files):
+            assert self.drop(name, data, word).json == {"copied": True}
+        answer = self.open(role, *words)
         if (answer.json or {}).get("opened"):
             self.reload()
         return answer
@@ -145,17 +156,18 @@ def test_requests_that_get_no_copy(temporary, monkeypatch):
 def test_a_tab_that_is_behind_leaves_no_copy(temporary):
     page = Page()
     old = dict(page.headers)
-    waiting = page.drop("T1.nii", content()).json["copy"]
+    page.drop("T1.nii", content(), "first")
     page.add("image", ("T2.nii", content(value=2)))
     page.headers, new = old, page.headers
-    for answer in (page.drop("T1.nii", content()), page.open("image", waiting)):
+    forgotten = page.client.post("/api/open/forget", json={"copies": ["other"]}, headers=page.headers)
+    for answer in (page.drop("T1.nii", content(), "second"), page.open("image", "first"), forgotten):
         assert answer.status_code == 409 and answer.json["error"] == "stale_study"
     assert copies(temporary) == ["T2.nii"]
     # The user stopped before the last of several files.
     page.headers = new
-    waiting = page.drop("T3.nii", content(value=3)).json["copy"]
+    page.drop("T3.nii", content(value=3), "third")
     assert copies(temporary) == ["T2.nii", "T3.nii"]
-    page.client.post("/api/open/forget", json={"copies": [waiting]}, headers=page.headers)
+    page.client.post("/api/open/forget", json={"copies": ["third", "not sent"]}, headers=page.headers)
     assert copies(temporary) == ["T2.nii"]
 
 
@@ -186,15 +198,102 @@ def test_other_files_are_refused(name):
 def test_a_file_that_ends_early_leaves_no_copy(temporary):
     dropped = DroppedFiles()
     with pytest.raises(DropError, match="in full"):
-        dropped.receive(io.BytesIO(b"short"), 10, "T1.nii")
-    assert copies(temporary) == []
+        dropped.receive(io.BytesIO(b"short"), 10, "T1.nii", "word")
+    assert copies(temporary) == [] and dropped.paths(["word"]) is None
+
+
+class Slow:
+    """A file that arrives until the test ends it."""
+
+    def __init__(self):
+        self.started = threading.Event()
+
+    def read(self, size):
+        self.started.set()
+        time.sleep(0.01)
+        return b"x" * min(size, 1000)
+
+
+@pytest.mark.parametrize("end", ["forget", "close"])
+def test_a_copy_can_be_stopped_while_it_arrives(temporary, end):
+    dropped, slow, reasons = DroppedFiles(), Slow(), []
+
+    def receive():
+        try:
+            dropped.receive(slow, 1 << 30, "T1.nii", "word")
+        except DropError as error:
+            reasons.append(error)
+
+    thread = threading.Thread(target=receive)
+    thread.start()
+    assert slow.started.wait(10) and copies(temporary) == ["T1.nii"]
+    getattr(dropped, end)(*([["word"]] if end == "forget" else []))
+    thread.join(10)
+    assert reasons and not thread.is_alive() and copies(temporary) == []
+    if end == "close":
+        assert not folders(temporary)
+        with pytest.raises(DropError):
+            dropped.receive(io.BytesIO(b"data"), 4, "T1.nii", "later")
+
+
+def test_the_temporary_folder_can_disappear(temporary):
+    dropped = DroppedFiles()
+    take = lambda word: dropped.receive(io.BytesIO(b"data"), 4, "T1.nii", word)  # noqa: E731
+    take("one")
+    dropped.keep(["one"])
+    path, = dropped.paths(["one"])
+    path.unlink()
+    take("two")
+    assert dropped.paths(["two"])[0].is_file()
+    dropped._root = temporary / "gone"
+    take("three")
+    assert dropped.paths(["three"])[0].is_file()
+
+
+def test_no_place_for_copies(temporary, monkeypatch):
+    # Python falls back to the current folder, which may be a study.
+    monkeypatch.chdir(temporary)
+    page = Page()
+    refused = page.drop("T1.nii", content())
+    assert refused.status_code == 422 and "File menu" in refused.json["message"]
+    (temporary / (PREFIX + "x")).mkdir()
+    delete_abandoned()
+    assert [path.name for path in folders(temporary)] == [PREFIX + "x"]
+
+    def none():
+        raise FileNotFoundError("No usable temporary directory found")
+
+    monkeypatch.setattr(tempfile, "gettempdir", none)
+    delete_abandoned()
+
+
+@pytest.mark.parametrize("reason", [errno.ENOSYS, errno.EACCES])
+def test_a_folder_that_cannot_be_locked_is_not_used(temporary, monkeypatch, reason):
+    def refuse(*_):
+        raise OSError(reason, "refused")
+
+    if os.name == "nt":
+        import msvcrt as module
+        monkeypatch.setattr(module, "locking", refuse)
+    else:
+        import fcntl as module
+        monkeypatch.setattr(module, "flock", refuse)
+    assert Page().drop("T1.nii", content()).status_code == 422 and not folders(temporary)
+
+
+def test_signals_stop_the_viewer_and_are_as_before_afterwards():
+    names = [name for name in ("SIGTERM", "SIGHUP", "SIGBREAK") if hasattr(signal, name)]
+    before = [signal.getsignal(getattr(signal, name)) for name in names]
+    with pytest.raises(KeyboardInterrupt), stop_on_signals():
+        signal.raise_signal(getattr(signal, names[-1]))
+    assert [signal.getsignal(getattr(signal, name)) for name in names] == before
 
 
 def test_a_copy_that_is_being_read_is_deleted_afterwards(temporary):
     dropped = DroppedFiles()
-    word = dropped.receive(io.BytesIO(b"data"), 4, "T1.nii")
-    path, = dropped.paths([word])
-    dropped.keep([word])
+    dropped.receive(io.BytesIO(b"data"), 4, "T1.nii", "word")
+    path, = dropped.paths(["word"])
+    dropped.keep(["word"])
     with path.open("rb"):
         dropped.clear()
         assert path.exists() == (os.name == "nt")
@@ -209,17 +308,40 @@ VIEWER = """
 import io, os, sys
 from radiomicviz.viewer._dropped import DroppedFiles
 dropped = DroppedFiles()
-dropped.keep([dropped.receive(io.BytesIO(b"data"), 4, "T1.nii")])
+dropped.receive(io.BytesIO(b"data"), 4, "T1.nii", "word")
+dropped.keep(["word"])
 print("ready", flush=True)
 if sys.stdin.readline() == "at once\\n":
     os._exit(1)
 """
 
 
-def other_viewer(folder):
+def start(folder, *command, **options):
     environment = {**os.environ, "TMP": str(folder), "TEMP": str(folder), "TMPDIR": str(folder)}
-    process = subprocess.Popen([sys.executable, "-c", VIEWER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               env=environment, text=True)
+    return subprocess.Popen([sys.executable, *command], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            env=environment, text=True, **options)
+
+
+def test_a_viewer_that_is_told_to_stop_deletes_its_copies(temporary):
+    windows = os.name == "nt"
+    options = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows else {}
+    with start(temporary, "-u", "-m", "radiomicviz", "view", "--no-browser", **options) as process:
+        try:
+            url = process.stdout.readline().split()[-1]
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor())
+            study = opener.open(url).read().decode().partition('data-study="')[2].partition('"')[0]
+            request = urllib.request.Request(url.partition("?")[0] + "api/open/drop", content(), {
+                "X-RadiomicsViz-Study": study, "X-RadiomicsViz-File-Name": "T1.nii", "X-RadiomicsViz-Copy": "word"})
+            assert opener.open(request).status == 200 and copies(temporary) == ["T1.nii"]
+            process.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGTERM)
+            assert "Viewer stopped." in process.communicate(timeout=20)[0]
+        finally:
+            process.kill()
+    assert process.returncode == 0 and not folders(temporary)
+
+
+def other_viewer(folder):
+    process = start(folder, "-c", VIEWER)
     assert process.stdout.readline() == "ready\n"
     return process
 
@@ -248,7 +370,7 @@ def test_the_next_viewer_deletes_what_a_killed_one_left(temporary):
 @pytest.mark.skipif(os.name != "nt", reason="Windows closes its console windows without a word to Python")
 def test_a_closed_console_window_deletes_the_copies(temporary):
     dropped = DroppedFiles()
-    dropped.receive(io.BytesIO(b"data"), 4, "T1.nii")
+    dropped.receive(io.BytesIO(b"data"), 4, "T1.nii", "word")
     closing = _dropped._close_handlers[-1]
     assert not closing(0) and copies(temporary) == ["T1.nii"]
     assert not closing(2) and not folders(temporary)

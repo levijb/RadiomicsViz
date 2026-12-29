@@ -91,8 +91,13 @@
       event.stopPropagation();
       cancel.abort();
     };
+    // Also a file that has arrived without the page knowing it yet, and also when the page goes away.
+    const forget = options => ({...options, method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(copies.length ? {copies} : {})});
+    const leave = () => fetch("/api/open/forget", forget({keepalive: true}));
     stop.onclick = () => cancel.abort();
     window.addEventListener("keydown", escape, true);
+    window.addEventListener("pagehide", leave);
     // Most copies take no time worth a message.
     const later = setTimeout(() => progress.showPopover(), 250);
     try {
@@ -100,24 +105,26 @@
         const number = files.length > 1 ? ` (${index + 1} of ${files.length})` : "";
         text.textContent = `Copying ${blind ? "the file" : file.name}${number}…`;
         bar.value = total ? done / total : 0;
-        copies.push(await send(file, cancel.signal, sent => { bar.value = total ? (done + sent) / total : 0; }));
+        const word = Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(36)).join("-");
+        copies.push(word);
+        await send(file, word, cancel.signal, sent => { bar.value = total ? (done + sent) / total : 0; });
         done += file.size;
       }
       return {copies};
     } catch (error) {
       // This also says so if another tab has opened something else in the meantime (viewerFetch).
-      await viewerFetch("/api/open/forget", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(copies.length ? {copies} : {})});
+      await viewerFetch("/api/open/forget", forget());
       if (cancel.signal.aborted) return null;
       throw error;
     } finally {
       clearTimeout(later);
       window.removeEventListener("keydown", escape, true);
+      window.removeEventListener("pagehide", leave);
       if (progress.matches(":popover-open")) progress.hidePopover();
     }
   }
 
-  function send(file, signal, progressed) {
+  function send(file, word, signal, progressed) {
     // fetch() does not say how much of a file it has sent.
     return new Promise((resolve, reject) => {
       const request = new XMLHttpRequest();
@@ -126,9 +133,10 @@
       request.responseType = "json";
       request.setRequestHeader("X-RadiomicsViz-Study", document.body.dataset.study);
       request.setRequestHeader("X-RadiomicsViz-File-Name", encodeURIComponent(file.name.toWellFormed?.() ?? file.name));
+      request.setRequestHeader("X-RadiomicsViz-Copy", word);
       request.upload.addEventListener("progress", event => progressed(event.loaded));
       request.addEventListener("load", () => {
-        if (request.status === 200) resolve(request.response.copy);
+        if (request.status === 200) resolve();
         else if (request.response?.message) reject(new Error(request.response.message));
         else failed();
       });

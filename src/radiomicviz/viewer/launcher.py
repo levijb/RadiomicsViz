@@ -18,6 +18,7 @@ from .manual import ManualFiles
 
 STUDY_HEADER = "X-RadiomicsViz-Study"
 NAME_HEADER = "X-RadiomicsViz-File-Name"
+COPY_HEADER = "X-RadiomicsViz-Copy"
 STALE_MESSAGE = "Another tab changed the active study. Reload this tab to continue."
 NO_DIALOG_MESSAGE = ("The File menu is off while other computers can reach the viewer. "
                      "Name the files when you start it: --image with --mask, --labels and --map.")
@@ -51,7 +52,7 @@ def register_launcher(app, initial_study, selected_app, manual, *, first=None, d
     picker_lock = threading.Lock()
     launcher = app.wsgi_app
     overlays = {"segmentation": "labels", "map": "map"}
-    dropped = DroppedFiles()
+    dropped = app.extensions["radiomicviz_dropped"] = DroppedFiles()
 
     def dispatch(environ, start_response):
         _, viewer, _ = active
@@ -91,7 +92,7 @@ def register_launcher(app, initial_study, selected_app, manual, *, first=None, d
 
     @app.post("/api/open/drop")
     def receive_file():
-        """Take the content of a file that was dropped on the page. It is opened by its word, like a picked file."""
+        """Take the content of a file that was dropped on the page. The page opens it later by the word it sends."""
         if not dialogs:
             return jsonify(message=NO_DIALOG_MESSAGE), 503
         with lock:
@@ -103,24 +104,25 @@ def register_launcher(app, initial_study, selected_app, manual, *, first=None, d
             return jsonify(message="The file could not be copied. Open it from the File menu instead."), 411
         # Other requests are small, and the app allows no more than that. Here the free disk space is the limit.
         request.max_content_length = size
+        word = request.headers.get(COPY_HEADER, "")
         try:
-            word = dropped.receive(request.stream, size,
-                                   unquote(request.headers.get(NAME_HEADER, ""), errors="replace"))
+            dropped.receive(request.stream, size, unquote(request.headers.get(NAME_HEADER, ""), errors="replace"), word)
         except (DropError, ClientDisconnected) as error:
             return jsonify(message=str(error)), 422
         except OSError:
             return jsonify(message="The file could not be copied. Open it from the File menu instead."), 422
         with lock:
             if active[0] == study:
-                return jsonify(copy=word)
+                return jsonify(copied=True)
         dropped.forget([word])
         return stale_study()
 
     @app.post("/api/open/forget")
     def forget_files():
-        """The user stopped before all of the dropped files had arrived."""
+        """The user stopped, or left the page, before all of the dropped files were open."""
         dropped.forget(words(request.get_json(silent=True)) or [])
-        return jsonify(cancelled=True)
+        with lock:
+            return _require_study(active[0]) or jsonify(cancelled=True)
 
     @app.post("/api/open/<role>")
     def open_selection(role):

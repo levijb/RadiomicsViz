@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -165,7 +166,21 @@ def slow(page, files, kept):
     Drag(page, files["large"]).drop()
     ready(page, "Large.nii")
     assert copies(kept) == ["Large.nii"]
-    print("A slow copy: its progress, Escape and Cancel.")
+    # Leaving the page also takes back a file that had arrived.
+    session = page.context.new_cdp_session(page)
+    session.send("Network.enable")
+    session.send("Network.emulateNetworkConditions",
+                 {"offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": 1_000_000})
+    Drag(page, files["mask"], files["large"]).over("segmentation").drop()
+    expect(progress).to_contain_text("Copying Large.nii (2 of 2)…")
+    assert "Mask.nii" in copies(kept)
+    page.reload()
+    ready(page, "Large.nii")
+    deadline = time.monotonic() + 10
+    while copies(kept) != ["Large.nii"] and time.monotonic() < deadline:
+        page.wait_for_timeout(100)
+    assert copies(kept) == ["Large.nii"], copies(kept)
+    print("A slow copy: its progress, Escape, Cancel and leaving the page.")
 
 
 def from_results(page, files, kept):
