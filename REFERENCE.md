@@ -222,6 +222,13 @@ the same button then brings all of them back. **F** does the same for the pane
 under the pointer, and **Esc** brings them back too. The 3D view on its own is the
 **3D** view mode. With two scans side by side, both viewers show the same pane.
 
+The slices open with the patient's left on the left of the screen. Tick
+**Radiological view (left on right)** to see the axial and coronal slices as
+radiologists read them, with the patient's left on the right. The **L** and **R**
+letters always say which side is which. The sagittal slice, the 3D view and every
+coordinate and value stay the same. The choice lasts for as long as the tab is
+open. The `--manifest` page has **Radiological convention** instead.
+
 Drag a box on a slice with the right mouse button to set the background's
 contrast from the values inside the box. The contrast stays when you change the
 frame, and a double-click restores it. Drag with the middle button to move the

@@ -102,6 +102,8 @@ The [viewer reference](REFERENCE.md) explains every option.
   and zoom. Places are matched by the files' own coordinates.
 - **One large view.** Press the button in a pane's corner, or **F**, to let that pane
   [fill the viewer](REFERENCE.md#moving-around).
+- **Radiological view.** Show the patient's left on the right, as radiologists
+  [read scans](REFERENCE.md#moving-around).
 - **Mask outlines.** Draw a mask as a [line](REFERENCE.md#masks-and-labels), so that the scan shows through.
 - **Pictures.** [Save](REFERENCE.md#save-a-picture) the views as a PNG at up to four times their size.
 - **Keys.** The arrows step through slices, **H** hides the overlays while you hold it, and **?** lists

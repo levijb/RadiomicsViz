@@ -428,6 +428,15 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
     onZoom?.(scale);
   }
 
+  // Which side of the axial and coronal slices the patient's left is on, for as long as the tab is open.
+  const radiological = get("results-radiological"), sideKey = "rvz-radiological";
+  radiological.checked = viewer.opts.isRadiologicalConvention = sessionStorage.getItem(sideKey) === "true";
+  radiological.addEventListener("change", () => {
+    viewer.opts.isRadiologicalConvention = radiological.checked;
+    sessionStorage.setItem(sideKey, String(radiological.checked));
+    viewer.drawScene();
+  });
+
   multi.addEventListener("click", () => enlarge(null));
   render3d.addEventListener("click", () => enlarge(viewer.sliceTypeRender));
   get("results-zoom-reset").addEventListener("click", () => {
