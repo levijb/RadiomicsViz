@@ -313,7 +313,7 @@
 .results-canvas { --color-bar-width: 92px; }
 .results-canvas:not(.has-color-bar) { --color-bar-width: 0px; }
 /* NiiVue sizes its canvas to 100% of its parent, so the parent leaves the room for the color bar. */
-.view { position: absolute; inset: 0 var(--color-bar-width) 0 0; }
+.view { position: absolute; inset: 0 var(--color-bar-width) 0 0; isolation: isolate; }
 .view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #slice-crosshairs, #slice-crosshairs-compare { pointer-events: none; }
 .viewer-workspace .pane-button {

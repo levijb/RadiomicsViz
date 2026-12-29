@@ -122,14 +122,30 @@ def buttons(page, files):
     page.mouse.down(button="right")
     page.mouse.move(corner["x"] - 20, corner["y"] + 40)
     page.mouse.move(corner["x"] + 3, corner["y"] + 12)
+    page.evaluate("() => addEventListener('contextmenu', event => { window.menuKept = event.defaultPrevented; })")
     page.mouse.up(button="right")
+    assert page.evaluate("window.menuKept") in (True, None)
+    back.dispatch_event("contextmenu")
+    assert page.evaluate("window.menuKept") is True
     expect(low).not_to_have_value(before)
     assert list(tiles(page)) == ["Axial"]
     assert page.evaluate("() => window.nativeAcceptanceViewer.uiData.isDragging") is False
     at = crosshair(page)
     page.mouse.move(corner["x"] - 60, corner["y"] + 80)
     assert crosshair(page) == at
-    page.locator("#manual-scan").get_by_role("button", name="Auto").click()
+
+    # A double-click counts once, although the first click moves the panes under the pointer.
+    ranges = "() => [window.nativeAcceptanceViewer.volumes[0].cal_min, window.nativeAcceptanceViewer.volumes[0].cal_max]"
+    window = page.evaluate(ranges)
+    box = back.bounding_box()
+    page.mouse.dblclick(box["x"] + 12, box["y"] + 12)
+    assert tiles(page) == quad and crosshair(page) == at
+    box = button(page, NAMES["Axial"]).bounding_box()
+    page.mouse.dblclick(box["x"] + 12, box["y"] + 12)
+    assert list(tiles(page)) == ["Axial"] and crosshair(page) == at and page.evaluate(ranges) == window
+    # The next click is a new one.
+    page.mouse.click(*point(page, "Axial"))
+    page.wait_for_timeout(600)
 
     # The slice still fills the viewer after the window, the sidebar or the layers change.
     resize(page, 900, 700)
@@ -143,6 +159,19 @@ def buttons(page, files):
     resize(page, 1200, 900)
     # Multi brings all of them back too.
     page.get_by_role("button", name="Multi", exact=True).click()
+    assert tiles(page) == quad
+
+    # In a narrow window the sidebar lies over the image, and over the buttons.
+    resize(page, 540, 760)
+    covered = page.evaluate("""() => {
+      const sidebar = document.getElementById("results-sidebar").getBoundingClientRect();
+      return Array.from(document.querySelectorAll(".pane-button:not([hidden])"), button => {
+        const box = button.getBoundingClientRect(), x = box.left + 12, y = box.top + 12;
+        return x < sidebar.right && Boolean(document.elementFromPoint(x, y)?.closest(".pane-button"));
+      });
+    }""")
+    assert covered and not any(covered), covered
+    resize(page, 1200, 900)
     assert tiles(page) == quad
 
     # The 3D view on its own is the 3D mode.
@@ -209,6 +238,12 @@ def keys(page, files):
     expect(page.locator("#shortcut-list")).to_be_visible()
     page.keyboard.press("Escape")
     expect(page.locator("#shortcut-list")).to_be_hidden()
+    assert list(tiles(page)) == ["Sagittal"]
+    # The File menu too, wherever the keyboard is in it.
+    page.locator("#viewer-file summary").click()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Escape")
+    expect(page.locator("#viewer-file")).not_to_have_attribute("open", "")
     assert list(tiles(page)) == ["Sagittal"]
     field = page.locator("#world-r")
     field.press("f")

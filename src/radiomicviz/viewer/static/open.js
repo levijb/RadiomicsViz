@@ -11,6 +11,8 @@
   });
   menu.addEventListener("keydown", event => {
     if (event.key === "Escape" && menu.open) {
+      // The key has done its work. It is not also the one that shows all views again (shortcuts.js).
+      event.preventDefault();
       menu.open = false;
       summary.focus();
     }

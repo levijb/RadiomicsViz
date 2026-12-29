@@ -21,6 +21,7 @@ function paneAt(viewer, clientX, clientY) {
 function createPaneButtons(viewer) {
   // A button in the corner of each pane, which makes that pane fill the viewer. Alone, the pane keeps its button,
   // which then brings all of them back.
+  const host = viewer.canvas.parentElement;
   const names = new Map([[viewer.sliceTypeCoronal, "coronal slice"], [viewer.sliceTypeSagittal, "sagittal slice"],
     [viewer.sliceTypeAxial, "axial slice"], [viewer.sliceTypeRender, "3D view"]]);
   const icons = {
@@ -39,11 +40,22 @@ function createPaneButtons(viewer) {
       event.preventDefault();
       viewer.canvas.dispatchEvent(new WheelEvent("wheel", event));
     }, {passive: false});
-    viewer.canvas.parentElement.append(button);
+    // As over the image, the right mouse button opens no menu.
+    button.addEventListener("contextmenu", event => event.preventDefault());
+    host.append(button);
     return [type, button];
   }));
+  // A press moves the panes, so the second click of a double-click would land on something else.
+  let pressed = false;
+  for (const type of ["mousedown", "mouseup", "click", "dblclick"]) {
+    host.addEventListener(type, event => {
+      if (event.detail > 1 && pressed) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      } else if (type === "click") pressed = Boolean(event.target.closest(".pane-button"));
+    }, true);
+  }
   // A drag that crosses a button, or ends on one, is the image's from start to end.
-  const host = viewer.canvas.parentElement;
   const drag = held => host.classList.toggle("is-dragged", held);
   viewer.canvas.addEventListener("pointerdown", () => drag(true));
   window.addEventListener("pointerup", () => drag(false), true);
