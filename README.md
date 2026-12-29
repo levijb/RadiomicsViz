@@ -104,8 +104,10 @@ The [viewer reference](REFERENCE.md) explains every option.
   [fill the viewer](REFERENCE.md#moving-around).
 - **Radiological view.** Show the patient's left on the right, as radiologists
   [read scans](REFERENCE.md#moving-around).
-- **Drag and drop.** [Drop files](REFERENCE.md#drop-files) on the window to open them as the background, masks, maps or a second scan.
-- **Slice sheet.** See up to 60 slices of a scan on [one page](REFERENCE.md#slice-sheet), each with its place in mm.
+- **Drag and drop.** [Drop files](REFERENCE.md#drop-files) on the window to open them
+  as the background, masks, maps or a second scan.
+- **Slice sheet.** See up to 60 slices of a scan on
+  [one page](REFERENCE.md#slice-sheet), each with its place in mm.
 - **3D cut.** Take a part of the 3D view away along any axis, to
   [see inside](REFERENCE.md#cut-the-3d-view). The cut can follow the crosshair.
 - **Mask outlines.** Draw a mask as a [line](REFERENCE.md#masks-and-labels), so that the scan shows through.
