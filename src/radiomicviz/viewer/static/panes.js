@@ -5,6 +5,74 @@ function paneBounds(tile) {
   return [Math.min(x, x + w), y, Math.abs(w), h];
 }
 
+function paneAt(viewer, clientX, clientY) {
+  // The pane that lies at a place of the window, and that place in the canvas's own pixels.
+  const canvas = viewer.canvas, bounds = canvas.getBoundingClientRect();
+  if (!viewer.volumes.length || !bounds.width || !bounds.height) return null;
+  const pos = [(clientX - bounds.left) * canvas.width / bounds.width,
+    (clientY - bounds.top) * canvas.height / bounds.height];
+  const tile = viewer.screenSlices.find(tile => {
+    const [x, y, w, h] = paneBounds(tile);
+    return pos[0] >= x && pos[0] < x + w && pos[1] >= y && pos[1] < y + h;
+  });
+  return tile ? {tile, pos} : null;
+}
+
+function createPaneButtons(viewer) {
+  // A button in the corner of each pane, which makes that pane fill the viewer. Alone, the pane keeps its button,
+  // which then brings all of them back.
+  const names = new Map([[viewer.sliceTypeCoronal, "coronal slice"], [viewer.sliceTypeSagittal, "sagittal slice"],
+    [viewer.sliceTypeAxial, "axial slice"], [viewer.sliceTypeRender, "3D view"]]);
+  const icons = {
+    grow: "M8.5 1.5h4v4M12.5 1.5 8 6M5.5 12.5h-4v-4M1.5 12.5 6 8",
+    back: "M1.5 1.5h4.4v4.4H1.5zM8.1 1.5h4.4v4.4H8.1zM1.5 8.1h4.4v4.4H1.5zM8.1 8.1h4.4v4.4H8.1z",
+  };
+  const buttons = new Map(Array.from(names, ([type]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pane-button";
+    button.hidden = true;
+    button.innerHTML = '<svg viewBox="0 0 14 14" aria-hidden="true"><path/></svg>';
+    button.addEventListener("click", () => viewer.enlarge(viewer.isAlone() ? null : type));
+    // The wheel over the button is meant for the pane under it.
+    button.addEventListener("wheel", event => {
+      event.preventDefault();
+      viewer.canvas.dispatchEvent(new WheelEvent("wheel", event));
+    }, {passive: false});
+    viewer.canvas.parentElement.append(button);
+    return [type, button];
+  }));
+  // A drag that crosses a button, or ends on one, is the image's from start to end.
+  const host = viewer.canvas.parentElement;
+  const drag = held => host.classList.toggle("is-dragged", held);
+  viewer.canvas.addEventListener("pointerdown", () => drag(true));
+  window.addEventListener("pointerup", () => drag(false), true);
+  window.addEventListener("pointercancel", () => drag(false), true);
+  let placed = "";
+  return panes => {
+    // `panes` has the type of each pane on display and its place in shares of the canvas.
+    const alone = viewer.isAlone(), next = JSON.stringify([alone, panes]);
+    if (next === placed) return;
+    placed = next;
+    for (const [type, button] of buttons) {
+      const pane = panes.find(pane => pane.sliceType === type);
+      const focused = document.activeElement === button;
+      button.hidden = !pane;
+      if (!pane) {
+        if (focused) viewer.canvas.focus({preventScroll: true});
+        continue;
+      }
+      const [x, y, w] = pane.position;
+      button.style.left = "calc(" + (x + w) * 100 + "% - 28px)";
+      button.style.top = "calc(" + y * 100 + "% + 4px)";
+      button.querySelector("path").setAttribute("d", alone ? icons.back : icons.grow);
+      const label = alone ? "Show all views" : "Enlarge the " + names.get(type);
+      button.title = label + " (F)";
+      button.setAttribute("aria-label", label);
+    }
+  };
+}
+
 function stepCrosshair(viewer, axis, count) {
   // Move the crosshair `count` voxels of the first layer along an axis of the image (0, 1 or 2: towards right,
   // anterior or superior). It ends in the middle of a voxel, and no further than the last one.
@@ -34,8 +102,12 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
   viewer.paneCameras = localZoom;
   let imageSizes = new Map();
   let projections = new Map();
+  // The slice that fills the viewer on its own, if one does. The 3D view on its own is the page's 3D mode.
+  viewer.large ??= null;
+  viewer.isAlone = () => viewer.large !== null || viewer.opts.sliceType === render;
+  const placeButtons = createPaneButtons(viewer);
 
-  function arrangeBeside(other, width, height, gap, fields) {
+  function arrangeBeside(other, width, height, gap, fields, fill) {
     // Next to another viewer the canvas is narrow and tall: the axial slice gets most of it, the other two
     // slices share the row below, and there is no 3D pane. Each pane has the same scale in both viewers, so
     // that a structure is as large in one as in the other.
@@ -44,6 +116,10 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
       [Math.max(w, theirs[index][0]), Math.max(h, theirs[index][1])]);
     const top = 30 * canvas.width / Math.max(1, canvas.clientWidth);
     const tall = height - top - gap * 2, wide = width - gap * 2, half = (wide - gap) / 2;
+    if (viewer.large !== null) {
+      const room = [axialRoom, coronalRoom, sagittalRoom][viewer.large];
+      return fill(top, tall + gap, room);
+    }
     const upper = tall * 0.64, lower = tall - upper - gap;
     const axialScale = Math.min(wide / axialRoom[0], upper / axialRoom[1]);
     const lowerScale = Math.min(half / Math.max(coronalRoom[0], sagittalRoom[0]),
@@ -65,8 +141,20 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     if (!width || !height) return;
     const gap = 8 * canvas.width / Math.max(1, canvas.clientWidth);
     const fields = slices.map(type => viewer.screenFieldOfViewExtendedMM(type).fovMM);
+    const fill = (top, tall, room) => {
+      // One slice on its own, at a scale that shows `room` mm each way. The button that folds the sidebar lies
+      // over the left edge at half height, where the slice has a direction letter.
+      const left = gap * 2.5, wide = width - left - gap, type = viewer.large;
+      const scale = Math.min(wide / room[0], tall / room[1]);
+      if (!(scale > 0)) return;
+      imageSizes.set(type, fields[slices.indexOf(type)].map(size => size * scale));
+      viewer.customLayout = [{sliceType: type, position: [left / width, top / height, wide / width, tall / height]}];
+    };
     const other = beside();
-    if (other?.volumes.length) return arrangeBeside(other, width, height, gap, fields);
+    if (other?.volumes.length) return arrangeBeside(other, width, height, gap, fields, fill);
+    if (viewer.large !== null) {
+      return fill(gap, height - gap * 2, fields[slices.indexOf(viewer.large)]);
+    }
     const widest = Math.max(...fields.map(([w]) => w));
     const tallest = Math.max(...fields.map(([, h]) => h));
     let best;
@@ -241,6 +329,9 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     arrangePanes();
     const result = drawScene(...args);
     drawAnnotations();
+    // A saved picture is drawn at another size for a moment, and has no buttons.
+    if (!viewer.annotations) placeButtons(viewer.volumes.length ? viewer.customLayout
+      || (viewer.opts.sliceType === render ? [{sliceType: render, position: [0, 0, 1, 1]}] : []) : []);
     return result;
   };
   enabled.addEventListener("change", () => {
@@ -253,15 +344,8 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     // Ctrl it zooms that slice, and so does a pinch on a touchpad, which a browser reports as the wheel with
     // Ctrl. Over the 3D view, all of them are NiiVue's, which zooms it.
     if (!viewer.volumes.length || viewer.opts.sliceType !== viewer.sliceTypeMultiplanar) return;
-    const bounds = canvas.getBoundingClientRect();
-    const pos = [(event.clientX - bounds.left) * canvas.width / bounds.width,
-      (event.clientY - bounds.top) * canvas.height / bounds.height];
-    const tile = viewer.screenSlices.find(tile => {
-      if (tile.axCorSag > sagittal) return false;
-      const [x, y, w, h] = paneBounds(tile);
-      return pos[0] >= x && pos[0] < x + w && pos[1] >= y && pos[1] < y + h;
-    });
-    if (!tile || !(event.shiftKey || event.ctrlKey)) return;
+    const {tile, pos} = paneAt(viewer, event.clientX, event.clientY) || {};
+    if (!tile || tile.axCorSag > sagittal || !(event.shiftKey || event.ctrlKey)) return;
     // A browser may report the wheel with Shift as a sideways one.
     const delta = event.deltaY || event.deltaX;
     if (!delta) return;

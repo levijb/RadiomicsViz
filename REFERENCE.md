@@ -217,6 +217,11 @@ also sets the shared zoom to 1×. Over the 3D view, the wheel and a pinch zoom
 that view. The words **Zoom (Ctrl + scroll)** in the sidebar say the same when
 you point at them.
 
+The small button in the corner of each pane makes that pane fill the viewer, and
+the same button then brings all of them back. **F** does the same for the pane
+under the pointer, and **Esc** brings them back too. The 3D view on its own is the
+**3D** view mode. With two scans side by side, both viewers show the same pane.
+
 Drag a box on a slice with the right mouse button to set the background's
 contrast from the values inside the box. The contrast stays when you change the
 frame, and a double-click restores it. Drag with the middle button to move the
@@ -237,6 +242,8 @@ at the right of the header, to see them on the page.
 | Ctrl + wheel, or a pinch | Zooms the slice under the pointer |
 | , . | Previous or next frame of a 4D image |
 | 1 2 | Multi view or 3D view |
+| F | Enlarges the pane under the pointer, or shows all of them again |
+| Esc | Shows all panes again |
 | H | Hides the overlays for as long as you hold it |
 | C | Crosshairs on or off |
 | + − | Zoom in or out |

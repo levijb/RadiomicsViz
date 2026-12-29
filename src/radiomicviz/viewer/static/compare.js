@@ -44,7 +44,7 @@ function createCompareView({viewer, options, onValue, onTone}) {
 
   const center = of => Array.from(of.volumes[0].convertFrac2MM([0.5, 0.5, 0.5], true)).slice(0, 3);
   const view = of => JSON.stringify([Array.from(of.scene.pan2Dxyzmm), [...of.paneCameras], of.opts.sliceType,
-    of.scene.renderAzimuth, of.scene.renderElevation, of.scene.volScaleMultiplier]);
+    of.large, of.scene.renderAzimuth, of.scene.renderElevation, of.scene.volScaleMultiplier]);
 
   function give(from, to) {
     // Each viewer centers its panes on its own image. The other one's camera is moved by the distance
@@ -55,6 +55,7 @@ function createCompareView({viewer, options, onValue, onTone}) {
     to.paneCameras.clear();
     for (const [pane, camera] of from.paneCameras) to.paneCameras.set(pane, move(camera));
     to.opts.sliceType = from.opts.sliceType;
+    to.large = from.large;
     to.scene.renderAzimuth = from.scene.renderAzimuth;
     to.scene.renderElevation = from.scene.renderElevation;
     to.scene.volScaleMultiplier = from.scene.volScaleMultiplier;
@@ -128,6 +129,8 @@ function createCompareView({viewer, options, onValue, onTone}) {
   async function prepare() {
     // NiiVue needs a canvas with a size, so the second viewer is made when it is first shown.
     const created = createNiivue(options);
+    // The view mode is the page's, whichever viewer's button asks for it.
+    created.enlarge = viewer.enlarge;
     await created.attachToCanvas(get("gl-compare"));
     bindWorkspacePanes(created, get("results-crosshairs"),
       {overlay: "slice-crosshairs-compare", beside: () => (shown ? viewer : null)});

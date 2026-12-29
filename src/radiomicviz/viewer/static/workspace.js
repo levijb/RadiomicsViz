@@ -407,11 +407,15 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
   const clearLocalZoom = bindWorkspacePanes(viewer, get("results-crosshairs"), {beside});
   let center = [0, 0, 0];
 
-  function setViewMode(is3D) {
+  function enlarge(type) {
+    // One view on its own, or all of them for null. The 3D view on its own is the 3D mode.
+    const is3D = type === viewer.sliceTypeRender;
     multi.setAttribute("aria-pressed", String(!is3D));
     render3d.setAttribute("aria-pressed", String(is3D));
+    viewer.large = is3D ? null : type;
     viewer.setSliceType(is3D ? viewer.sliceTypeRender : viewer.sliceTypeMultiplanar);
   }
+  viewer.enlarge = enlarge;
 
   function applyZoom() {
     clearLocalZoom();
@@ -424,8 +428,8 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
     onZoom?.(scale);
   }
 
-  multi.addEventListener("click", () => setViewMode(false));
-  render3d.addEventListener("click", () => setViewMode(true));
+  multi.addEventListener("click", () => enlarge(null));
+  render3d.addEventListener("click", () => enlarge(viewer.sliceTypeRender));
   get("results-zoom-reset").addEventListener("click", () => {
     zoom.value = "1";
     // Dragging with the middle button moves the slices, and nothing else brings them back.
@@ -435,7 +439,7 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
   zoom.addEventListener("input", applyZoom);
   get("results-zoom-out").addEventListener("click", () => { zoom.stepDown(2); applyZoom(); });
   get("results-zoom-in").addEventListener("click", () => { zoom.stepUp(2); applyZoom(); });
-  setViewMode(false);
+  enlarge(null);
   if (initialZoom !== 1) {
     zoom.value = initialZoom;
     applyZoom();

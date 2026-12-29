@@ -39,6 +39,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   color bar.
 - Added outlines for masks and segmentations. The slices show lines along the
   edges of the voxels and nothing inside, and the 3D view stays filled.
+- Added one large view. A button in the corner of each pane, or F with the
+  pointer on it, makes that pane fill the viewer. The same button, F or Escape
+  brings all of them back.
 - Added two scans side by side. "Compare with" shows a second scan in a viewer
   of its own, linked to the first by position, zoom and view mode, with its own
   contrast. Places are matched by RAS coordinates, without registration. A

@@ -100,6 +100,8 @@ The [viewer reference](REFERENCE.md) explains every option.
   threshold, and read its values off the [color bar](REFERENCE.md#contrast-threshold-and-color-bar).
 - **Two scans side by side.** [Compare](REFERENCE.md#two-scans-side-by-side) a second scan at the same place
   and zoom. Places are matched by the files' own coordinates.
+- **One large view.** Press the button in a pane's corner, or **F**, to let that pane
+  [fill the viewer](REFERENCE.md#moving-around).
 - **Mask outlines.** Draw a mask as a [line](REFERENCE.md#masks-and-labels), so that the scan shows through.
 - **Pictures.** [Save](REFERENCE.md#save-a-picture) the views as a PNG at up to four times their size.
 - **Keys.** The arrows step through slices, **H** hides the overlays while you hold it, and **?** lists

@@ -15,27 +15,34 @@ function createShortcuts({viewer, compare}) {
   document.addEventListener("pointerdown", event => { pointer = [event.clientX, event.clientY]; }, {passive: true});
   document.documentElement.addEventListener("pointerleave", () => { pointer = null; });
 
+  const views = () => [viewer, compare.viewer].filter(of => of?.volumes.length);
+
   function activePane() {
-    // The slice under the pointer, in either viewer. Otherwise the one that a key used last, or the axial one.
-    const views = [viewer, compare.viewer].filter(of => of?.volumes.length);
-    for (const of of pointer ? views : []) {
-      const canvas = of.canvas, bounds = canvas.getBoundingClientRect();
-      if (!bounds.width || !bounds.height) continue;
-      const x = (pointer[0] - bounds.left) * canvas.width / bounds.width;
-      const y = (pointer[1] - bounds.top) * canvas.height / bounds.height;
-      const tile = of.screenSlices.find(tile => {
-        if (tile.axCorSag > of.sliceTypeSagittal) return false;
-        const [left, top, width, height] = paneBounds(tile);
-        return x >= left && x < left + width && y >= top && y < top + height;
-      });
-      if (tile) return (pane = {of, type: tile.axCorSag});
+    // The slice under the pointer, in either viewer. Otherwise the one that a key used last, or the axial one if
+    // it is on display.
+    for (const of of pointer ? views() : []) {
+      const {tile} = paneAt(of, ...pointer) || {};
+      if (tile && tile.axCorSag <= of.sliceTypeSagittal) return (pane = {of, type: tile.axCorSag});
     }
-    const shown = type => views.includes(pane?.of) && pane.of.screenSlices.some(tile => tile.axCorSag === type);
-    if (!pane || !shown(pane.type)) {
-      pane = views.length && views[0].screenSlices.some(tile => tile.axCorSag === viewer.sliceTypeAxial)
-        ? {of: views[0], type: viewer.sliceTypeAxial} : null;
+    const shown = ({of, type}) => views().includes(of) && of.screenSlices.some(tile => tile.axCorSag === type);
+    if (!pane || !shown(pane)) {
+      const {sliceTypeAxial, sliceTypeCoronal, sliceTypeSagittal} = viewer;
+      pane = [sliceTypeAxial, sliceTypeCoronal, sliceTypeSagittal].map(type => ({of: viewer, type})).find(shown) || null;
     }
     return pane;
+  }
+
+  function enlarge() {
+    // The pane under the pointer on its own, or all of them again.
+    if (!viewer.volumes.length) return false;
+    // A slice can be narrower than its pane, which is under the pointer all the same.
+    const slot = (pointer ? views() : []).flatMap(of => {
+      const {left, top, width, height} = of.canvas.getBoundingClientRect();
+      const x = (pointer[0] - left) / width, y = (pointer[1] - top) / height;
+      return (of.customLayout || []).filter(({position: [l, t, w, h]}) => x >= l && x < l + w && y >= t && y < t + h);
+    })[0];
+    viewer.enlarge(viewer.isAlone() ? null : slot?.sliceType ?? activePane()?.type ?? null);
+    return true;
   }
 
   function move(along, direction) {
@@ -127,6 +134,12 @@ function createShortcuts({viewer, compare}) {
     ".": () => frame(1),
     "1": () => press("results-multi"),
     "2": () => press("results-3d"),
+    f: enlarge,
+    Escape: () => {
+      // Closes an open popup first, which the browser does.
+      if (document.querySelector(":popover-open") || !viewer.isAlone()) return false;
+      return enlarge();
+    },
     c: () => press("results-crosshairs"),
     "+": () => press("results-zoom-in"),
     "=": () => press("results-zoom-in"),
@@ -160,7 +173,7 @@ function createShortcuts({viewer, compare}) {
       return hide(true);
     }
     // A key that is held down goes on stepping and zooming, but switches nothing back and forth.
-    if (event.repeat && ["1", "2", "c", "r", "?"].includes(key)) return event.preventDefault();
+    if (event.repeat && ["1", "2", "f", "c", "r", "?"].includes(key)) return event.preventDefault();
     if (keys[key]?.()) event.preventDefault();
   });
   document.addEventListener("keyup", event => {

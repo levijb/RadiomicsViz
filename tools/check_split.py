@@ -166,7 +166,7 @@ def check_installed_wheel(check):
                     ("pane_navigation", exe, python), ("stray_input", exe, python),
                     ("missing_script", exe), ("display_controls", exe, python), ("compare_view", exe, python),
                     ("mask_outlines", exe, python), ("save_picture", exe, python), ("command_line", exe, python),
-                    ("shortcuts", exe, python),
+                    ("shortcuts", exe, python), ("large_view", exe, python),
                 )], cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)
