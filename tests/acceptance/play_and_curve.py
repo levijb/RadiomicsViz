@@ -47,6 +47,16 @@ def make_files(root):
                + noise.integers(0, 50, (*SHAPE, FRAMES))).astype(np.int16)
     scaled = noise.random((*SHAPE, FRAMES)).astype(np.float32)
     scaled[..., 3] = np.nan
+    # Two frames and a bit, of a declared 2 ** 40.
+    header = nib.Nifti2Header()
+    header.set_data_dtype(np.int16)
+    header.set_data_shape((*SHAPE, 2**40))
+    header.set_zooms((1.5, 2, 3, 1))
+    header.set_sform(AFFINE, 1)
+    header.set_xyzt_units("mm")
+    header.set_data_offset(544)
+    endless = root / "Endless.nii"
+    endless.write_bytes(header.binaryblock + bytes(4) + dynamic[..., :2].tobytes(order="F") + bytes(10))
     small = AFFINE.copy()
     small[:3, 3] += AFFINE[:3, :3] @ (5, 5, 3)
     return {
@@ -56,6 +66,7 @@ def make_files(root):
         "still": write(root / "Still.nii", dynamic[..., 0]),
         "single": write(root / "Single.nii", dynamic[..., :1]),
         "damaged": root / "Damaged.nii",
+        "endless": endless,
     }
 
 
@@ -282,6 +293,34 @@ def curve(page, files):
     page.get_by_role("button", name="Remove map").click()
     expect(curves).to_have_count(1)
 
+    # A drive that fails once is asked again after a while, not with every frame.
+    refused = []
+    page.route("**/curve?*", lambda route: (refused.append(1),
+                                            route.fulfill(status=422, json={"message": "Unreadable file."})))
+    page.locator("#world-s").fill("2")
+    page.locator("#world-go").click()
+    expect(page.locator(".frame-curve p")).to_have_text("Unreadable file.")
+    for frame in range(4):
+        slider.fill(str(frame))
+        expect(page.locator(SHOWN)).to_contain_text(f"{frame + 1} / 8")
+    assert len(refused) == 1
+    page.unroute("**/curve?*")
+    page.wait_for_timeout(5000)
+    slider.fill("6")
+    expect(reading).not_to_be_empty()
+    assert value_under(page) == reading.inner_text()
+    # A finger leaves the curve before the click arrives.
+    box = plot.bounding_box()
+    plot.dispatch_event("pointerleave")
+    plot.dispatch_event("click", {"clientX": box["x"] + box["width"] - 6, "clientY": box["y"] + 20})
+    expect(page.locator(SHOWN)).to_contain_text("8 / 8")
+
+    # A header can declare more frames than any file has.
+    pick(page, "Open background image…")
+    ready(page, "Endless.nii")
+    expect(page.locator(".frame-curve p")).to_have_text(f"Only the first 2 of {2**40} frames could be read.")
+    expect(page.locator(SHOWN)).to_have_text(f"1 / {2**40}")
+
     # A sequence that ends too early is drawn as far as it goes.
     whole = files["scaled"].read_bytes()
     files["damaged"].write_bytes(whole[:352 + 5 * int(np.prod(SHAPE)) * 2])
@@ -370,7 +409,7 @@ def main(exe, python, *selected):
                   frame_map={"source": "t1", "overlay_frame_by_source_frame": [6, None, 0, 1, 2, 4, 5, 3]}),
         ])
         plans = {play: {"image": ["dynamic", "scaled", "single", "still"], "segmentation": ["mask"]},
-                 curve: {"image": ["dynamic", "scaled", "damaged"], "map": ["map"]}}
+                 curve: {"image": ["dynamic", "scaled", "endless", "damaged"], "map": ["map"]}}
         # Whole while it is being added.
         files["damaged"].write_bytes(files["scaled"].read_bytes())
         browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])

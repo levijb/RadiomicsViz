@@ -668,7 +668,7 @@ def test_a_curve_holds_the_stored_values_of_one_voxel(tmp_path, monkeypatch, nam
     assert curve(path, (2, 3, 1)) == [values[2, 3, 1, 0], None, None, None, *values[2, 3, 1, 4:]]
 
 
-def test_a_curve_reads_a_compressed_slice_once(tmp_path, read):
+def test_a_curve_reads_a_compressed_slice_once(tmp_path, monkeypatch, read):
     path, data, store = tmp_path / "series.nii.gz", growing([1, 2, 3], (6, 5, 4)), FrameStore(64)
     write_series(path, data)
     grid = spatial_grid(path)
@@ -676,10 +676,26 @@ def test_a_curve_reads_a_compressed_slice_once(tmp_path, read):
         read.clear()
         assert store.curve(path, grid.series, voxel, validate=lambda: None) == data[voxel].tolist()
         assert bool(read) == bool(passes)
+    # Two files that are shown at once keep a slice each, as far as there is room.
+    other = tmp_path / "map.nii.gz"
+    write_series(other, data * 2)
+    pair = [(file, spatial_grid(file).series, values) for file, values in ((path, data), (other, data * 2))]
+    for room, again in ((_frames.KEPT_SLICES, 0), (6 * 5 * 4 * 3, 2)):
+        monkeypatch.setattr(_frames, "KEPT_SLICES", room)
+        store = FrameStore(64)
+        for voxel in ((1, 1, 1), (2, 1, 1)):
+            passes = 0
+            for file, series, values in pair:
+                read.clear()
+                assert store.curve(file, series, voxel, validate=lambda: None) == values[voxel].tolist()
+                passes += bool(read)
+        assert passes == again
+    # A refresh forgets them, also one that comes while a file is being read.
     store.invalidate(1)
-    read.clear()
-    store.curve(path, grid.series, (1, 1, 1), validate=lambda: None)
-    assert read
+    for generation, passes in ((0, 1), (0, 1), (1, 1), (1, 0)):
+        read.clear()
+        store.curve(path, grid.series, (1, 1, 1), validate=lambda: None, generation=generation)
+        assert bool(read) == bool(passes)
     # Another file in its place is read again.
     write_series(path, data + 1)
     os.utime(path, ns=(1, 1))

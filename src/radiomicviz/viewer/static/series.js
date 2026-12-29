@@ -64,6 +64,8 @@ function createFrameCurves(nv, nav) {
   const slider = get("frame-index"), section = get("frame-curves"), list = get("frame-curve-list");
   // Long enough to read nothing while the crosshair is being dragged.
   const RESTS_MS = 120;
+  // A drive that failed may answer again. Until then, a sequence that plays does not ask for every frame.
+  const RETRY_MS = 5000;
   const HEIGHT = 92, TOP = 7, BOTTOM = 16, RIGHT = 6;
   const plots = new Map();
   let driver, shown = 0;
@@ -98,6 +100,7 @@ function createFrameCurves(nv, nav) {
     heading.append(name, reading);
     node.append(heading, svg, note);
     let item, key = "", values = null, timer, cancel = new AbortController(), hover = null, left = 0, width = 0;
+    let retryAt = Infinity;
 
     // The value for a frame of the slider. A declared order can leave it without one.
     const at = frame => {
@@ -130,10 +133,12 @@ function createFrameCurves(nv, nav) {
 
     let scale = null;
     function draw() {
-      width = svg.clientWidth;
-      const own = Array.from({length: count()}, (_, frame) => at(frame)), known = own.filter(value => value !== null);
       svg.toggleAttribute("hidden", !values);
+      width = svg.clientWidth;
       if (!values || !width) return mark();
+      // A damaged header can declare any number of frames, but no more than these have values.
+      const length = Math.min(count(), item.mapping ? item.mapping.length : values.length);
+      const own = Array.from({length}, (_, frame) => at(frame)), known = own.filter(value => value !== null);
       const lowest = known.reduce((a, b) => Math.min(a, b), Infinity), highest = known.reduce((a, b) => Math.max(a, b), -Infinity);
       const flat = !(highest > lowest);
       high.textContent = known.length && !flat ? short(highest) : "";
@@ -184,6 +189,7 @@ function createFrameCurves(nv, nav) {
           : answer.values.length < item.frames ? "Only the first " + answer.values.length + " of " + item.frames + " frames could be read." : "");
       } catch (error) {
         if (!current() || error.name === "AbortError") return;
+        retryAt = performance.now() + RETRY_MS;
         show(null, error.message);
       }
     }
@@ -193,21 +199,26 @@ function createFrameCurves(nv, nav) {
       cancel.abort();
       clearTimeout(timer);
       key = "";
+      retryAt = Infinity;
     }
 
+    const under = event => {
+      const share = (event.clientX - svg.getBoundingClientRect().left - left) / (width - left - RIGHT);
+      return Math.min(count() - 1, Math.max(0, Math.round(share * (count() - 1))));
+    };
     svg.addEventListener("pointermove", event => {
       if (!values) return;
-      const share = (event.clientX - svg.getBoundingClientRect().left - left) / (width - left - RIGHT);
-      hover = Math.min(count() - 1, Math.max(0, Math.round(share * (count() - 1))));
+      hover = under(event);
       mark();
     });
     svg.addEventListener("pointerleave", () => {
       hover = null;
       mark();
     });
-    svg.addEventListener("click", () => {
-      if (hover === null || slider.disabled) return;
-      slider.value = String(hover);
+    svg.addEventListener("click", event => {
+      // A finger has already left by now.
+      if (!values || slider.disabled) return;
+      slider.value = String(under(event));
       slider.dispatchEvent(new Event("input", {bubbles: true}));
     });
     new ResizeObserver(() => { if (svg.clientWidth !== width) draw(); }).observe(node);
@@ -228,7 +239,7 @@ function createFrameCurves(nv, nav) {
         const inside = voxelInLayer(volume, voxel), m = volume.matRAS;
         const world = [0, 4, 8].map(row => m[row] * voxel[0] + m[row + 1] * voxel[1] + m[row + 2] * voxel[2] + m[row + 3]);
         const place = inside ? world.join(",") : "outside";
-        if (place === key) return;
+        if (place === key && performance.now() < retryAt) return;
         forget();
         key = place;
         if (!inside) return show(null, "The crosshair is outside this image.");
@@ -247,11 +258,13 @@ function createFrameCurves(nv, nav) {
     sessionStorage.setItem(openKey, section.open ? "open" : "closed");
     if (section.open) return locate();
     // Nothing is read for a curve that nobody sees.
-    for (const plot of plots.values()) plot.forget();
+    forget();
   });
-  document.addEventListener("viewer-study-stale", () => { for (const plot of plots.values()) plot.forget(); });
+  // Every curve is read again, at the next place that is on display.
+  const forget = () => { for (const plot of plots.values()) plot.forget(); };
+  document.addEventListener("viewer-study-stale", forget);
   return {
-    locate,
+    locate, forget,
     changed(state, frame) {
       if (state !== "shown") return;
       shown = frame;

@@ -447,6 +447,7 @@
         nav.pending();
         displayVolumes(revalidation, [], new Map());
         compare.hide();
+        curves.forget();
         lastView = null;
         setViewerLoading(true);
         const prior = regions.value;

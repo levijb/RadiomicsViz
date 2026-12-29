@@ -45,10 +45,10 @@ RETRY_SOON_SECONDS = 2
 # Some programs record this for data of any type, so NiiVue uses it only for 8-bit data.
 IGNORED_RANGE = (0, 255)
 MAX_BROWSER_FRAME_COUNT = 2**53 - 1
-# For the values of one voxel in all frames: the frames that are read, and how large the slices of a compressed file can
-# be that are kept, so that the next voxel of the same slice does not need another pass through the file.
+# For the values of one voxel in all frames: the frames that are read, and how many bytes of compressed files' slices are
+# kept, one slice for each file, so that the next voxel of that slice does not need another pass through the file.
 CURVE_FRAMES = 20_000
-KEPT_SLICES = 64 * MIB
+KEPT_SLICES = 128 * MIB
 
 
 class _Inflate:
@@ -463,8 +463,8 @@ class FrameStore:
         self._cache_lock = threading.Lock()
         self._generation = 0
         self._curve_lock = threading.Lock()
-        # The slice of a compressed file that was read last, in every frame.
-        self._slices = None, None
+        # For each compressed file, the slice that was read last, in every frame.
+        self._slices = OrderedDict()
 
     def invalidate(self, generation):
         # Clearing retained packets must not release the slot of a WSGI body still using one.
@@ -472,7 +472,7 @@ class FrameStore:
             self._generation = generation
             self._cache.clear()
             self._bytes = 0
-        self._slices = None, None
+            self._slices.clear()
 
     def _trim(self, target):
         while self._cache and self._bytes > target:
@@ -606,7 +606,7 @@ class FrameStore:
             self._slot.release()
             raise
 
-    def curve(self, path, series, voxel, *, validate, client=None):
+    def curve(self, path, series, voxel, *, validate, generation=None, client=None):
         """The stored values of one voxel, one for each frame, with the scaling that the file records.
 
         A value that is not a finite number is None. The list is shorter than the sequence if the file is damaged, or
@@ -619,7 +619,8 @@ class FrameStore:
         while not self._curve_lock.acquire(timeout=0.1):
             _require_client(client)
         try:
-            values = self._voxel_values(path, series, voxel, count, client)
+            values = self._voxel_values(path, series, voxel, count, client,
+                                        self._generation if generation is None else generation)
         finally:
             self._curve_lock.release()
         validate()
@@ -627,13 +628,16 @@ class FrameStore:
         values = values.astype(np.float64) * (1.0 if slope is None else slope) + (intercept or 0.0)
         return [value if math.isfinite(value) else None for value in values.tolist()]
 
-    def _voxel_values(self, path, series, voxel, count, client):
+    def _voxel_values(self, path, series, voxel, count, client, generation):
         dtype = series.header.get_data_dtype()
         columns, rows, _ = series.geometry.size
         place, first = voxel[0] + columns * voxel[1], columns * rows * voxel[2]
         key = signature(path), series.header.binaryblock, count, voxel[2]
-        if self._slices[0] == key:
-            return self._slices[1][:, place]
+        with self._cache_lock:
+            kept, values = self._slices.get(path, (None, None))
+            if kept == key and generation == self._generation:
+                self._slices.move_to_end(path)
+                return values[:, place]
         # An uncompressed file is read at the voxel alone.
         size = columns * rows if _is_gzip(path) and count * columns * rows * dtype.itemsize <= KEPT_SLICES else 1
         if size == 1:
@@ -658,8 +662,12 @@ class FrameStore:
                 raise VolumeError("unreadable", "the NIfTI frames cannot be read") from None
             # The frames before a damaged part can still be shown.
             return values[:done, place]
-        if size > 1:
-            self._slices = key, values
+        with self._cache_lock:
+            if size > 1 and generation == self._generation:
+                self._slices.pop(path, None)
+                self._slices[path] = key, values
+                while sum(values.nbytes for _, values in self._slices.values()) > KEPT_SLICES:
+                    self._slices.popitem(last=False)
         return values[:, place]
 
     @staticmethod
