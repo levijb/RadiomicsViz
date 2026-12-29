@@ -36,12 +36,9 @@ function createShortcuts({viewer, compare}) {
     // The pane under the pointer on its own, or all of them again.
     if (!viewer.volumes.length) return false;
     // A slice can be narrower than its pane, which is under the pointer all the same.
-    const slot = (pointer ? views() : []).flatMap(of => {
-      const {left, top, width, height} = of.canvas.getBoundingClientRect();
-      const x = (pointer[0] - left) / width, y = (pointer[1] - top) / height;
-      return (of.customLayout || []).filter(({position: [l, t, w, h]}) => x >= l && x < l + w && y >= t && y < t + h);
-    })[0];
-    viewer.enlarge(viewer.isAlone() ? null : slot?.sliceType ?? activePane()?.type ?? null);
+    const slot = (pointer ? views() : []).map(of => slotAt(of, ...pointer)).find(Boolean);
+    if (viewer.isAlone()) viewer.enlarge(null);
+    else viewer.enlarge(slot?.sliceType ?? activePane()?.type ?? null, slot?.place);
     return true;
   }
 
@@ -135,6 +132,7 @@ function createShortcuts({viewer, compare}) {
     p: () => press("frame-play"),
     "1": () => press("results-multi"),
     "2": () => press("results-3d"),
+    "3": () => press("results-sheet"),
     f: enlarge,
     Escape: () => {
       // Closes an open popup first, which the browser does.
@@ -176,7 +174,7 @@ function createShortcuts({viewer, compare}) {
       return hide(true);
     }
     // A key that is held down goes on stepping and zooming, but switches nothing back and forth.
-    if (event.repeat && ["1", "2", "f", "p", "c", "r", "?"].includes(key)) return event.preventDefault();
+    if (event.repeat && ["1", "2", "3", "f", "p", "c", "r", "?"].includes(key)) return event.preventDefault();
     if (keys[key]?.()) event.preventDefault();
   });
   document.addEventListener("keyup", event => {

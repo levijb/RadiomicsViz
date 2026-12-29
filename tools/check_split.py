@@ -31,7 +31,7 @@ OWNED = {
     "viewer/static/study.js", "viewer/static/manual.js", "viewer/static/colors.js", "viewer/static/panes.js",
     "viewer/manual.py", "viewer/templates/manual_controls.html", "viewer/templates/ras_controls.html",
     "viewer/static/display.js", "viewer/static/compare.js", "viewer/static/outlines.js",
-    "viewer/static/picture.js", "viewer/static/cut.js", "viewer/static/shortcuts.js",
+    "viewer/static/picture.js", "viewer/static/cut.js", "viewer/static/sheet.js", "viewer/static/shortcuts.js",
 }
 
 
@@ -170,6 +170,7 @@ def check_installed_wheel(check):
                     ("radiological_view", exe, python),
                     ("play_and_curve", exe, python),
                     ("cut_view", exe, python),
+                    ("slice_sheet", exe, python),
                 )], cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)

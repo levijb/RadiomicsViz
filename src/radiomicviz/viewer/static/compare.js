@@ -44,7 +44,7 @@ function createCompareView({viewer, options, onValue, onTone}) {
 
   const center = of => Array.from(of.volumes[0].convertFrac2MM([0.5, 0.5, 0.5], true)).slice(0, 3);
   const view = of => JSON.stringify([Array.from(of.scene.pan2Dxyzmm), [...of.paneCameras], of.opts.sliceType,
-    of.large, of.opts.isRadiologicalConvention, of.scene.renderAzimuth, of.scene.renderElevation,
+    of.large, of.sheet, of.opts.isRadiologicalConvention, of.scene.renderAzimuth, of.scene.renderElevation,
     of.scene.volScaleMultiplier, of.cut]);
 
   function give(from, to) {
@@ -57,7 +57,8 @@ function createCompareView({viewer, options, onValue, onTone}) {
     for (const [pane, camera] of from.paneCameras) to.paneCameras.set(pane, move(camera));
     to.opts.sliceType = from.opts.sliceType;
     to.large = from.large;
-    // A place in mm, so that both are cut in the same place.
+    // Places in mm, so that both show the same slices and are cut in the same place.
+    to.sheet = from.sheet;
     to.cut = from.cut;
     to.opts.isRadiologicalConvention = from.opts.isRadiologicalConvention;
     to.scene.renderAzimuth = from.scene.renderAzimuth;

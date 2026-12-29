@@ -18,6 +18,13 @@ function paneAt(viewer, clientX, clientY) {
   return tile ? {tile, pos} : null;
 }
 
+function slotAt(viewer, clientX, clientY) {
+  // The slot of the layout at a place of the window. A slice can be narrower than its slot.
+  const {left, top, width, height} = viewer.canvas.getBoundingClientRect();
+  const x = (clientX - left) / width, y = (clientY - top) / height;
+  return (viewer.customLayout || []).find(({position: [l, t, w, h]}) => x >= l && x < l + w && y >= t && y < t + h);
+}
+
 function createPaneButtons(viewer) {
   // A button in the corner of each pane, which makes that pane fill the viewer. Alone, the pane keeps its button,
   // which then brings all of them back.
@@ -113,11 +120,36 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
   // The cameras of the panes that were zoomed on their own, for a viewer beside this one to follow.
   viewer.paneCameras = localZoom;
   let imageSizes = new Map();
+  // Where each slice of the sheet lies, as a share of this viewer's image.
+  let shares = [];
   let projections = new Map();
   // The slice that fills the viewer on its own, if one does. The 3D view on its own is the page's 3D mode.
   viewer.large ??= null;
   viewer.isAlone = () => viewer.large !== null || viewer.opts.sliceType === render;
   const placeButtons = createPaneButtons(viewer);
+
+  const axisOf = type => (type === axial ? 2 : type === coronal ? 1 : 0);
+
+  function arrangeSheet(width, height, gap, top, field, room) {
+    // The slices of the sheet in rows, as large as they fit, at a scale that shows `room` mm each way.
+    const {type, places} = viewer.sheet;
+    // The button that folds the sidebar lies over the left edge.
+    const left = gap * 4.5;
+    let best;
+    for (let columns = 1; columns <= places.length; columns++) {
+      const rows = Math.ceil(places.length / columns);
+      const w = (width - left - gap * columns) / columns, h = (height - top - gap * rows) / rows;
+      const scale = Math.min(w / room[0], h / room[1]);
+      if (!best || scale > best.scale) best = {columns, w, h, scale};
+    }
+    if (!(best.scale > 0)) return;
+    shares = places.map(place => viewer.mm2frac(place, 0, true)[axisOf(type)]);
+    imageSizes.set(type, field.map(size => size * best.scale));
+    // NiiVue hands `sliceMM` to draw2D(), which takes it for the slice's number.
+    viewer.customLayout = places.map((place, index) => ({sliceType: type, sliceMM: index, place, position: [
+      (left + (index % best.columns) * (best.w + gap)) / width,
+      (top + Math.floor(index / best.columns) * (best.h + gap)) / height, best.w / width, best.h / height]}));
+  }
 
   function arrangeBeside(other, width, height, gap, fields, fill) {
     // Next to another viewer the canvas is narrow and tall: the axial slice gets most of it, the other two
@@ -127,6 +159,11 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     const [coronalRoom, sagittalRoom, axialRoom] = fields.map(([w, h], index) =>
       [Math.max(w, theirs[index][0]), Math.max(h, theirs[index][1])]);
     const top = 30 * canvas.width / Math.max(1, canvas.clientWidth);
+    if (viewer.sheet) {
+      const {type} = viewer.sheet;
+      return arrangeSheet(width, height, gap / 2, top, fields[slices.indexOf(type)],
+        [axialRoom, coronalRoom, sagittalRoom][type]);
+    }
     const tall = height - top - gap * 2, wide = width - gap * 2, half = (wide - gap) / 2;
     if (viewer.large !== null) {
       const room = [axialRoom, coronalRoom, sagittalRoom][viewer.large];
@@ -164,6 +201,10 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     };
     const other = beside();
     if (other?.volumes.length) return arrangeBeside(other, width, height, gap, fields, fill);
+    if (viewer.sheet) {
+      const field = fields[slices.indexOf(viewer.sheet.type)];
+      return arrangeSheet(width, height, gap / 2, gap / 2, field, field);
+    }
     if (viewer.large !== null) {
       return fill(gap, height - gap * 2, fields[slices.indexOf(viewer.large)]);
     }
@@ -222,12 +263,22 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     if (!imageSizes.has(type)) return draw2D(rect, type, slice, size);
     // Niivue uses the same pan and scale for the raster and the screen-to-world tile.
     // Apply the per-pane camera only while constructing this tile.
-    const camera = viewer.scene.pan2Dxyzmm;
+    const {pan2Dxyzmm: camera, crosshairPos: crosshair} = viewer.scene;
+    if (viewer.sheet) {
+      // A scan beside this one can end before the slice. NiiVue would show its last one there.
+      const share = shares[slice];
+      if (!(share >= 0 && share < 1)) return;
+      // NiiVue shows the slice that the crosshair is in, with the camera, which it ignores for a slice given in mm.
+      viewer.scene.crosshairPos = Array.from(crosshair);
+      viewer.scene.crosshairPos[axisOf(type)] = share;
+    }
     if (localZoom.has(type)) viewer.scene.pan2Dxyzmm = localZoom.get(type);
     try {
-      return draw2D(rect, type, slice, imageSizes.get(type));
+      draw2D(rect, type, NaN, imageSizes.get(type));
+      if (viewer.sheet) viewer.screenSlices.at(-1).number = slice;
     } finally {
       viewer.scene.pan2Dxyzmm = camera;
+      viewer.scene.crosshairPos = crosshair;
     }
   };
 
@@ -296,6 +347,42 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     }
   }
 
+  function drawSheetLabels(dpr, frame) {
+    // Each slice's place in mm, also of one that this scan does not have, and a frame around the slice that is
+    // nearest to the crosshair.
+    const {type, places} = viewer.sheet, axis = axisOf(type), size = imageSizes.get(type);
+    if (!size) return;
+    const chosen = nearestSlice();
+    context.save();
+    context.font = "600 " + 11 * dpr + "px system-ui, sans-serif";
+    context.textAlign = "left";
+    context.textBaseline = "alphabetic";
+    context.lineJoin = "round";
+    viewer.customLayout.forEach(({position: [x, y, w, h]}, index) => {
+      const left = x * canvas.width + (w * canvas.width - size[0]) / 2;
+      const top = y * canvas.height + (h * canvas.height - size[1]) / 2;
+      const text = "RAS"[axis] + " " + Number(places[index][axis].toFixed(1)), marked = frame && index === chosen;
+      if (marked) {
+        context.strokeStyle = "#ffd34d";
+        context.lineWidth = 2 * dpr;
+        context.strokeRect(left - dpr, top - dpr, size[0] + 2 * dpr, size[1] + 2 * dpr);
+      }
+      context.strokeStyle = "#080b14";
+      context.lineWidth = 3 * dpr;
+      context.fillStyle = marked ? "#ffd34d" : "#c3cde2";
+      context.strokeText(text, left + 3 * dpr, top + size[1] - 4 * dpr);
+      context.fillText(text, left + 3 * dpr, top + size[1] - 4 * dpr);
+    });
+    context.restore();
+  }
+
+  function nearestSlice() {
+    // The number of the sheet's slice that is nearest to the crosshair, of those that this scan has.
+    const here = viewer.scene.crosshairPos[axisOf(viewer.sheet.type)];
+    return viewer.screenSlices.reduce((best, {number}) =>
+      (best === null || Math.abs(shares[number] - here) < Math.abs(shares[best] - here) ? number : best), null);
+  }
+
   function drawAnnotations() {
     if (overlay.width !== canvas.width) overlay.width = canvas.width;
     if (overlay.height !== canvas.height) overlay.height = canvas.height;
@@ -311,6 +398,7 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     // A saved picture chooses its own marks (picture.js).
     const lines = viewer.annotations ? viewer.annotations.crosshairs : enabled.checked;
     const letters = viewer.annotations ? viewer.annotations.letters : true;
+    const chosen = viewer.sheet ? nearestSlice() : null;
     for (const tile of viewer.screenSlices) {
       const bounds = paneBounds(tile);
       context.save();
@@ -321,7 +409,8 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
         if (lines) drawRenderGuide(tile, world, dpr);
       } else if (Number.isFinite(tile.sliceFrac)) {
         viewer.outlines?.draw(context, tile, dpr);
-        if (lines) {
+        // The sheet has the crosshair in one of its slices, and the letters in the first.
+        if (lines && (!viewer.sheet || tile.number === chosen)) {
           const [left, top, w, h] = tile.leftTopWidthHeight;
           const [u, v] = viewer.swizzleVec3MM(world, tile.axCorSag);
           const x = Math.round(left + (u - tile.leftTopMM[0]) / tile.fovMM[0] * w - lineW / 2);
@@ -330,10 +419,11 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
           context.fillRect(x, bounds[1], lineW, bounds[3]);
           context.fillRect(bounds[0], y, bounds[2], lineH);
         }
-        if (letters) drawDirections(tile, bounds, dpr);
+        if (letters && (!viewer.sheet || tile === viewer.screenSlices[0])) drawDirections(tile, bounds, dpr);
       }
       context.restore();
     }
+    if (viewer.sheet) drawSheetLabels(dpr, !viewer.annotations || lines);
   }
 
   const drawScene = viewer.drawScene.bind(viewer);
@@ -343,7 +433,7 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     const result = drawScene(...args);
     drawAnnotations();
     // A saved picture is drawn at another size for a moment, and has no buttons.
-    if (!viewer.annotations) placeButtons(viewer.volumes.length ? viewer.customLayout
+    if (!viewer.annotations) placeButtons(viewer.volumes.length && !viewer.sheet ? viewer.customLayout
       || (viewer.opts.sliceType === render ? [{sliceType: render, position: [0, 0, 1, 1]}] : []) : []);
     return result;
   };
@@ -351,6 +441,15 @@ function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crossh
     viewer.opts.show3Dcrosshair = enabled.checked;
     viewer.drawScene();
   });
+
+  canvas.addEventListener("dblclick", event => {
+    // In the sheet, a double-click opens the slice. Elsewhere NiiVue takes it.
+    if (!viewer.sheet) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const slot = slotAt(viewer, event.clientX, event.clientY);
+    if (slot) viewer.enlarge(slot.sliceType, slot.place);
+  }, true);
 
   canvas.addEventListener("wheel", event => {
     // Over a slice, the wheel alone moves to the next one, which NiiVue does. With Shift it moves five. With

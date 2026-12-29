@@ -156,12 +156,13 @@ function createOutlines(viewer) {
       context.save();
       context.lineCap = context.lineJoin = "round";
       for (const layer of layers) {
-        const key = [layer.volume.id, background.id, kind].join(":");
+        const key = [layer.volume.id, background.id, kind, slice].join(":");
         let found = traced.get(key);
-        if (found?.slice !== slice || found.img !== layer.volume.img) {
-          found = {slice, img: layer.volume.img, paths: trace(layer.volume, kind, slice)};
-          traced.set(key, found);
-        }
+        if (found?.img !== layer.volume.img) found = {img: layer.volume.img, paths: trace(layer.volume, kind, slice)};
+        // The slices that were drawn last are at the end. A sheet of slices needs all of its own again and again.
+        traced.delete(key);
+        traced.set(key, found);
+        if (traced.size > 64 * layers.length) traced.delete(traced.keys().next().value);
         context.lineWidth = layer.width * dpr;
         context.globalAlpha = layer.opacity;
         for (const [value, path] of found.paths) {

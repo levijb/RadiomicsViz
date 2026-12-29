@@ -236,6 +236,27 @@ slices, and use **Reset zoom** to move them back. The `--simple`, `--dataset` an
 `--manifest` pages have **Reset view** instead, which restores the contrast,
 crosshair, position and zoom together.
 
+### Slice sheet
+
+The **Sheet** view mode shows many slices of the background on one page, with all
+masks and maps on display. The label of each slice is its place in RAS mm.
+
+- **Axial**, **Coronal** and **Sagittal** choose the direction of the slices.
+- **Count** sets how many there are, from 4 to 60. The sheet never shows a slice
+  twice, so a short range has fewer.
+- **From** and **to** set the range in mm, and each direction has its own. It starts
+  with the slices that have something brighter than the dark end of the contrast in
+  them. The line below says how far apart the slices are.
+
+A yellow frame marks the slice nearest to the crosshair, and the crosshair is drawn
+in that slice. Click in a slice to go to that place. Double-click a slice, or press
+**F** with the pointer on it, to let it fill the viewer. **Esc**, **F** and the
+button in its corner bring the sheet back.
+
+The wheel moves the crosshair to the next slice of the image, and zooming zooms all
+slices together. Saved pictures show the sheet as it is. With two scans side by
+side, both sheets show the same places, and a place outside a scan stays empty.
+
 ### Cut the 3D view
 
 **Cut 3D view** in the sidebar takes a part of the 3D view away, so that you can
@@ -269,7 +290,7 @@ at the right of the header, to see them on the page.
 | Ctrl + wheel, or a pinch | Zooms the slice under the pointer |
 | , . | Previous or next frame of a 4D image |
 | P | Play or pause a 4D image |
-| 1 2 | Multi view or 3D view |
+| 1 2 3 | Multi view, 3D view or slice sheet |
 | F | Enlarges the pane under the pointer, or shows all of them again |
 | Esc | Shows all panes again |
 | H | Hides the overlays for as long as you hold it |

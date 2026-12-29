@@ -303,7 +303,9 @@
 .curve-now { stroke: #ffd34d; }
 .curve-pointer { stroke: var(--muted); stroke-dasharray: 2 2; }
 .curve-dot { fill: #ffd34d; stroke: #0b0e19; stroke-width: 1.5; }
-.results-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.results-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.view-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.sheet-note { margin: 0; color: var(--muted); font-size: 11px; }
 #cut-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 #results-sidebar #cut-place { width: auto; min-width: 9ch; white-space: nowrap; }
 .cut-options { display: flex; align-items: center; justify-content: space-between; gap: 6px; }

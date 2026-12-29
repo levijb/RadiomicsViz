@@ -21,7 +21,7 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   value, and a file that scales its values by a negative number has its lowest
   value at the low end.
 - Added keyboard shortcuts to the Multi viewer: arrows for slices and voxels,
-  comma and full stop for frames, 1 and 2 for the view mode, H to hide the
+  comma and full stop for frames, 1 to 3 for the view mode, H to hide the
   overlays while held, C for crosshairs, + and − for zoom, R to reset it, and ?
   for the list.
 - In the Multi viewer, the wheel with Ctrl, or a pinch on a touchpad, zooms the
@@ -48,6 +48,9 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Added a radiological view to the Multi viewer: a switch that shows the
   patient's left on the right of the axial and coronal slices. The direction
   letters move with it.
+- Added a slice sheet to the Multi viewer: up to 60 slices on one page, each with
+  its place in mm. The direction, the number of slices and the range are yours to
+  choose. A click goes to a slice, and a double-click or F opens it.
 - Added a cut through the 3D view of the Multi viewer, from left to right, back to
   front or bottom to top. A slider moves it, or it follows the crosshair. Either
   side can stay, and the overlays stay whole unless they are cut too.

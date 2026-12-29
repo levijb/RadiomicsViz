@@ -405,17 +405,35 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
   const get = id => document.getElementById(id);
   const multi = get("results-multi"), render3d = get("results-3d"), zoom = get("results-zoom");
   const clearLocalZoom = bindWorkspacePanes(viewer, get("results-crosshairs"), {beside});
+  createCutControls(viewer);
+  const sheet = createSheetControls(viewer), sheetMode = get("results-sheet");
   let center = [0, 0, 0];
+  // Whether the slice on its own was opened from the slice sheet, which it then goes back to.
+  let fromSheet = false;
 
-  function enlarge(type) {
-    // One view on its own, or all of them for null. The 3D view on its own is the 3D mode.
-    const is3D = type === viewer.sliceTypeRender;
-    multi.setAttribute("aria-pressed", String(!is3D));
-    render3d.setAttribute("aria-pressed", String(is3D));
-    viewer.large = is3D ? null : type;
-    viewer.setSliceType(is3D ? viewer.sliceTypeRender : viewer.sliceTypeMultiplanar);
+  function show(mode, type = null) {
+    // `mode` is the button of a view mode, and `type` the slice on its own, if there is one.
+    for (const button of [multi, render3d, sheetMode]) button.setAttribute("aria-pressed", String(button === mode));
+    fromSheet = mode === sheetMode && type !== null;
+    sheet.open(mode === sheetMode && type === null);
+    viewer.large = type;
+    viewer.setSliceType(mode === render3d ? viewer.sliceTypeRender : viewer.sliceTypeMultiplanar);
   }
-  viewer.enlarge = enlarge;
+
+  viewer.enlarge = (type, place = null) => {
+    // One view on its own, or all of them for null. The 3D view on its own is the 3D mode. `place` is a slice of the
+    // sheet, in RAS mm, that is the one to open.
+    if (type === viewer.sliceTypeRender) return show(render3d);
+    const mode = viewer.sheet || fromSheet ? sheetMode : multi;
+    show(mode, type);
+    if (!place) return;
+    const axis = type === viewer.sliceTypeAxial ? 2 : type === viewer.sliceTypeCoronal ? 1 : 0;
+    const position = Array.from(viewer.scene.crosshairPos).slice(0, 3);
+    position[axis] = viewer.mm2frac(place, 0, true)[axis];
+    viewer.scene.crosshairPos = position;
+    viewer.drawScene();
+    viewer.createOnLocationChange();
+  };
 
   function applyZoom() {
     clearLocalZoom();
@@ -437,9 +455,9 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
     viewer.drawScene();
   });
 
-  createCutControls(viewer);
-  multi.addEventListener("click", () => enlarge(null));
-  render3d.addEventListener("click", () => enlarge(viewer.sliceTypeRender));
+  multi.addEventListener("click", () => show(multi));
+  render3d.addEventListener("click", () => show(render3d));
+  sheetMode.addEventListener("click", () => show(sheetMode));
   get("results-zoom-reset").addEventListener("click", () => {
     zoom.value = "1";
     // Dragging with the middle button moves the slices, and nothing else brings them back.
@@ -449,7 +467,7 @@ function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
   zoom.addEventListener("input", applyZoom);
   get("results-zoom-out").addEventListener("click", () => { zoom.stepDown(2); applyZoom(); });
   get("results-zoom-in").addEventListener("click", () => { zoom.stepUp(2); applyZoom(); });
-  enlarge(null);
+  show(multi);
   if (initialZoom !== 1) {
     zoom.value = initialZoom;
     applyZoom();
