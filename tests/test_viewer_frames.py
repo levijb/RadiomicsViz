@@ -240,6 +240,10 @@ def test_an_intercept_without_a_slope_scales_nothing(tmp_path, slope):
     for sent, stored in ((frame, data[..., 1]), (volume, data[..., 0])):
         assert nib.Nifti1Header(sent[:348])["scl_inter"] == 0
         assert np.array_equal(np.asanyarray(nib.Nifti1Image.from_bytes(sent).dataobj), stored)
+    # The manifest viewer's range and a mask's center come from what ITK reads. ITK adds the intercept too.
+    ranges = VolumeStore(64).stats(path, "image")
+    assert data.min() <= ranges["cal_min"] < ranges["cal_max"] <= data.max()
+    assert VolumeStore(64).centroid(path, int(data[1, 2, 3, 0])) == [1, 2, 3]
     # NiiVue takes an intercept that is not a number for 0. The file can be sent as it is.
     write_series(path, data[..., 0], scl_slope=slope, scl_inter=np.nan)
     assert VolumeStore(64).layer(path)[:2] == ("file", path)

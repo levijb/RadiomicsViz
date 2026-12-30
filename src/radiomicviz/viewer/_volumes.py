@@ -127,7 +127,10 @@ def ras_affine(geometry: Geometry) -> np.ndarray:
 
 def read_array(path: Path) -> tuple[np.ndarray, Geometry]:
     """Return the decoded array in (x, y, z) order plus the geometry."""
+    import nibabel as nib
     import SimpleITK as sitk
+
+    from ._frames import has_stray_intercept, nifti_header
 
     geometry = read_geometry(path)
     try:
@@ -137,6 +140,9 @@ def read_array(path: Path) -> tuple[np.ndarray, Geometry]:
     array = sitk.GetArrayFromImage(image)
     if array.shape[::-1] != geometry.size:
         raise VolumeError("unreadable", "the volume data do not match the header")
+    if is_nifti(path) and has_stray_intercept(nifti_header(path)):
+        stored = np.asanyarray(nib.load(path, mmap=False).dataobj)
+        return np.ascontiguousarray(stored.reshape(geometry.size, order="F")), geometry
     return np.ascontiguousarray(np.transpose(array, (2, 1, 0))), geometry
 
 

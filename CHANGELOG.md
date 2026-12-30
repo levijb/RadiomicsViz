@@ -160,7 +160,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
   on all of its edges.
 - Showed the stored values of a NIfTI file whose header has an intercept but no
   slope, as the NIfTI standard says. The intercept was added to the value under
-  the image, while the curve at the crosshair left it out.
+  the image, while the curve at the crosshair left it out. In the manifest viewer
+  it was also added to a mask's labels, so the region had no center.
 
 ## 0.4.0 development
 

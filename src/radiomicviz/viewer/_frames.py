@@ -205,16 +205,19 @@ def nifti_affine(header, itk=None):
     return affine if itk is None else itk, units
 
 
+def has_stray_intercept(header):
+    """Whether the header has an intercept but no slope. Then no value is scaled, but NiiVue and ITK add the intercept."""
+    slope, intercept = (np.nan_to_num(header[name], posinf=np.inf, neginf=-np.inf) for name in ("scl_slope", "scl_inter"))
+    return bool(slope == 0 and intercept != 0)
+
+
 def browser_header(header, affine):
     """The header to send: a copy with this transform as its sform, unless the browser reads the same one anyway.
 
     A qform is always replaced. NiiVue takes the root of what its quaternion leaves of 1, and if rounding makes that
     negative, it draws the volume straight and at the origin.
-
-    With a slope of 0 or none, a file's values are not scaled, but NiiVue would still add the intercept.
     """
-    slope, intercept = (np.nan_to_num(header[name], posinf=np.inf, neginf=-np.inf) for name in ("scl_slope", "scl_inter"))
-    if slope == 0 and intercept != 0:
+    if has_stray_intercept(header):
         header = header.copy()
         header["scl_inter"] = 0
     if header["qform_code"] <= header["sform_code"] and np.allclose(header.get_sform(), affine, rtol=0, atol=1e-5):
