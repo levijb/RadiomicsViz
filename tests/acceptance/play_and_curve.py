@@ -78,15 +78,26 @@ def settled(page):
     expect(page.locator(".frame-curve.is-waiting")).to_have_count(0)
 
 
+def rested(page):
+    """The frame that was asked for last is on display. After Pause, that one can still be loading."""
+    page.wait_for_function("() => window.framesShown.at(-1)?.[1] > window.frameAsked")
+
+
 def watch_frames(page):
-    """Note each frame that is put on display, with the time."""
+    """Note each frame that is put on display, with the time, and each loading message while they play."""
     page.evaluate("""() => {
       const shown = document.getElementById("frame-position"), status = document.getElementById("canvas-status");
       window.framesShown = [];
+      window.frameAsked = 0;
+      document.getElementById("frame-index").addEventListener("input", () => { window.frameAsked = performance.now(); });
       window.loadingShown = 0;
-      new MutationObserver(() => window.framesShown.push([shown.textContent, performance.now()]))
-        .observe(shown, {childList: true});
-      new MutationObserver(() => { if (!status.hidden) window.loadingShown++; }).observe(status, {attributes: true});
+      const playing = () => document.getElementById("frame-play").getAttribute("aria-label") === "Pause";
+      new MutationObserver(() => {
+        if (shown.textContent.includes(" / ")) window.framesShown.push([shown.textContent, performance.now()]);
+        else if (playing()) window.loadingShown++;
+      }).observe(shown, {childList: true});
+      new MutationObserver(() => { if (!status.hidden && playing()) window.loadingShown++; })
+        .observe(status, {attributes: true});
     }""")
 
 
@@ -109,7 +120,7 @@ def play(page, files):
     page.wait_for_function("() => window.framesShown.length >= 12")
     button.click()
     expect(button).to_have_accessible_name("Play")
-    page.wait_for_timeout(400)
+    rested(page)
     frames = page.evaluate("window.framesShown")
     numbers = [int(text.split(" / ")[0]) for text, _ in frames]
     assert numbers == [(6 + i) % 8 + 1 for i in range(len(numbers))], numbers
@@ -131,7 +142,7 @@ def play(page, files):
 
     def stopped():
         expect(button).to_have_accessible_name("Play")
-        page.wait_for_timeout(300)
+        rested(page)
         count = page.evaluate("window.framesShown.length")
         page.wait_for_timeout(300)
         assert page.evaluate("window.framesShown.length") == count
@@ -329,6 +340,8 @@ def curve(page, files):
     expect(page.locator(".frame-curve p")).to_have_text("Only the first 5 of 8 frames could be read.")
     # The panel stays closed for as long as the tab is open.
     page.locator(CURVE + " summary").click()
+    # The browser tells the page about it a moment after the click, but not once the page is being left.
+    page.wait_for_function("() => sessionStorage.getItem('rvz-frame-curves') === 'closed'")
     page.reload()
     ready(page, "Damaged.nii")
     assert page.locator(CURVE).get_attribute("open") is None
