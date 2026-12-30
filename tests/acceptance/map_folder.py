@@ -108,7 +108,7 @@ def check(python):
                 center = (0, 0, 0)
                 page.locator("#world-go").click()
 
-                page.get_by_role("button", name="Browse for quantitative map").click()
+                page.get_by_role("button", name="Add folder or file", exact=True).click()
                 page.get_by_role("button", name="Add folder…", exact=True).click()
                 expect(status).to_contain_text("Added 92 of 92 map files")
                 expect(status).to_contain_text("Skipped")
@@ -118,7 +118,7 @@ def check(python):
                 assert "header Map " not in trace.read_text(encoding="utf-8")
                 assert "voxels Map " not in trace.read_text(encoding="utf-8")
                 maps.select_option(label=feature)
-                displayed(page, feature).get_by_role("slider").fill("1")
+                displayed(page, feature).get_by_role("slider", name=feature + " opacity", exact=True).fill("1")
                 expect(status).not_to_contain_text("Select a map to display it")
                 expect(status).to_contain_text("Skipped")
                 expect(status).to_have_attribute("data-severity", "warning")
@@ -195,7 +195,7 @@ def check(python):
                 for axis, value in zip("ras", ("-2.5", "1.5", "0")):
                     page.locator(f"#world-{axis}").fill(value)
                 page.locator("#world-a").press("Enter")
-                expect(readout).to_contain_text("Position (RAS mm)  -2.5, 1.5, 0")
+                expect(page.locator("#position")).to_have_text("Position (RAS mm)  -2.5, 1.5, 0")
                 footer(page)
                 expect(page.locator("#background-readout")).to_contain_text(base.name)
                 pick(page, "Open background image…")

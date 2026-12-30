@@ -6,14 +6,16 @@
   const background = get("manual-background"), map = get("manual-map"), masks = get("manual-masks");
   const collection = get("manual-map-collection");
   const maskOptions = get("manual-mask-options"), maskFiles = get("manual-mask-files");
-  const panels = get("manual-layers");
+  const panels = get("manual-layers"), scanHost = get("manual-scan");
   const inputs = ["r", "a", "s"].map(axis => get("world-" + axis));
+  const beside = get("manual-compare");
   const readout = createWorkspaceReadout((_, id) => visible.get(id)?.visible !== false);
-  const nv = createNiivue({
+  const viewerOptions = {
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, backColor: [0, 0, 0, 1], loadingText: "",
     crosshairWidth: 0.5, crosshairWidthUnit: "percent", crosshairColor: [1, 0, 0, 1],
-  });
+  };
+  const nv = createNiivue(viewerOptions);
   let setPaneReference;
   const renderer = createFrameRenderer(nv, null, null, {
     loadStarted: layer => { if (layer.kind === "image" || layer.sequence) setViewerLoading(true); },
@@ -34,6 +36,15 @@
   // The map being loaded. Mask, frame and other changes made meanwhile must keep it.
   let pendingMap = null;
   const layerPanels = new Map();
+  let colorBar, scan, compare, outlines, stale = false;
+  // A locked range goes with the background, like its other choices.
+  const mapLock = {
+    get: () => selection.lock || null,
+    set(range) {
+      if (range) selection.lock = range;
+      else delete selection.lock;
+    },
+  };
 
   async function request(url, options) {
     const response = await viewerFetch(url, options);
@@ -50,18 +61,6 @@
     setViewerNotice(message, text, severity);
   }
 
-  function describe(layer) {
-    if (!layer.affine) return layer.title;
-    const [r, a, s] = layer.affine;
-    const fmt = value => Number(value.toFixed(6));
-    // Divide by the exact spacing. A rounded one makes an aligned image look tilted.
-    const spacing = r.slice(0, 3).map((_, i) => Math.hypot(r[i], a[i], s[i]));
-    const direction = layer.affine.map(row => row.slice(0, 3).map((n, i) => fmt(n / spacing[i])).join(" "));
-    return layer.title + " · " + layer.size.join(" × ") + " · " + layer.units
-      + "\nOrigin RAS " + [r[3], a[3], s[3]].map(fmt).join(", ")
-      + "\nSpacing " + spacing.map(fmt).join(", ") + "\nOrientation\n" + direction.join("\n");
-  }
-
   async function fileList(ids = []) {
     const ticket = ++fileRequest;
     const query = new URLSearchParams();
@@ -76,6 +75,8 @@
           || JSON.stringify(previous.map_collections) !== JSON.stringify(state.map_collections)
           || previous.files.length !== state.files.length || state.files.some((file, i) =>
             file.id !== previous.files[i].id || file.title !== previous.files[i].title))) listing();
+      // A scan that is picked again while it is listed changes the choice, not the list.
+      else if (selection) showBeside();
     }
     return inventory;
   }
@@ -87,6 +88,7 @@
   function enableOverlays() {
     const alternate = state.files.some(file => file.kind === "image" && file.id !== state.background);
     setControlAvailable(background, backgroundReady || alternate);
+    beside.disabled = !backgroundReady || !alternate;
     map.disabled = !backgroundReady;
     for (const control of document.querySelectorAll("[data-overlay], [data-ready]")) {
       setControlAvailable(control, backgroundReady);
@@ -116,6 +118,8 @@
     const groups = state.map_collections;
     const focused = groups.find(group => group.id === prefs.mapBrowser)
       || groups.find(group => group.id === selection.mapCollection) || groups[0];
+    // Without a map to choose, the two lists only take room. "Add folder or file" stays.
+    get("manual-map-folders").hidden = get("manual-map-choice").hidden = !groups.length;
     collection.replaceChildren(...(groups.length ? groups.map(group => new Option(group.title, group.id))
       : [new Option("No folders or files", "")]));
     collection.value = focused?.id || "";
@@ -127,6 +131,12 @@
     describeDisplayedMap();
   }
 
+  function showBeside() {
+    // The list names the scan that is chosen to lie beside the background, if it is still offered.
+    const offered = Array.from(beside.options).some(option => option.value && option.value === selection.compare);
+    beside.value = offered ? selection.compare : "";
+  }
+
   function listing() {
     const files = state.files;
     // A workspace always keeps a background once it has one. Clear workspace removes it.
@@ -135,6 +145,10 @@
     background.replaceChildren(none, ...files.filter(file => file.kind === "image")
       .map(file => new Option(file.title, file.id)));
     background.value = state.background || "";
+    // Any other picked scan can be shown beside the background.
+    const others = files.filter(file => file.kind === "image" && file.id !== state.background);
+    beside.replaceChildren(new Option("None", ""), ...others.map(file => new Option(file.title, file.id)));
+    showBeside();
     listMaps();
     maskCount();
     maskFiles.replaceChildren();
@@ -191,17 +205,55 @@
     });
   }
 
+  function toneChanged({drag, save: store}) {
+    if (drag) return redrawStyles.beginDrag(drag);
+    redrawStyles.schedule();
+    showColorBar();
+    if (store) save();
+  }
+
+  function showColorBar() {
+    // The map on display, or else the scan.
+    const map = displayedMap && styleFor(displayedMap.id).visible && layerPanels.get(displayedMap.id)?.tone;
+    const [item, tone] = map?.look ? [displayedMap, map] : [scan.item, scan.tone];
+    colorBar.show(tone.look ? {id: item.volume.id, volume: item.volume, name: item.name, look: tone.look} : null);
+  }
+
+  function showOutlines() {
+    // The masks on display whose style is Outline.
+    outlines.set(Array.from(layerPanels.values(), panel => panel.outlined()).filter(Boolean));
+  }
+
+  function createScanPanel() {
+    // The background's own panel. An overlay that is inspected on its own takes its place.
+    const node = document.createElement("fieldset");
+    const title = document.createElement("legend");
+    const grid = createGridDetails();
+    const tone = createToneControls({nv, changed: toneChanged});
+    node.append(title, grid.node, tone.node);
+    const panel = {
+      tone, item: null,
+      show(base, item) {
+        panel.item = item;
+        if (item) {
+          title.textContent = base.title;
+          grid.text.textContent = describeGrid(base);
+        }
+        // An image with one value has no contrast to set, but it has a grid.
+        if (!item || !tone.show(item, styleFor(base.id), base.title)) tone.hide();
+        arrange(scanHost, item ? [node] : []);
+      },
+    };
+    return panel;
+  }
+
   function createPanel(id) {
     // One panel per layer, kept for as long as the layer is listed.
     const style = styleFor(id);
     const node = document.createElement("fieldset");
     node.dataset.layer = id;
     const title = document.createElement("legend");
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Spatial geometry information";
-    const geometry = document.createElement("pre");
-    details.append(summary, geometry);
+    const {node: details, text: geometry} = createGridDetails();
     const relationship = document.createElement("p");
     relationship.className = "manual-relationship";
     const warning = document.createElement("p");
@@ -232,11 +284,28 @@
     opacity.append(document.createTextNode("Opacity"), opacityRow);
     const color = document.createElement("div"), legend = document.createElement("div");
     legend.className = "label-legend";
-    controls.append(visibility, opacity, color, legend);
+    const tone = createToneControls({nv, changed: toneChanged, lock: mapLock});
+    const lines = createOutlineControls(store => {
+      showOutlines();
+      if (store) save();
+    });
+    const shown = document.createElement("div");
+    shown.className = "layer-show";
+    shown.append(visibility, lines.pair);
+    controls.append(shown, opacity, color, legend, lines.node, tone.node);
 
     function apply(value) {
       const rgb = applyColor(item, config, value);
-      if (rgb) labelLegend(legend, item, rgb);
+      if (rgb) {
+        labelLegend(legend, item, rgb);
+        tone.hide();
+        // On its own, a mask has no tissue under it to show, and NiiVue paints the first layer everywhere.
+        if (item.overlay) lines.show(style, layer.title);
+        else lines.hide();
+      } else {
+        lines.hide();
+        tone.show(item, style, layer.title);
+      }
     }
     function applyOpacity() {
       item.volume.opacity = style.visible ? style.opacity : 0;
@@ -250,12 +319,15 @@
       style.visible = check.checked;
       updateOpacity(true);
       describeDisplayedMap();
+      showColorBar();
+      showOutlines();
       save();
     });
     range.addEventListener("pointerdown", redrawStyles.beginDrag);
     range.addEventListener("input", () => {
       style.opacity = range.valueAsNumber;
       updateOpacity();
+      if (style.outline) showOutlines();
     });
     range.addEventListener("change", save);
 
@@ -263,7 +335,7 @@
       layer = shownLayer;
       const rows = [title, details];
       title.textContent = layer.title;
-      geometry.textContent = describe(base) + "\n\n" + describe(layer) + gridDetails(layer);
+      geometry.textContent = describeGrid(base) + "\n\n" + describeGrid(layer) + gridDetails(layer);
       relationship.textContent = issue || (layer.error && solo !== id)
         ? "Overlay unavailable — " + (issue || layer.error)
         : solo === id ? "Inspecting independently"
@@ -293,16 +365,24 @@
             apply(value);
             save();
             nv.updateGLVolume();
+            showColorBar();
+            showOutlines();
           });
         }
         apply(selected);
         applyOpacity();
         rows.push(controls);
+      } else {
+        item = null;
+        tone.hide();
       }
       arrange(node, rows);
       if (confirmed) inspect.focus({preventScroll: true});
     }
-    return {node, show};
+    // What to outline of this layer, if it is a mask on display in that style.
+    const outlined = () => (item?.classification && item.overlay && style.outline && style.visible
+      ? {volume: item.volume, width: style.outlineWidth ?? 2, opacity: style.opacity, color: item.slotColor} : null);
+    return {node, show, tone, outlined};
   }
 
   function showPanels(rows) {
@@ -315,6 +395,28 @@
       panel.show(...row);
       return panel.node;
     }));
+  }
+
+  function showCompare(files, first) {
+    // `first` is what the first viewer shows: the background, or an overlay that is inspected on its own.
+    const other = files.files.find(file => file.id === selection.compare && file.kind === "image"
+      && file.id !== files.background);
+    if (!other) return compare.hide();
+    const failed = error => {
+      // A page that is going away, or whose study another tab replaced, keeps the choice for its next visit.
+      if (stale || error.name === "AbortError" || selection.compare !== other.id) return;
+      // Not chosen any more, so that the next change does not ask for it again.
+      compare.hide();
+      delete selection.compare;
+      beside.value = "";
+      save();
+      report(other.title + " — " + error.message, "error");
+    };
+    if (other.error) return failed(new Error(other.error));
+    compare.show({
+      layer: other, url: "/api/files/" + other.id + "?revision=" + other.revision + "&frame=0&beside=1",
+      settings: styleFor(other.id), beside: first.title,
+    }).catch(failed);
   }
 
   function restoreNavigation() {
@@ -341,7 +443,7 @@
     pendingMap = selectingMap ? wanted : null;
     const nextSolo = selectingMap && solo === selection.map ? null : solo;
     try {
-      const files = await fileList([mapId, ...selection.masks]);
+      const files = await fileList([mapId, ...selection.masks, selection.compare]);
       if (!render.current()) return;
       const base = files.files.find(file => file.id === files.background);
       if (!base) {
@@ -407,8 +509,11 @@
       displayedMap = drawn.find(layer => layer.kind === "map");
       listMaps();
       showPanels(rows);
+      scan.show(base, independent ? null : drawn[0]);
+      showColorBar();
       positionNotice = "";
       if (render.commit(drawn, world)) {
+        showOutlines();
         shownSolo = independent?.id ?? null;
         backgroundReady = true;
         enableOverlays();
@@ -416,6 +521,7 @@
         else if (!afterFailure && changeNotice && message.textContent === changeNotice) report("");
         displayedNavigation = {layer: driver, frame};
         nav.display(frame);
+        showCompare(files, driver);
       }
     } catch (error) {
       if (!render.current()) return;
@@ -438,6 +544,11 @@
     prefs = JSON.parse(sessionStorage.getItem(storage) || "{}");
     prefs.backgrounds ??= {};
     const blank = {masks: [], map: "", mapCollection: "", styles: {}};
+    // The overlays that a command line named are on display until the user chooses otherwise.
+    const opened = initial.opened;
+    if (opened && opened.background === initial.background) {
+      Object.assign(blank, {masks: [...opened.masks], map: opened.map, mapCollection: opened.map ? "loose" : ""});
+    }
     selection = initial.background ? (prefs.backgrounds[initial.background] ??= blank) : blank;
     selection.mapCollection ??= initial.map_collections.find(group => group.maps.includes(selection.map))?.id || "";
     initialWorld = prefs.world;
@@ -450,7 +561,20 @@
     setPaneReference = bindWorkspaceControls(nv, {
       initialZoom: prefs.zoom ?? 1,
       onZoom: scale => { prefs.zoom = scale; save(); },
+      beside: () => compare?.partner(nv),
     });
+    compare = createCompareView({viewer: nv, options: viewerOptions, onValue: readout.setBeside, onTone: save});
+    capFadeOpacity(nv);
+    outlines = createOutlines(nv);
+    colorBar = createColorBar(nv);
+    createPictureSaver({viewer: nv, compare, colorBar});
+    createShortcuts({viewer: nv, compare});
+    scan = createScanPanel();
+    // The right mouse button and a double-click set the first layer's contrast.
+    nv.onIntensityChange = volume => {
+      const tones = [scan.tone, ...Array.from(layerPanels.values(), panel => panel.tone)];
+      tones.find(tone => tone.volume === volume)?.adopt(volume.cal_min, volume.cal_max);
+    };
     nv.onLocationChange = location => {
       if (!nv.volumes.length) return;
       const world = Array.from(location.mm).slice(0, 3);
@@ -459,7 +583,14 @@
         save();
       }
       readout.show(location);
+      colorBar.locate(location);
+      compare.locate(location);
     };
+    beside.addEventListener("change", () => {
+      selection.compare = beside.value;
+      save();
+      update();
+    });
     background.addEventListener("change", () => {
       const choice = background.value;
       background.value = state.background;
@@ -490,7 +621,8 @@
       update();
     });
     const addMap = get("manual-map-add");
-    bindViewerPopup(addMap, get("manual-map-actions"), undefined, addMap.parentElement);
+    // Under the lists of maps, or under the heading where there are none yet.
+    bindViewerPopup(addMap, get("manual-map-actions"), undefined, get("manual-map-area"));
     get("manual-map-shortcut").addEventListener("click", () => addMap.click());
     document.addEventListener("viewer-layers-added", event => {
       const added = event.detail;
@@ -502,15 +634,23 @@
       if (added.kind === "map-folder") {
         // Indexing a folder never selects or decodes an overlay.
         fileList().then(() => collection.focus()).catch(error => setViewerNotice(message, error.message, "error"));
-      } else update({added});
+      } else {
+        if (added.kind === "compare") {
+          [selection.compare] = added.added;
+          save();
+        }
+        update({added});
+      }
     });
     document.addEventListener("viewer-study-stale", () => {
+      stale = true;
       shownFileRequest = ++fileRequest;
       renderer.next();
       pendingMap = null;
       displayedMap = undefined;
       describeDisplayedMap();
       readout.clear();
+      colorBar.show(null);
       setViewerLoading(false);
     });
     listing();

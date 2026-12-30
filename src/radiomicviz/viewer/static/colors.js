@@ -256,7 +256,8 @@ function applyColor(item, config, value) {
   const volume = item.volume;
   const info = item.classification;
   if (!info) {
-    if (volume.colormap !== value) setGradient(volume, value);
+    // The caller paints it: the gradient is one part of the layer's tone (display.js).
+    item.gradient = value;
     return null;
   }
   const colors = info.overflow ? [option.colors[0]] : info.ordered.map((id, rank) => labelColor(info, option, id, rank));
@@ -272,6 +273,8 @@ function applyColor(item, config, value) {
     lut.A[i] = 255;
   });
   volume.setColormapLabel(lut);
+  // The color of a value of volume.img, which holds places in this table. Outlines are drawn with it.
+  item.slotColor = slot => colors[info.overflow ? 0 : slot - firstColorSlot];
   return info.overflow ? () => colors[0] : id => colors[info.slots.get(id) - firstColorSlot];
 }
 

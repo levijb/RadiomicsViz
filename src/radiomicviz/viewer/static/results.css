@@ -26,7 +26,7 @@
   white-space: nowrap;
 }
 /* The header always keeps one notice line, so notices never change its height or the image area.
-   Up to 900 px wide it has two fixed rows: title and run, then readout and notices. */
+   Up to 900 px wide it has two fixed rows: title and run, then notices. */
 .toolbar-status, .toolbar-context { display: contents; }
 .toolbar-notifications {
   display: flex;
@@ -38,7 +38,59 @@
 }
 /* The run title only takes the space that notices leave. */
 #results-run { flex: 1 1 0; max-width: max-content; margin-left: auto; }
-#results-rescan { flex: none; white-space: nowrap; }
+#results-rescan, #save-picture, #shortcut-button { flex: none; white-space: nowrap; }
+.viewer-workspace #shortcut-button { min-width: 26px; padding-inline: 0; font-weight: 600; }
+#shortcut-list {
+  position: fixed;
+  inset: auto;
+  width: min(330px, calc(100vw - 8px));
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: 0 4px 12px #0008;
+  font-size: 12px;
+}
+#shortcut-list h2 { margin: 0 0 8px; font-size: 13px; }
+#shortcut-list dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 10px; align-items: baseline; margin: 0; }
+#shortcut-list dl > div { display: contents; }
+#shortcut-list dt { display: flex; align-items: baseline; gap: 3px; white-space: nowrap; }
+#shortcut-list dd { margin: 0; }
+#shortcut-list kbd {
+  min-width: 14px;
+  padding: 1px 4px;
+  color: var(--fg);
+  background: #172a53;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font: 11px Consolas, ui-monospace, monospace;
+  text-align: center;
+}
+#shortcut-list p { margin: 9px 0 0; color: var(--muted); }
+/* Alone in its corner of the header, the button still goes to the right. */
+#save-picture:first-child { margin-left: auto; }
+#save-picture-options {
+  position: fixed;
+  inset: auto;
+  width: min(300px, calc(100vw - 8px));
+  margin: 0;
+  padding: 10px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  box-shadow: 0 4px 12px #0008;
+  font-size: 12px;
+}
+#save-picture-options:popover-open { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+#save-picture-preview { width: 100%; height: auto; background: #000; border: 1px solid var(--line); }
+#save-picture-options label { display: flex; align-items: center; gap: 6px; }
+#save-picture-options input { margin: 0; accent-color: var(--accent); }
+#save-picture-note { margin: 0; color: var(--muted); font: 11px Consolas, ui-monospace, monospace; }
+#save-picture-problem { margin: 0; color: #ff737a; font-size: 12px; line-height: 1.4; }
+.viewer-workspace #save-picture-save { padding: 6px; font-weight: 600; background: #172a53; border-color: #5388bd; }
 .workspace-title {
   color: var(--muted);
   font-size: 11px;
@@ -158,7 +210,7 @@
   border-right: 1px solid var(--line);
 }
 #results-sidebar > * { flex: none; min-width: 0; }
-#manual-layers:empty, #results-layer-styles:not(:has(fieldset:not([hidden]))) { display: none; }
+#manual-layers:empty, #manual-scan:empty, #results-layer-styles:not(:has(fieldset:not([hidden]))) { display: none; }
 #results-sidebar-resizer {
   position: absolute;
   inset: 0 auto 0 calc(var(--sidebar-width) - 4px);
@@ -183,8 +235,8 @@
   min-width: 0;
   margin: 0 0 14px;
 }
-#results-sidebar > *, #manual-layers fieldset { margin: 0; }
-#manual-layers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+#results-sidebar > *, #manual-layers fieldset, #manual-scan fieldset, #compare-panel fieldset { margin: 0; }
+#manual-layers, #manual-scan, #compare-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .results-section h2, #zone-selection h3 {
   border-bottom: 1px solid var(--line);
   padding-bottom: 5px;
@@ -258,11 +310,55 @@
   overflow: hidden;
   background: #000;
 }
-.results-canvas #gl, #slice-crosshairs { position: absolute; inset: 0; width: 100%; height: 100%; }
-#slice-crosshairs { pointer-events: none; }
+.results-canvas { --color-bar-width: 92px; }
+.results-canvas:not(.has-color-bar) { --color-bar-width: 0px; }
+/* NiiVue sizes its canvas to 100% of its parent, so the parent leaves the room for the color bar. */
+.view { position: absolute; inset: 0 var(--color-bar-width) 0 0; }
+.view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#slice-crosshairs, #slice-crosshairs-compare { pointer-events: none; }
+/* Two viewers side by side share the room that the color bar leaves. */
+.results-canvas.is-comparing #view-main { right: calc((100% + var(--color-bar-width)) / 2 + 1px); }
+#view-compare {
+  left: calc((100% - var(--color-bar-width)) / 2 + 1px);
+  box-shadow: -2px 0 0 #34436a;
+}
+#view-compare.is-outside canvas { opacity: .35; }
+.view-name, #compare-link {
+  position: absolute;
+  top: 6px;
+  z-index: 1;
+  margin: 0;
+  padding: 2px 8px;
+  overflow: hidden;
+  color: #e4eaf7;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.view-name {
+  left: 8px;
+  max-width: calc(100% - 56px);
+  font-weight: 600;
+  background: #131b30e6;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+/* The second name starts beside the sign that lies on the line between the two viewers. */
+#compare-name { left: 44px; }
+/* A switch: pressed, both viewers show one place. */
+.viewer-workspace #compare-link {
+  left: calc((100% - var(--color-bar-width)) / 2);
+  z-index: 3;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.viewer-workspace #compare-link[aria-pressed=false] { color: var(--muted); background: #131b30; border-color: var(--line); }
 #canvas-status {
   position: absolute;
-  inset: 0;
+  inset: 0 var(--color-bar-width) 0 0;
   display: grid;
   place-items: center;
   margin: 0;
@@ -295,14 +391,31 @@
   color: var(--muted);
   font-size: 11px;
 }
-.viewer-disclaimer { justify-self: end; text-align: right; }
+/* The footer is as tall as its readouts, whatever stands in them, so that the image never moves. Beside them
+   are the crosshair's place, the boxes that move it under that, and the disclaimer. */
+.viewer-disclaimer { grid-column: 3; grid-row: 1 / 3; justify-self: end; text-align: right; }
 .footer-readouts {
+  grid-column: 1;
+  grid-row: 1 / 3;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   align-items: start;
   height: 5.6em;
   min-width: 0;
 }
+.results-status #position {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  min-height: 1.2em;
+  line-height: 1.2;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* A message about the boxes takes the place's line, so that the footer stays as tall. */
+.results-status:has(#world-status:not(:empty)) #position { display: none; }
 .results-status .readout {
   color: #a5c3df;
   min-width: 0;
@@ -316,18 +429,19 @@
 #background-readout {
   display: flex;
   align-items: baseline;
-  flex: none;
-  width: max-content;
-  max-width: min(40%, 34em);
+  max-width: 100%;
   min-width: 0;
   min-height: 0;
-  color: var(--fg);
+  overflow: hidden;
   white-space: nowrap;
   font-size: 11px;
 }
 #background-readout:not(:has(#image-name:not(:empty))) { display: none; }
 #background-voxel-value { flex: none; white-space: pre; }
 #ras-controls {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -346,18 +460,150 @@
   color: var(--fg);
   font: inherit;
 }
-#world-status { flex: 0 0 100%; margin: 0; text-align: center; }
+#world-status { flex: 0 0 100%; order: -1; margin: 0; }
 #world-status:empty { display: none; }
-.zoom-heading { display: flex; align-items: center; justify-content: space-between; }
-.viewer-workspace #results-zoom-reset { padding: 1px 5px; font-size: 11px; }
+/* The color bar has a strip of its own, so that it never covers a pane's direction letters. */
+#color-bar {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: var(--color-bar-width);
+  padding: 10px 6px 14px;
+  overflow: hidden;
+  color: var(--fg);
+  background: #0b0e19;
+  border-left: 1px solid var(--line);
+}
+#color-bar-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  flex: none;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+}
+#color-bar-scale { position: relative; flex: 1; min-height: 0; margin: 8px 0; }
+.tone-track canvas, #color-bar-ramp {
+  /* Checks show through where a value is not painted. */
+  background: repeating-conic-gradient(#232b42 0% 25%, #0b0e19 0% 50%) 0 0 / 8px 8px;
+  border: 1px solid #56617c;
+}
+#color-bar-ramp { position: absolute; inset: 0 auto 0 12px; width: 16px; height: 100%; }
+#color-bar-ticks span, #color-bar-value {
+  position: absolute;
+  left: 32px;
+  transform: translateY(-50%);
+  font: 11px Consolas, ui-monospace, monospace;
+  white-space: nowrap;
+}
+#color-bar-ticks span::before {
+  content: "";
+  display: inline-block;
+  width: 4px;
+  height: 1px;
+  margin-right: 3px;
+  vertical-align: 4px;
+  background: #8792ad;
+}
+#color-bar-ticks .is-covered { visibility: hidden; }
+#color-bar-value {
+  padding: 0 4px;
+  color: #111;
+  background: #ffd34d;
+  border-radius: 3px;
+  font-weight: 700;
+}
+#color-bar-value::before {
+  content: "";
+  position: absolute;
+  left: -32px;
+  top: calc(50% - 6px);
+  border: 6px solid transparent;
+  border-left: 10px solid #ffd34d;
+}
+.tone, .outline-style { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+/* "Show layer", and to its right how a mask is drawn. */
+.layer-show { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-width: 0; }
+#results-sidebar .layer-show .results-check { flex: 0 1 auto; min-width: 0; }
+.outline-choice { flex: none; }
+.tone-row { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
+.tone-title { flex: 1; min-width: 0; }
+#results-sidebar .tone-row label { display: inline; flex: none; }
+#results-sidebar .tone-number {
+  flex: 1 1 0;
+  padding: 3px 5px;
+  text-align: right;
+  font: 12px Consolas, ui-monospace, monospace;
+}
+.viewer-workspace :is(.tone, .outline-style, .outline-choice) button { padding: 2px 8px; font-size: 12px; }
+.tone-presets button { flex: 1; }
+.tone-pair { display: flex; }
+.viewer-workspace .tone-pair button { padding: 2px 8px; font-size: 12px; border-radius: 0 4px 4px 0; }
+.viewer-workspace .tone-pair button:not(:last-child) { margin-right: -1px; border-radius: 0; }
+.viewer-workspace .tone-pair button:first-child { border-radius: 4px 0 0 4px; }
+.tone-pair button[aria-pressed=true] { position: relative; }
+/* Two sliders on one track: only their handles take the pointer, and the colors lie between the handle centers. */
+.tone-track { position: relative; height: 22px; }
+.tone-track canvas { position: absolute; inset: 6px; width: calc(100% - 12px); height: 10px; border-radius: 3px; }
+.tone-track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: none;
+  pointer-events: none;
+  appearance: none;
+}
+.tone-track input.is-above { z-index: 1; }
+.tone-track input::-webkit-slider-runnable-track { height: 100%; background: none; }
+.tone-track input::-moz-range-track { height: 100%; background: none; }
+.tone-track input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 22px;
+  background: var(--accent);
+  border: 2px solid #0a0d1a;
+  border-radius: 4px;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+.tone-track input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 12px;
+  height: 22px;
+  background: var(--accent);
+  border: 2px solid #0a0d1a;
+  border-radius: 4px;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+.tone-track input:focus-visible { outline: none; }
+.tone-track input:focus-visible::-webkit-slider-thumb { background: #fff; }
+.tone-track input:focus-visible::-moz-range-thumb { background: #fff; }
+.tone-threshold { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding-top: 6px; border-top: 1px solid var(--line); }
+#results-sidebar .results-range .tone-number { flex: 0 0 4.8em; }
+.tone-threshold .color-preview { margin: 0 0 0 auto; }
+.zoom-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#results-sidebar .zoom-heading label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-workspace #results-zoom-reset { flex: none; padding: 1px 5px; font-size: 11px; }
 .manual-picks { display: grid; gap: 4px; }
+.manual-map-area { display: grid; gap: 4px; }
 .manual-map-collection { display: grid; gap: 3px; }
 .manual-map-collection select { width: 100%; }
 .manual-map-displayed { display: grid; gap: 4px; overflow-wrap: anywhere; color: var(--muted); }
 .manual-map-displayed button { justify-self: start; }
 #manual-mask-label { color: var(--muted); font-size: 12px; }
 .manual-pick { display: grid; grid-template-columns: minmax(0, 1fr) 28px; grid-auto-rows: 28px; gap: 5px; }
-.manual-pick:not(:last-child) { margin-bottom: 4px; }
+.manual-pick:not(:last-child), .manual-map-area .manual-pick { margin-bottom: 4px; }
 .manual-pick .pick-add { font-size: 16px; line-height: 1; font-weight: 600; }
 .manual-map-heading { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .viewer-workspace #manual-map-shortcut {
@@ -434,7 +680,8 @@
   .map-select option { min-width: 0; padding: 4px 7px; overflow-wrap: anywhere; }
   .map-select option:hover, .map-select option:focus-visible { background: #172a53; }
 }
-#manual-layers pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.grid-details pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+#results-sidebar .grid-details summary { margin-top: 0; }
 .manual-style { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; border-top: 1px solid var(--line); padding-top: 5px; }
 .color-notice { color: var(--muted); padding-top: 5px; }
 .color-preview {
@@ -462,15 +709,18 @@
     flex: 1 0 100%;
     min-width: 0;
   }
-  #background-readout { max-width: min(60%, 34em); }
   .toolbar-notifications { flex: 1 1 0; }
-  /* Side by side, the navigation and the disclaimer would leave no room for the readout. */
-  .results-status { grid-template-columns: minmax(0, 1fr) auto; }
-  .footer-readouts { grid-row: 1 / 3; }
-  #ras-controls { grid-column: 2; grid-row: 1; }
-  .viewer-disclaimer { grid-column: 2; grid-row: 2; }
+  /* Side by side, the navigation and the disclaimer would leave no room for the readouts. */
+  .results-status { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .footer-readouts { grid-row: 1 / 4; }
+  .viewer-disclaimer { grid-column: 2; grid-row: 3; }
 }
 @media (max-width: 650px) {
+  /* Too little room: the sidebar already lies over the image. */
+  .results-canvas { --color-bar-width: 0px; }
+  #color-bar { display: none; }
+  /* The header's first row has no room for one more button. The "?" key still shows the list. */
+  #shortcut-button { display: none; }
   #results-rescan { font-size: 11px; }
   .results-layout { --sidebar-max: min(560px, 76vw); }
   #results-sidebar { position: absolute; z-index: 1; inset: 0 auto 0 0; }
@@ -478,12 +728,14 @@
     left: var(--sidebar-width);
   }
   .results-canvas { overflow: visible; }
-  .footer-readouts { grid-column: 1 / -1; grid-row: 1; height: min(5.6em, 7.4dvh); }
+  /* The place has the first line, and the readouts are that much lower, so that the footer is no taller. */
+  .results-status #position { grid-column: 1 / -1; grid-row: 1; }
+  .footer-readouts { grid-column: 1 / -1; grid-row: 2; height: calc(min(5.6em, 7.4dvh) - 1.2em - 2px); }
   .viewer-disclaimer { max-width: 13em; }
-  #ras-controls { grid-column: 1; grid-row: 2; justify-content: flex-end; }
+  #ras-controls { grid-column: 1; grid-row: 3; justify-content: flex-end; }
 }
 @media (max-width: 480px) {
-  .footer-readouts { grid-column: 1; }
-  .viewer-disclaimer { grid-row: 1; max-width: 10em; }
+  .results-status #position, .footer-readouts { grid-column: 1; }
+  .viewer-disclaimer { grid-row: 1 / 3; max-width: 10em; }
   #ras-controls { grid-column: 1 / -1; }
 }

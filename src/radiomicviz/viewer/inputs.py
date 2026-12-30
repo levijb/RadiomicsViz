@@ -104,6 +104,13 @@ def check_space(base, overlay):
         raise VolumeError("disjoint", "disjoint physical extents")
 
 
+def check_beside(base, other):
+    """A second image is shown beside the background, at the same physical position."""
+    if other.series:
+        raise VolumeError("frame", "a 4D sequence cannot be shown side by side. Choose a 3D image")
+    check_space(base, other)
+
+
 def compare_grids(base, overlay):
     """Classify overlapping grids using RAS voxel centers and header tolerances."""
     def directions(grid):
@@ -197,8 +204,12 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
             return grid, revision, None
         return pair(grid, revision, _inspect_source(base.path))
 
+    # A workspace on this computer has one user, whose tabs share what they confirmed. Any other page, and a
+    # workspace that other computers reach, keeps it for each browser.
+    own = bool(manual) and not manual.shared
+
     def order_confirmed(layer, revision):
-        if manual:
+        if own:
             return manual.order_confirmed(base.id, layer.id, revision)
         return session.get(layer.id) == revision
 
@@ -233,7 +244,8 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
                 if layer.kind == "map":
                     info["feature"] = layer.title
                 info["categorical"] = layer.kind == "labels"
-                if layer != base and (base is None or layer.kind == "image" or layer.id not in requested):
+                # Of the other images, only one that is asked for is inspected: to show it beside the background.
+                if layer != base and (base is None or layer.id not in requested):
                     continue
             try:
                 if layer == base and source_issue:
@@ -246,6 +258,10 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
                     if source_issue:
                         raise source_issue
                     _, revision, driver = pair(grid, revision, source)
+                elif manual and layer != base:
+                    if source_issue:
+                        raise source_issue
+                    check_beside(source[0], grid)
                 info.update(revision=revision, same_order=bool(driver and order_confirmed(layer, revision)),
                             can_pair=bool(driver and grid.series and driver.series and driver.frames == grid.frames))
                 if driver:
@@ -254,7 +270,7 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
                 info.update(error=error.message)
         if manual:
             return jsonify(files=entries, background=base.id if base else None, workspace=manual.id,
-                           map_collections=manual.map_collections())
+                           map_collections=manual.map_collections(), opened=manual.opened)
         return jsonify(entries)
 
     @app.route("/api/files/<lid>", methods=["GET", "POST"])
@@ -262,17 +278,23 @@ def _register_file_routes(app, volumes, layers, *, cache_mb, base=None, manual=N
         layer = (manual.layers if manual else layers).get(lid)
         if layer is None:
             abort(404)
-        if manual and (base is None or (layer.kind == "image" and layer.id != base.id)):
+        if manual and base is None:
+            abort(404)
+        # Another image than the background is served only to be shown beside it.
+        beside = bool(manual) and layer.kind == "image" and layer.id != base.id
+        if beside and (request.args.get("beside") != "1" or request.method != "GET"):
             abort(404)
         independent = request.args.get("independent") == "1" and layer.kind != "image"
         grid, revision, driver = inspect(layer, independent=independent)
         if request.args.get("revision") != revision:
             return jsonify(message="File geometry changed. Select the layer again to review its geometry."), 409
+        if beside:
+            check_beside(_inspect_source(base.path)[0], grid)
         if request.method == "POST":
             if (request.args.get("same_order") != "1" or driver is None or grid.series is None
                     or driver.series is None or grid.frames != driver.frames):
                 raise VolumeError("frame", "Use overlapping sequences with the same frame count.")
-            if manual:
+            if own:
                 from .launcher import STUDY_HEADER, stale_study
 
                 if not manual.confirm_order(request.headers.get(STUDY_HEADER), base.id, lid, revision):

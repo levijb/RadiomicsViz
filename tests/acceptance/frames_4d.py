@@ -15,7 +15,7 @@ import nibabel as nib
 import numpy as np
 from playwright.sync_api import expect, sync_playwright
 
-from browser import observe_renderer, page_at, resize, server
+from browser import observe_renderer, page_at, position, resize, server
 from fixtures import snapshot_tree, write_csv, write_json
 from zone_click import assert_clear, assert_selected, assert_voxel, click_label, field, setup
 from zone_fixtures import BLOCKED, KEY, fingerprint, indexed as indexed_zones
@@ -100,7 +100,7 @@ def go_to_landmark(page):
     for axis, value in zip("ras", WORLD):
         page.locator("#world-" + axis).fill(str(value))
     page.locator("#world-go").click()
-    expect(page.locator("#readout")).to_contain_text(WORLD_TEXT)
+    expect(position(page)).to_contain_text(WORLD_TEXT)
 
 
 def frame(page, index):
@@ -113,7 +113,8 @@ def read(page, value, *overlays, direct=False, image=None):
         expected = [f"Position (RAS mm)  {WORLD_TEXT}", f"{image or 't1.nii.gz'}  {value}", *overlays]
         expect(locator).to_have_text("\n".join(expected), use_inner_text=True)
     else:
-        expected = [f"Position (RAS mm)  {WORLD_TEXT}"]
+        expect(page.locator("#position")).to_have_text(f"Position (RAS mm)  {WORLD_TEXT}")
+        expected = []
         background = page.locator("#background-readout")
         if image == "Unmapped labels":
             expected.append(f"{image}  |  Label: {value}")
@@ -526,7 +527,7 @@ def budgets(exe, browser, work, root):
     compressed = write_volume(root / "long.nii.gz", data, np.eye(4), image_type=nib.Nifti2Image)
     env = dict(os.environ, RADIOMICVIZ_FRAME_FRAME_BYTES="1024", RADIOMICVIZ_FRAME_EXPANDED_BYTES="4096",
                RADIOMICVIZ_FRAME_LIVE_BYTES="70000", RADIOMICVIZ_FRAME_CACHE_BYTES="2200")
-    with server(exe, ["--image", compressed], work, env=env) as url, page_at(browser, url) as page:
+    with server(exe, ["--simple", "--image", compressed], work, env=env) as url, page_at(browser, url) as page:
         readout, position = page.locator("#readout"), page.locator("#frame-position")
         print("Gzip limits in bytes: 1024 per frame, 4096 expanded, 70000 live, 2200 retained.")
         expect(position).to_have_text("1 / 12")
@@ -576,7 +577,7 @@ def budgets(exe, browser, work, root):
         stream.write(gzip.compress(header.binaryblock + bytes(4)))
         for value in range(1, 21):
             stream.write(gzip.compress(np.full(shape, value, np.float32).tobytes(), 1))
-    with server(exe, ["--image", large], work) as url, page_at(browser, url) as page:
+    with server(exe, ["--simple", "--image", large], work) as url, page_at(browser, url) as page:
         expect(page.locator("#frame-position")).to_contain_text("1 / 20")
         frame(page, 19)
         expect(page.locator("#frame-position")).to_contain_text("20 / 20")
@@ -591,7 +592,7 @@ def main(exe):
         index, invalid = fixtures(root)
         before = snapshot_tree(root)
         browser = runtime.chromium.launch(args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
-        with server(exe, ["--image", root / "t1.nii.gz", "--mask", root / "roi.nii",
+        with server(exe, ["--simple", "--image", root / "t1.nii.gz", "--mask", root / "roi.nii",
                           "--labels", root / "unmapped.nii"], work) as url, page_at(browser, url) as page:
             direct(page)
         with server(exe, ["--results", index], work) as url, page_at(browser, url) as page:

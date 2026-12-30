@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from ._frames import FrameStore
 from ._volumes import VolumeError, VolumeStore, is_nifti
-from .inputs import _file_layers, _inspect_source, check_space, spatial_grid
+from .inputs import _file_layers, _inspect_source, check_beside, check_space, spatial_grid
 
 
 @contextmanager
@@ -33,6 +33,38 @@ class ManualFiles:
         self._frame_orders = {}
         self._study = None
         self._lock = threading.Lock()
+        # What a command line asked to show: a background, and the overlays that start on it.
+        self.opened = None
+        # Whether users at other computers see these files too. What one of them confirms is then theirs alone.
+        self.shared = False
+
+    def open(self, image, masks=(), maps=()):
+        """Start with the files of a command line. Returns the background.
+
+        Masks and label maps are both shown as segmentations. An error names the file as it was typed.
+        """
+        def checked(kind, path, background=None):
+            try:
+                layer = self.add(kind, [path], background=background)[0]
+                if background is not None:
+                    # A picked sequence may lie elsewhere, to be inspected on its own. One that is named as an
+                    # overlay of this image is meant to be shown on it.
+                    grid = spatial_grid(layer.path)
+                    if grid.series:
+                        check_space(spatial_grid(background.path), grid)
+                return layer
+            except VolumeError as error:
+                reason = error.__cause__ if isinstance(error.__cause__, VolumeError) else error
+                raise VolumeError(error.code, f"{path.name}: {reason}") from None
+            except (OSError, RuntimeError):
+                raise VolumeError("changed", f"{path.name}: the file cannot be read") from None
+
+        background = checked("image", image)
+        shown = [checked("labels", path, background) for path in masks]
+        loose = [checked("map", path, background) for path in maps]
+        self.opened = {"background": background.id, "masks": list(dict.fromkeys(layer.id for layer in shown)),
+                       "map": loose[0].id if loose else ""}
+        return background
 
     def activate(self, study):
         with self._lock:
@@ -58,12 +90,18 @@ class ManualFiles:
             titles[layer.id] = f"{layer.title} ({number})" if number > 1 and not self.blind else layer.title
         return titles
 
-    def validate(self, layer, background=None):
+    def validate(self, layer, background=None, beside=False):
+        """Check a picked file, against the background if it will be shown with it.
+
+        ``beside`` is for an image that is shown next to the background instead of over it.
+        """
         if background is not None:
             with _named(background):
                 base = spatial_grid(background.path)
         with _named(layer):
             grid, revision = _inspect_source(layer.path)
+            if beside:
+                check_beside(base, grid)
             if grid.series:
                 self.frames.check(layer.path, grid.series, layer.kind)
                 if _inspect_source(layer.path)[1] != revision:
@@ -73,9 +111,9 @@ class ManualFiles:
                     check_space(base, grid)
                 self.volumes.layer(layer.path, expected_geometry=grid.geometry, label_map=layer.kind == "labels")
 
-    def add(self, kind, paths, *, background=None):
+    def add(self, kind, paths, *, background=None, beside=False):
         resolved = (path.resolve(strict=True) for path in paths)
-        selected = self._add(kind, resolved, validate=lambda layer: self.validate(layer, background))
+        selected = self._add(kind, resolved, validate=lambda layer: self.validate(layer, background, beside))
         if kind == "map":
             self._loose_maps = tuple(dict.fromkeys((*self._loose_maps, *(layer.id for layer in selected))))
         return selected

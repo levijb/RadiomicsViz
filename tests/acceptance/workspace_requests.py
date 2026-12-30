@@ -87,7 +87,9 @@ def go(page, *world):
 
 
 def position(page, *world):
-    expect(page.locator("#readout")).to_contain_text("Position (RAS mm)  " + ", ".join(map(str, world)))
+    # Above the RAS boxes in a workspace, and the first line of the readout on the plain page.
+    expect(page.locator("#position, #readout").last).to_contain_text(
+        "Position (RAS mm)  " + ", ".join(map(str, world)))
 
 
 def crosshair_position(page, _):
@@ -521,7 +523,7 @@ def main(exe, python, *selected):
             values = np.random.default_rng(4).integers(1, 90, (*SHAPE, 3)).astype(np.int16)
             base = volume(work / "direct", "Base.nii", values)
             overlay = volume(work / "direct", "Overlay.nii", values.astype(np.float32), (20, 0, 0))
-            with server(exe, ["--image", base, "--map", overlay], work) as url, page_at(browser, url) as page:
+            with server(exe, ["--simple", "--image", base, "--map", overlay], work) as url, page_at(browser, url) as page:
                 check(page)
 
         try:

@@ -147,7 +147,7 @@ def check_viewer(exe, screenshot):
                             click_world(page, world, plane)
                         assert clicked.value.ok
                         expect(page.locator("#readout")).to_contain_text("Fixed k2  |  Label: 2")
-                        expect(page.locator("#readout")).to_contain_text(", ".join(f"{v:.3f}".rstrip("0").rstrip(".") for v in world))
+                        expect(page.locator("#position")).to_contain_text(", ".join(f"{v:.3f}".rstrip("0").rstrip(".") for v in world))
                         assert_selected(page, zone="1", name="central_habitat", label=2, modality=modality,
                                         status="Complete", reason="", value=measurement)
                     print(f"Synthetic axial, coronal, sagittal: label 2, zone 1, {modality} Mean {measurement}.")

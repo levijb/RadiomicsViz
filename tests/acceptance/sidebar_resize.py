@@ -112,7 +112,7 @@ def manual(page, base, alternate, long_mask, map_name):
     world = (-2, 1, 0)
     click_world(page, world)
     readout = page.locator("#readout")
-    expect(readout).to_contain_text("Position (RAS mm)  -2, 1, 0")
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  -2, 1, 0")
     expect(readout).to_contain_text(f"{long_mask}  |  Label: 7")
     expect(readout).to_contain_text(f"{map_name}  |  Voxel value: 35")
     before = readout.text_content()
@@ -164,8 +164,11 @@ def manual(page, base, alternate, long_mask, map_name):
     # Opened details survive the frame change above. Close them to measure the panels alone.
     expect(panel.locator("details")).to_have_attribute("open", "")
     panel.get_by_text("Spatial geometry information").click()
-    # The folder chooser and displayed map summary add rows to the loaded panel.
-    page.set_viewport_size({"width": 1200, "height": 1650})
+    # A window that is tall enough for everything in the sidebar. How tall that is depends on the fonts,
+    # which are larger on Linux, so the sidebar says how much it lacks.
+    page.set_viewport_size({"width": 1200, "height": 2200})
+    lacking = assert_width(page, NARROW)
+    page.set_viewport_size({"width": 1200, "height": 2240 + lacking["scrollHeight"] - lacking["clientHeight"]})
     fits = assert_width(page, NARROW)
     assert fits["scrollWidth"] == fits["clientWidth"] and fits["scrollHeight"] == fits["clientHeight"], fits
     assert fits["width"] - fits["clientWidth"] == 1, fits
@@ -204,7 +207,7 @@ def results(page, fixture, world, measurements):
     click_world(page, world)
     locator = page.locator("#readout")
     world_text = ", ".join(f"{v:.3f}".rstrip("0").rstrip(".") for v in world)
-    expect(locator).to_contain_text(world_text)
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  " + world_text)
     expect(locator).to_contain_text("Fixed k2  |  Label: 2")
     expected = dict(zone="1", name="central_habitat", label=2, modality="T1",
                     status="Complete", reason="", value=measurements["T1"])
@@ -233,7 +236,7 @@ def results(page, fixture, world, measurements):
     assert view_state(page) == state
     assert_selected(page, **expected)
     expect(report).to_contain_text("Synthetic indexed QC record")
-    expect(locator).to_contain_text(world_text)
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  " + world_text)
     expect(locator).to_contain_text("Fixed k2  |  Label: 2")
     assert not requests, requests
     footer(page)
@@ -254,7 +257,7 @@ def results(page, fixture, world, measurements):
     with page.expect_response(lambda response: "/zone?" in response.url) as selected:
         click_world(page, world)
     assert selected.value.ok
-    expect(locator).to_contain_text(world_text)
+    expect(page.locator("#position")).to_have_text("Position (RAS mm)  " + world_text)
     expect(locator).to_contain_text("Fixed k2  |  Label: 2")
     assert_selected(page, **expected)
     print(f"Results sidebar kept physical point {world_text}, label 2, zone 1, "

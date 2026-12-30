@@ -10,7 +10,9 @@
 {% macro layer_style(key, title, opacity) %}
 <fieldset data-results-layer="{{ key }}" hidden>
   <legend>{{ title }}</legend>
-  <label class="results-check"><input type="checkbox" data-visible checked autocomplete="off"> Show {{ title if title.startswith("ROI") else title | lower }}</label>
+  <div class="layer-show">
+    <label class="results-check"><input type="checkbox" data-visible checked autocomplete="off"> Show {{ title if title.startswith("ROI") else title | lower }}</label>
+  </div>
   <label>Opacity
     <span class="results-range">
       <input type="range" min="0" max="1" step="0.05" value="{{ opacity }}" data-opacity aria-label="{{ title }} opacity" autocomplete="off">
@@ -18,16 +20,19 @@
     </span>
   </label>
   <div data-color></div>
+  <div data-outline></div>
+  <div data-tone></div>
 </fieldset>
 {% endmacro %}
 <body class="viewer-workspace {{ source }}-viewer" data-blind="{{ 'true' if blind else 'false' }}"
-      {% if desktop_study %}data-study="{{ desktop_study }}"{% endif %}>
+      {% if desktop_study %}data-study="{{ desktop_study }}"{% if not dialogs %} data-dialogs="off"{% endif %}{% endif %}>
 <header class="topbar">
   {% if desktop_study %}
-  <details id="viewer-file">
+  <details id="viewer-file"{% if not dialogs %} hidden{% endif %}>
     <summary>File</summary>
     <div class="file-actions">
       <button type="button" data-pick="image">Open background image…</button>
+      <button type="button" data-pick="compare" data-overlay disabled autocomplete="off">Compare with another scan…</button>
       <button type="button" data-pick="segmentation" data-overlay disabled autocomplete="off">Add mask / segmentation…</button>
       <div class="file-group" role="group" aria-label="Quantitative map">
         <span>Quantitative map</span>
@@ -42,9 +47,6 @@
   {% endif %}
   <h1>RadiomicsViz viewer</h1>
   <div class="toolbar-status">
-    <div id="background-readout" class="readout" aria-live="polite">
-      <span class="workspace-title" id="image-name"></span><span id="background-voxel-value"></span>
-    </div>
     <div class="toolbar-notifications">
       <div class="notice-tray" id="viewer-notices">
         {% if desktop_study %}
@@ -65,8 +67,46 @@
       <span class="workspace-title" id="results-run"></span>
       <button id="results-rescan" type="button" autocomplete="off">Refresh files</button>
     {% endif %}
+    <button id="save-picture" type="button" popovertarget="save-picture-options" aria-expanded="false"
+            disabled autocomplete="off">Save picture…</button>
+    <button id="shortcut-button" type="button" popovertarget="shortcut-list" aria-expanded="false"
+            aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button>
   </div>
 </header>
+<div id="shortcut-list" popover role="dialog" aria-labelledby="shortcut-title">
+  <h2 id="shortcut-title">Keyboard shortcuts</h2>
+  <dl>
+    <div><dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Next or previous slice of the pane under the pointer</dd></div>
+    <div><dt><kbd>←</kbd><kbd>→</kbd></dt><dd>One voxel left or right in that pane</dd></div>
+    <div><dt><kbd>Shift</kbd>+ scroll</dt><dd>Five slices at a time</dd></div>
+    <div><dt><kbd>Ctrl</kbd>+ scroll</dt><dd>Zoom the slice under the pointer, as a pinch on a touchpad does</dd></div>
+    <div><dt><kbd>,</kbd><kbd>.</kbd></dt><dd>Previous or next frame of a 4D image</dd></div>
+    <div><dt><kbd>1</kbd><kbd>2</kbd></dt><dd>Multi view or 3D view</dd></div>
+    <div><dt><kbd>H</kbd></dt><dd>Hide the overlays while held</dd></div>
+    <div><dt><kbd>C</kbd></dt><dd>Crosshairs on or off</dd></div>
+    <div><dt><kbd>+</kbd><kbd>−</kbd></dt><dd>Zoom in or out</dd></div>
+    <div><dt><kbd>R</kbd></dt><dd>Reset zoom</dd></div>
+    <div><dt><kbd>?</kbd></dt><dd>Show or hide this list</dd></div>
+  </dl>
+  <p>Click the image first. Keys keep their own use in fields, lists, sliders and open menus.</p>
+</div>
+<div id="save-picture-options" popover role="dialog" aria-label="Save picture">
+  <canvas id="save-picture-preview" aria-label="Preview of the picture"></canvas>
+  <label><input id="save-picture-letters" type="checkbox" checked autocomplete="off"> Direction letters</label>
+  <label><input id="save-picture-crosshairs" type="checkbox" autocomplete="off"> Crosshairs</label>
+  <label><input id="save-picture-bar" type="checkbox" autocomplete="off"> Color bar</label>
+  <div class="tone-row">
+    <span class="tone-title">Size</span>
+    <span class="tone-pair" role="group" aria-label="Picture size">
+      <button type="button" data-size="1" title="As large as on the page">1×</button>
+      <button type="button" data-size="2">2×</button>
+      <button type="button" data-size="4">4×</button>
+    </span>
+  </div>
+  <p id="save-picture-note"></p>
+  <p id="save-picture-problem" role="alert" hidden></p>
+  <button id="save-picture-save" type="button">Save PNG</button>
+</div>
 <main class="results-layout">
   <aside id="results-sidebar" aria-label="Viewer controls">
     <section class="results-section" aria-labelledby="results-view-title">
@@ -79,8 +119,9 @@
         {% include "manual_controls.html" %}
       {% endif %}
       <label class="results-check"><input id="results-crosshairs" type="checkbox" checked autocomplete="off"> Crosshairs</label>
+      <label class="results-check"><input id="results-colorbar" type="checkbox" checked autocomplete="off"> Color bar</label>
       <div class="zoom-heading">
-        <label for="results-zoom">Zoom</label>
+        <label for="results-zoom" title="Ctrl + scroll, or a pinch on a touchpad, zooms the slice under the pointer. Shift + scroll moves 5 slices at a time.">Zoom <span class="zoom-hint">(Ctrl + scroll)</span></label>
         <button id="results-zoom-reset" type="button">Reset zoom</button>
       </div>
       <div class="results-range">
@@ -92,12 +133,15 @@
     </section>
     {% if source == "manual" %}
       {% include "frame_controls.html" %}
+      <section id="manual-scan" aria-label="Background appearance"></section>
+      <section id="compare-panel" aria-label="Second scan appearance" hidden></section>
       <section id="manual-layers" aria-label="Layer appearance"></section>
     {% elif source == "results" %}
     <section class="results-section" aria-labelledby="results-layers-title">
       <h2 id="results-layers-title">Layers</h2>
       <label>Region <select id="results-region" autocomplete="off"></select></label>
       <label>Background <select id="results-image" autocomplete="off"></select></label>
+      <label id="results-compare-control" hidden>Compare with <select id="results-compare" autocomplete="off"></select></label>
       <label>Overlay <select id="results-overlay" autocomplete="off"></select></label>
       <label id="results-roi-control" hidden>ROI mask <select id="results-roi" autocomplete="off"></select></label>
       <label id="independent-control" class="results-check" hidden><input id="independent-overlay" type="checkbox" autocomplete="off"> Inspect overlay independently</label>
@@ -110,6 +154,7 @@
       {{ layer_style('roi', 'ROI mask', 0.3) }}
       {{ layer_style('overlay', 'Overlay', 0.65) }}
     </section>
+    <section id="compare-panel" aria-label="Second scan appearance" hidden></section>
     <fieldset id="results-reconnect" hidden>
       <legend>Reconnect an external image</legend>
       <label>Image <select id="reconnect-image" autocomplete="off"></select></label>
@@ -130,18 +175,39 @@
   <div id="results-sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical"
        aria-controls="results-sidebar" aria-label="Resize sidebar" title="Drag to resize. Double-click to reset."></div>
   <div class="results-canvas">
-    <canvas id="gl" aria-label="Image viewer"></canvas>
-    <canvas id="slice-crosshairs" aria-hidden="true"></canvas>
+    <div class="view" id="view-main">
+      <canvas id="gl" aria-label="Image viewer"></canvas>
+      <canvas id="slice-crosshairs" aria-hidden="true"></canvas>
+      <p class="view-name" id="view-name" hidden></p>
+    </div>
+    <div class="view" id="view-compare" hidden>
+      <canvas id="gl-compare" aria-label="Viewer of the second scan"></canvas>
+      <canvas id="slice-crosshairs-compare" aria-hidden="true"></canvas>
+      <p class="view-name" id="compare-name"></p>
+    </div>
+    <button id="compare-link" type="button" aria-pressed="true" hidden autocomplete="off">Linked</button>
     {% set idle = source == "manual" and not background %}
     <p id="canvas-status"{% if not idle %} class="is-loading"{% endif %}>{{ "Click File to begin." if idle else "Loading…" }}</p>
+    <div id="color-bar" role="group" aria-label="Color bar" hidden>
+      <p id="color-bar-name"></p>
+      <div id="color-bar-scale">
+        <canvas id="color-bar-ramp" aria-hidden="true"></canvas>
+        <div id="color-bar-ticks" aria-hidden="true"></div>
+        <output id="color-bar-value" aria-label="Value at the crosshair" hidden></output>
+      </div>
+    </div>
     <button id="results-sidebar-toggle" type="button" aria-controls="results-sidebar" aria-expanded="true"
             aria-label="Hide sidebar" title="Hide sidebar">‹</button>
   </div>
 </main>
 <footer class="results-status">
   <div class="footer-readouts" aria-live="polite">
+    <div id="background-readout" class="readout">
+      <span class="workspace-title" id="image-name"></span><span id="background-voxel-value"></span>
+    </div>
     <div id="readout" class="readout"></div>
   </div>
+  <div id="position" class="readout" aria-live="polite"></div>
   {% include "ras_controls.html" %}
   <span class="viewer-disclaimer">{{ disclaimer }}</span>
 </footer>
@@ -152,7 +218,12 @@
   <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>
   <script src="{{ url_for('static', filename='colors.js') }}"></script>
   <script src="{{ url_for('static', filename='frames.js') }}"></script>
+  <script src="{{ url_for('static', filename='display.js') }}"></script>
   <script src="{{ url_for('static', filename='panes.js') }}"></script>
+  <script src="{{ url_for('static', filename='outlines.js') }}"></script>
+  <script src="{{ url_for('static', filename='compare.js') }}"></script>
+  <script src="{{ url_for('static', filename='picture.js') }}"></script>
+  <script src="{{ url_for('static', filename='shortcuts.js') }}"></script>
   {% if source == "results" %}
     <script src="{{ url_for('static', filename='zone_selection.js') }}"></script>
     <script src="{{ url_for('static', filename='results.js') }}"></script>

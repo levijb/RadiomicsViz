@@ -132,6 +132,12 @@ def resize(page, width, height):
     }""", arg=[width, height])
 
 
+def position(page):
+    """Where a page says which RAS position the crosshair has: above the RAS boxes in a workspace, and as the
+    first line of the readout on the other pages."""
+    return page.locator("#position, #readout").last
+
+
 def click_world(page, world, plane="Axial"):
     """Project the known native landmark onto the canvas and click its screen position."""
     page.locator("#gl").scroll_into_view_if_needed()
@@ -304,7 +310,7 @@ def main(exe):
         browser = playwright.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         print("Browser:", browser.version, flush=True)
         try:
-            args = ["--image", root / "image.nii.gz", "--mask", root / "left.nii.gz", "--mask", root / "right.nii.gz",
+            args = ["--simple", "--image", root / "image.nii.gz", "--mask", root / "left.nii.gz", "--mask", root / "right.nii.gz",
                     "--labels", root / "zones.nii.gz", "--map", root / "cropped.nrrd", "--map", root / "singular.nii",
                     "--map", root / "distant.nii.gz", "--map", root / "oversized.nii.gz"]
             before = snapshot_tree(root)
@@ -317,12 +323,12 @@ def main(exe):
                     expect(page.locator("#relationship")).to_be_empty()
             assert snapshot_tree(root) == before
             base, crop = geometry_edit_files(work / "geometry")
-            with server(exe, ["--image", base, "--map", crop], work) as url, page_at(browser, url) as page:
+            with server(exe, ["--simple", "--image", base, "--map", crop], work) as url, page_at(browser, url) as page:
                 check_geometry_changes(page, base, crop)
             wide = write_boundary_labels(root / "wide-labels.nrrd", 16777216)
             exact = write_boundary_labels(root / "exact-labels.nrrd", 16777215)
             before = snapshot_tree(root)
-            label_args = ["--image", root / "image.nii.gz", "--labels", wide, "--labels", exact]
+            label_args = ["--simple", "--image", root / "image.nii.gz", "--labels", wide, "--labels", exact]
             with server(exe, label_args, work) as url, page_at(browser, url) as page:
                 check_large_labels(page)
             assert snapshot_tree(root) == before

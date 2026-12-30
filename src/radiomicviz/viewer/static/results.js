@@ -5,7 +5,7 @@
   const canvas = get("gl");
   const picker = createZoneSelection(canvas);
   const regions = get("results-region"), images = get("results-image"), overlays = get("results-overlay");
-  const rois = get("results-roi"), independent = get("independent-overlay");
+  const rois = get("results-roi"), independent = get("independent-overlay"), compares = get("results-compare");
   const refresh = get("results-rescan"), message = get("results-message");
   const report = get("results-report"), info = get("results-info");
   let reportSelection = 0;
@@ -22,15 +22,19 @@
       output: fieldset.querySelector("output"),
     },
   ]));
+  // Each layer's contrast and threshold, for as long as the page is open.
+  const tones = new Map();
+  let lockedRange = null, colorBar, compare, outlines;
   let displayed = new Map(), lastView, setPaneReference, positionNotice = "";
   // "listing": the page is waiting for a file list that it will show. "roiOff": the user chose None.
   let listing = false, roiOff = false;
   let inventories = Promise.resolve();
-  const nv = createNiivue({
+  const viewerOptions = {
     isNearestInterpolation: true, isForceMouseClickToVoxelCenters: true, isSliceMM: true,
     isColorbar: false, crosshairWidth: 0.5, crosshairWidthUnit: "percent",
     backColor: [0, 0, 0, 1], loadingText: "", crosshairColor: [1, 0, 0, 1],
-  });
+  };
+  const nv = createNiivue(viewerOptions);
   const renderer = createFrameRenderer(nv, null, null, {
     loadStarted: () => setViewerLoading(true),
     displayLayers: readout.setLayers,
@@ -39,6 +43,70 @@
   });
   const nav = createFrameNavigation(nv, () => renderVolumes(), true);
   const redrawStyles = scheduleLayerRedraw(nv);
+
+  function toneChanged({drag}) {
+    if (drag) return redrawStyles.beginDrag(drag);
+    redrawStyles.schedule();
+    showColorBar();
+  }
+  for (const [key, style] of styles) {
+    style.tone = createToneControls({nv, changed: toneChanged, lock: key === "overlay"
+      ? {get: () => lockedRange, set: range => { lockedRange = range; }} : null});
+    style.fieldset.querySelector("[data-tone]").append(style.tone.node);
+    style.lines = createOutlineControls(() => showOutlines());
+    style.grid = createGridDetails();
+    style.fieldset.querySelector("legend").after(style.grid.node);
+    style.fieldset.querySelector("[data-outline]").append(style.lines.node);
+    style.fieldset.querySelector(".layer-show").append(style.lines.pair);
+  }
+
+  function showOutlines() {
+    // The masks on display whose style is Outline.
+    outlines?.set(Array.from(styles.values(), style => {
+      const item = style.item;
+      const settings = item?.classification && item.overlay && style.visible.checked && toneOf(item.id);
+      return settings?.outline ? {volume: item.volume, width: settings.outlineWidth ?? 2,
+        opacity: Number(style.opacity.value), color: item.slotColor} : null;
+    }).filter(Boolean));
+  }
+
+  function showColorBar() {
+    // The overlay if it is a map on display, or else the background.
+    const key = ["overlay", "image"].find(key => styles.get(key).tone.look && styles.get(key).visible.checked);
+    const item = key && displayed.get(key);
+    colorBar?.show(item ? {id: item.volume.id, volume: item.volume, name: item.name, look: styles.get(key).tone.look}
+      : null);
+  }
+
+  function toneOf(id) {
+    const key = region.id + "/" + id;
+    if (!tones.has(key)) tones.set(key, {});
+    return tones.get(key);
+  }
+
+  function chooseCompare() {
+    // Another image of the same visit and coordinate space can be shown beside the background.
+    const image = region?.layers.find(layer => layer.id === images.value && layer.availability === "present");
+    const choices = image ? region.layers.filter(layer => layer.role === "image" && layer.id !== image.id
+      && layer.availability === "present" && !layer.sequence && layer.space === image.space) : [];
+    options(compares, choices, "None");
+    get("results-compare-control").hidden = !choices.length;
+  }
+
+  function showCompare(image) {
+    const layer = image && region.layers.find(layer => layer.id === compares.value);
+    if (!layer) return compare.hide();
+    compare.show({
+      layer, url: layerUrl(layer) + "?revision=" + layer.revision + "&frame=0",
+      settings: toneOf(layer.id), beside: image.name,
+    }).catch(error => {
+      // Another choice made meanwhile is not this one's to undo.
+      if (error.name === "AbortError" || compares.value !== layer.id) return;
+      compare.hide();
+      compares.value = "";
+      setViewerNotice(message, layer.name + " — " + error.message, "error");
+    });
+  }
 
   function applyOpacity(style, item) {
     style.output.value = Number(style.opacity.value).toFixed(2);
@@ -52,6 +120,8 @@
     if (!item) {
       style.item = null;
       style.color.replaceChildren();
+      style.tone.hide();
+      style.lines.hide();
       return;
     }
     // Keep hidden volumes on the same physical grid and frame as visible volumes.
@@ -59,14 +129,26 @@
     const selected = config.choices.some(choice => choice.id === style.selected) ? style.selected : config.fallback;
     const apply = value => {
       const color = applyColor(item, config, value);
-      if (key === "overlay" && color) labelLegend(get("results-legend"), item, color, item.recorded);
+      if (!color) {
+        style.lines.hide();
+        style.tone.show(item, toneOf(item.id), item.name);
+        return;
+      }
+      style.tone.hide();
+      // On its own, a mask has no tissue under it to show, and NiiVue paints the first layer everywhere.
+      if (item.overlay) style.lines.show(toneOf(item.id), item.name);
+      else style.lines.hide();
+      if (key === "overlay") labelLegend(get("results-legend"), item, color, item.recorded);
     };
     if (style.item !== item) {
+      style.grid.text.textContent = describeGrid(volumeGrid(item.name, item.volume));
       style.item = item;
       colorMenu(style.color, item.name, config, selected, value => {
         style.selected = value;
         apply(value);
         nv.updateGLVolume();
+        showColorBar();
+        showOutlines();
       });
     }
     apply(selected);
@@ -161,6 +243,7 @@
     picker.setLayer(null);
     clearReport();
     readout.clear();
+    colorBar?.show(null);
     setViewerLoading(false);
   });
 
@@ -185,7 +268,8 @@
     displayed = active;
     get("results-legend").textContent = "";
     for (const key of styles.keys()) applyLayerStyle(key, displayed.get(key));
-    render.commit(drawn, world, JSON.stringify(region?.key.slice(0, 2)));
+    showColorBar();
+    if (render.commit(drawn, world, JSON.stringify(region?.key.slice(0, 2)))) showOutlines();
   }
 
   function currentPosition() {
@@ -283,6 +367,10 @@
         independent.checked = prior.independent;
         roiOff = prior.roiOff;
         chooseRois();
+        chooseCompare();
+        if (Array.from(compares.options).some(option => option.value === prior.compareId)) {
+          compares.value = prior.compareId;
+        }
         rois.value = prior.roiId;
         // Revalidate the previous image and its layers before restoring them.
         return renderVolumes({fresh: true, position: previousPosition, notice: error.message});
@@ -301,7 +389,9 @@
     if (label) picker.setLayer({viewer: nv, volume: label.volume, url: layerUrl(overlay) + "/zone",
       bindings: overlay.bindings, modalities: overlay.measurement_modalities, source});
     lastView = drawn.length ? {region: region?.id, imageId: active.has("image") ? image.id : "",
-      overlayId: overlays.value, roiId: rois.value, roiOff, driver, frame, independent: independent.checked} : null;
+      overlayId: overlays.value, roiId: rois.value, roiOff, driver, frame, independent: independent.checked,
+      compareId: compares.value} : null;
+    showCompare(active.has("image") ? image : null);
   }
 
   function chooseRois() {
@@ -329,11 +419,12 @@
     get("results-reconnect").hidden = externals.length === 0;
     if (defaultImage) roiOff = false;
     chooseRois();
+    chooseCompare();
     listFiles();
   }
 
   async function update(change) {
-    const controls = [regions, images, overlays, rois, independent, refresh, get("frame-index")];
+    const controls = [regions, images, overlays, rois, compares, independent, refresh, get("frame-index")];
     const restoreFocus = keepFocus();
     for (const control of controls) control.disabled = true;
     picker.setLayer(null);
@@ -348,6 +439,7 @@
         nav.choose(null);
         nav.pending();
         displayVolumes(revalidation, [], new Map());
+        compare.hide();
         lastView = null;
         setViewerLoading(true);
         const prior = regions.value;
@@ -383,7 +475,12 @@
     independent.checked = false;
     roiOff = false;
     chooseRois();
+    chooseCompare();
     renderVolumes({rollbackImage: true});
+  });
+  compares.addEventListener("change", () => {
+    if (lastView) lastView.compareId = compares.value;
+    showCompare(displayed.get("image"));
   });
   overlays.addEventListener("change", () => {
     independent.checked = false;
@@ -399,10 +496,13 @@
     if (event.target.matches("[data-opacity]")) redrawStyles.beginDrag(event);
   });
   layerStyles.addEventListener("input", event => {
+    if (!event.target.matches("[data-visible], [data-opacity]")) return;
     const key = event.target.closest("[data-results-layer]")?.dataset.resultsLayer;
     if (key && displayed.has(key)) {
       applyOpacity(styles.get(key), displayed.get(key));
       redrawStyles.schedule(event.target.matches("[data-visible]"));
+      showColorBar();
+      showOutlines();
     }
   });
   get("reconnect-submit").addEventListener("click", async (event) => {
@@ -441,8 +541,23 @@
   });
   try {
     await nv.attachToCanvas(canvas);
-    setPaneReference = bindWorkspaceControls(nv);
-    nv.onLocationChange = readout.show;
+    setPaneReference = bindWorkspaceControls(nv, {beside: () => compare?.partner(nv)});
+    compare = createCompareView({viewer: nv, options: viewerOptions, onValue: readout.setBeside, onTone() {}});
+    capFadeOpacity(nv);
+    outlines = createOutlines(nv);
+    colorBar = createColorBar(nv);
+    createPictureSaver({viewer: nv, compare, colorBar});
+    createShortcuts({viewer: nv, compare});
+    nv.onLocationChange = location => {
+      readout.show(location);
+      colorBar.locate(location);
+      compare.locate(location);
+    };
+    // The right mouse button and a double-click set the first layer's contrast.
+    nv.onIntensityChange = volume => {
+      const style = Array.from(styles.values()).find(style => style.tone.volume === volume);
+      style?.tone.adopt(volume.cal_min, volume.cal_max);
+    };
     await update("initial");
   } catch (error) {
     setViewerNotice(message, error.message, "error");

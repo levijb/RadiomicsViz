@@ -12,6 +12,8 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - `radiomicviz view` starts an empty workspace (File menu). Direct inputs, one mode at a time:
   `--image T1.nii.gz [--mask] [--labels] [--map]`, `--results BUNDLE [--source-root study=PATH]`,
   `--manifest .../regions_manifest.csv`, `--dataset PUBLICATION_ROOT`.
+- `--image` opens the same workspace on the named files (`ManualFiles.open()`), and `--image ... --simple` the
+  plain page (`direct.html`), which `--dataset` also uses. Most browser scripts for the plain page pass `--simple`.
 - Headless or agent runs: add `--no-browser`. The printed URL holds a launch token. Binds 127.0.0.1; any other host needs `--allow-remote`.
 
 ## Tests
@@ -19,8 +21,9 @@ Read-only local browser viewer (Flask + vendored NiiVue) for NIfTI/NRRD images, 
 - Acceptance (Playwright) needs a controller env on a supported Python: `pip install -r tests/acceptance/requirements.txt` and `python -m playwright install chromium`, then
   `python tools/check_split.py viewer-wheel | zone-click | frames-4d | coexist --viewer-only`.
   Each builds a wheel, installs it in a fresh venv under the system temp dir (must be outside the checkout) and copies the wheel to `dist/`. Never run with `python -O`.
-- `viewer-wheel` is slow (18 legacy-command redirect cases, 23 acceptance scripts, then pytest; about 9.5 min here): run it in the background. The other three checks take 1–2.5 min each.
+- `viewer-wheel` is slow (18 legacy-command redirect cases, 29 acceptance scripts, then pytest; about 14 min here): run it in the background. The other three checks take 1–2.5 min each.
 - To iterate on one browser script, install a built wheel in a venv and run `python tests/acceptance/<script>.py <radiomicviz exe> [<viewer python>]`, with arguments as `tools/check_split.py` passes them. Set `RVZ_MANUAL_SCREENSHOTS=<dir>` to keep screenshots.
+- The pages forbid `eval` (CSP). Playwright's first try of `page.wait_for_function` is exempt, but its later tries are not, so a predicate that calls `eval` fails only when it has to wait. Put the expression into the predicate's text instead.
 - After `page.set_viewport_size`, wait for NiiVue to relayout before reading pane geometry (see `resize()` in `browser.py`); reading too early returns the old layout. Rerun a browser failure once before debugging, and report that you did.
 - Anything a late response could overwrite takes a ticket from `latestRequest()` (`frames.js`) before its request and checks it afterwards. `manifest_requests.py` releases responses out of order for each such part of the `--manifest` viewer; `workspace_requests.py` does so for the manual and results workspaces.
 - The server decodes and sends one 4D frame at a time. The page must cancel or read every frame request it makes (`createFrameRenderer()` aborts superseded ones), or the slot stays busy for every tab.

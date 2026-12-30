@@ -5,16 +5,57 @@ function paneBounds(tile) {
   return [Math.min(x, x + w), y, Math.abs(w), h];
 }
 
-function bindWorkspacePanes(viewer, enabled) {
-  const overlay = document.getElementById("slice-crosshairs");
+function stepCrosshair(viewer, axis, count) {
+  // Move the crosshair `count` voxels of the first layer along an axis of the image (0, 1 or 2: towards right,
+  // anterior or superior). It ends in the middle of a voxel, and no further than the last one.
+  const size = viewer.volumes[0].dimsRAS[axis + 1];
+  const position = Array.from(viewer.scene.crosshairPos).slice(0, 3);
+  // From the voxel that holds the crosshair, as NiiVue counts it. The crosshair of an image with an even number
+  // of voxels starts between two.
+  const voxel = Math.min(size - 1, Math.max(0, Math.round(position[axis] * size - 0.5) + count));
+  const next = (voxel + 0.5) / size;
+  if (next === position[axis]) return;
+  position[axis] = next;
+  viewer.scene.crosshairPos = position;
+  viewer.drawScene();
+  viewer.createOnLocationChange();
+}
+
+function bindWorkspacePanes(viewer, enabled, {overlay: overlayId = "slice-crosshairs", beside = () => null} = {}) {
+  // `beside` gives the viewer that is shown next to this one, if there is one.
+  const overlay = document.getElementById(overlayId);
   const context = overlay.getContext("2d");
   const canvas = viewer.canvas;
   const axial = viewer.sliceTypeAxial, coronal = viewer.sliceTypeCoronal;
   const sagittal = viewer.sliceTypeSagittal, render = viewer.sliceTypeRender;
   const slices = [coronal, sagittal, axial];
   const localZoom = new Map();
+  // The cameras of the panes that were zoomed on their own, for a viewer beside this one to follow.
+  viewer.paneCameras = localZoom;
   let imageSizes = new Map();
   let projections = new Map();
+
+  function arrangeBeside(other, width, height, gap, fields) {
+    // Next to another viewer the canvas is narrow and tall: the axial slice gets most of it, the other two
+    // slices share the row below, and there is no 3D pane. Each pane has the same scale in both viewers, so
+    // that a structure is as large in one as in the other.
+    const theirs = slices.map(type => other.screenFieldOfViewExtendedMM(type).fovMM);
+    const [coronalRoom, sagittalRoom, axialRoom] = fields.map(([w, h], index) =>
+      [Math.max(w, theirs[index][0]), Math.max(h, theirs[index][1])]);
+    const top = 30 * canvas.width / Math.max(1, canvas.clientWidth);
+    const tall = height - top - gap * 2, wide = width - gap * 2, half = (wide - gap) / 2;
+    const upper = tall * 0.64, lower = tall - upper - gap;
+    const axialScale = Math.min(wide / axialRoom[0], upper / axialRoom[1]);
+    const lowerScale = Math.min(half / Math.max(coronalRoom[0], sagittalRoom[0]),
+      lower / Math.max(coronalRoom[1], sagittalRoom[1]));
+    if (!(axialScale > 0 && lowerScale > 0)) return;
+    const below = top + upper + gap;
+    viewer.customLayout = [[gap, below, half, lower, lowerScale], [gap * 2 + half, below, half, lower, lowerScale],
+      [gap, top, wide, upper, axialScale]].map(([x, y, w, h, scale], index) => {
+      imageSizes.set(slices[index], fields[index].map(size => size * scale));
+      return {sliceType: slices[index], position: [x / width, y / height, w / width, h / height]};
+    });
+  }
 
   function arrangePanes() {
     viewer.customLayout = null;
@@ -24,6 +65,8 @@ function bindWorkspacePanes(viewer, enabled) {
     if (!width || !height) return;
     const gap = 8 * canvas.width / Math.max(1, canvas.clientWidth);
     const fields = slices.map(type => viewer.screenFieldOfViewExtendedMM(type).fovMM);
+    const other = beside();
+    if (other?.volumes.length) return arrangeBeside(other, width, height, gap, fields);
     const widest = Math.max(...fields.map(([w]) => w));
     const tallest = Math.max(...fields.map(([, h]) => h));
     let best;
@@ -56,7 +99,24 @@ function bindWorkspacePanes(viewer, enabled) {
     });
   }
 
-  const draw2D = viewer.draw2D.bind(viewer);
+  const drawSlice = viewer.draw2D.bind(viewer);
+  const draw2D = (...args) => {
+    // An outlined mask is not filled in the slices: they get the overlays without it (outlines.js).
+    const slices = viewer.outlines?.slices;
+    if (!slices) return drawSlice(...args);
+    const gl = viewer.gl, whole = viewer.overlayTexture;
+    const show = overlays => {
+      viewer.overlayTexture = overlays;
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_3D, overlays);
+    };
+    show(slices);
+    try {
+      return drawSlice(...args);
+    } finally {
+      show(whole);
+    }
+  };
   viewer.draw2D = (rect, type, slice, size) => {
     if (!imageSizes.has(type)) return draw2D(rect, type, slice, size);
     // Niivue uses the same pan and scale for the raster and the screen-to-world tile.
@@ -147,6 +207,9 @@ function bindWorkspacePanes(viewer, enabled) {
     const lineW = Math.max(1, Math.round(dpr));
     const lineH = Math.max(1, Math.round(canvas.height / canvas.clientHeight));
     const world = viewer.frac2mm(viewer.scene.crosshairPos, 0, true);
+    // A saved picture chooses its own marks (picture.js).
+    const lines = viewer.annotations ? viewer.annotations.crosshairs : enabled.checked;
+    const letters = viewer.annotations ? viewer.annotations.letters : true;
     for (const tile of viewer.screenSlices) {
       const bounds = paneBounds(tile);
       context.save();
@@ -154,9 +217,10 @@ function bindWorkspacePanes(viewer, enabled) {
       context.rect(...bounds);
       context.clip();
       if (tile.axCorSag === render) {
-        if (enabled.checked) drawRenderGuide(tile, world, dpr);
+        if (lines) drawRenderGuide(tile, world, dpr);
       } else if (Number.isFinite(tile.sliceFrac)) {
-        if (enabled.checked) {
+        viewer.outlines?.draw(context, tile, dpr);
+        if (lines) {
           const [left, top, w, h] = tile.leftTopWidthHeight;
           const [u, v] = viewer.swizzleVec3MM(world, tile.axCorSag);
           const x = Math.round(left + (u - tile.leftTopMM[0]) / tile.fovMM[0] * w - lineW / 2);
@@ -165,7 +229,7 @@ function bindWorkspacePanes(viewer, enabled) {
           context.fillRect(x, bounds[1], lineW, bounds[3]);
           context.fillRect(bounds[0], y, bounds[2], lineH);
         }
-        drawDirections(tile, bounds, dpr);
+        if (letters) drawDirections(tile, bounds, dpr);
       }
       context.restore();
     }
@@ -185,6 +249,9 @@ function bindWorkspacePanes(viewer, enabled) {
   });
 
   canvas.addEventListener("wheel", event => {
+    // Over a slice, the wheel alone moves to the next one, which NiiVue does. With Shift it moves five. With
+    // Ctrl it zooms that slice, and so does a pinch on a touchpad, which a browser reports as the wheel with
+    // Ctrl. Over the 3D view, all of them are NiiVue's, which zooms it.
     if (!viewer.volumes.length || viewer.opts.sliceType !== viewer.sliceTypeMultiplanar) return;
     const bounds = canvas.getBoundingClientRect();
     const pos = [(event.clientX - bounds.left) * canvas.width / bounds.width,
@@ -194,24 +261,26 @@ function bindWorkspacePanes(viewer, enabled) {
       const [x, y, w, h] = paneBounds(tile);
       return pos[0] >= x && pos[0] < x + w && pos[1] >= y && pos[1] < y + h;
     });
-    if (!tile) return;
-    if (!event.shiftKey) {
-      if (localZoom.size) {
-        localZoom.clear();
-        viewer.drawScene();
-      }
-      return; // The original wheel handler performs the slice action once.
-    }
+    if (!tile || !(event.shiftKey || event.ctrlKey)) return;
+    // A browser may report the wheel with Shift as a sideways one.
     const delta = event.deltaY || event.deltaX;
     if (!delta) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (!event.ctrlKey) {
+      // The way the wheel alone goes.
+      stepCrosshair(viewer, 2 - tile.axCorSag, delta > 0 ? 5 : -5);
+      return;
+    }
     const pointed = positionInVolume(viewer.screenXY2TextureFrac(...pos, viewer.screenSlices.indexOf(tile)));
     const anchor = viewer.frac2mm(pointed || viewer.scene.crosshairPos, 0, true);
     const camera = localZoom.get(tile.axCorSag) || viewer.scene.pan2Dxyzmm;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
     const step = Math.min(250, Math.max(-250, unit * delta));
-    const scale = Math.min(5, Math.max(0.3, camera[3] * Math.exp(-step * 0.0035)));
+    // A pinch comes in many small steps, each a hundredth of how far the fingers moved the image's size.
+    // A wheel comes in few large ones.
+    const pinch = event.deltaMode === 0 && Math.abs(delta) < 40;
+    const scale = Math.min(5, Math.max(0.3, camera[3] * Math.exp(-step * (pinch ? 0.01 : 0.0035))));
     const difference = camera[3] - scale;
     localZoom.set(tile.axCorSag, [camera[0] + difference * anchor[0], camera[1] + difference * anchor[1],
       camera[2] + difference * anchor[2], scale]);

@@ -96,7 +96,7 @@ def panels_survive(page, _):
     page.mouse.move(*at(0.1), steps=3)
     page.mouse.up()
     expect(slider).to_have_value("0.1")
-    expect(panel.locator("output")).to_have_text("0.10")
+    expect(panel.locator(".manual-style > label output")).to_have_text("0.10")
     page.wait_for_function("""() => {
       const volume = window.nativeAcceptanceViewer.volumes[1];
       return Math.abs(volume.opacity - 0.1) < 1e-6;

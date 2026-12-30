@@ -57,6 +57,7 @@ def run_server(
     verify_integrity: bool = False,
     blind: bool = False,
     allow_remote: bool = False,
+    simple: bool = False,
     out=None,
 ) -> None:
     out = out or sys.stdout
@@ -67,21 +68,31 @@ def run_server(
         )
     if host not in LOOPBACK and all(source is None for source in (manifest_path, image, dataset, results)):
         raise ViewerStartError("The desktop file picker requires a loopback host. Choose an explicit viewer source for remote access.")
+    from radiomicviz.viewer._volumes import VolumeError
     from radiomicviz.viewer.app import build_app
 
     token = secrets.token_urlsafe(32)
-    app = build_app(
-        manifest_path,
-        image=image, masks=masks, labels=labels, maps=maps, dataset=dataset, results=results, source_roots=source_roots,
-        variant=variant,
-        cache_mb=cache_mb,
-        verify_integrity=verify_integrity,
-        blind=blind,
-        access_token=token,
-        # An explicit remote bind may be reached through a hostname or any address on the
-        # selected interface. The unguessable token still gates every request.
-        allowed_hosts=("*",) if host not in LOOPBACK and allow_remote else (host,),
-    )
+    try:
+        app = build_app(
+            manifest_path,
+            image=image, masks=masks, labels=labels, maps=maps, dataset=dataset, results=results,
+            source_roots=source_roots,
+            variant=variant,
+            cache_mb=cache_mb,
+            verify_integrity=verify_integrity,
+            blind=blind,
+            access_token=token,
+            # An explicit remote bind may be reached through a hostname or any address on the
+            # selected interface. The unguessable token still gates every request.
+            allowed_hosts=("*",) if host not in LOOPBACK and allow_remote else (host,),
+            # An image opens in the Multi viewer unless the plain page is asked for.
+            full=not simple,
+            # A file dialog opens on this computer, which a user at another one does not see.
+            dialogs=host in LOOPBACK,
+        )
+    except VolumeError as error:
+        # A file named on the command line cannot be shown.
+        raise ViewerStartError(str(error)) from None
     unavailable = ViewerStartError(
         f"port {port} is not available on {host}; choose another --port or use --port 0"
     )

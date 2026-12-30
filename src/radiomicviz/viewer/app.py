@@ -74,14 +74,29 @@ def build_app(
     desktop_study: str | None = None,
     manual=None,
     background=None,
+    full: bool = False,
+    dialogs: bool = True,
 ) -> Flask:
-    empty = all(source is None for source in (manifest_path, dataset, results, image))
+    """Build the viewer for one source, or for the File menu if there is none.
+
+    ``full`` opens ``image`` and its overlays in the Multi viewer, as if they had been chosen from the File menu.
+    ``dialogs`` says whether that menu may open file dialogs on this computer.
+    """
+    opening = full and image is not None
+    empty = opening or all(source is None for source in (manifest_path, dataset, results, image))
     desktop_launcher = empty and desktop_study is None
+    # The background that the File menu starts with. It gets an app of its own, like one that is picked later.
+    first = None
     if desktop_launcher:
         from radiomicviz.viewer.manual import ManualFiles
 
         manual = ManualFiles(cache_mb, blind)
         desktop_study = secrets.token_hex(16)
+        if opening:
+            # Raises VolumeError for a file that cannot be shown. The caller reports it before anything is served.
+            first = manual.open(image, (*masks, *labels), maps)
+            manual.shared = not dialogs
+            image = None
     catalog = layout.Catalog(manifest_path, variant=variant) if manifest_path is not None else None
     published = None
     if dataset is not None:
@@ -248,6 +263,7 @@ def build_app(
             published=choices,
             version=__version__,
             desktop_study=desktop_study,
+            dialogs=dialogs,
             source="manual" if manual else "loose" if direct else "results",
             background=background,
         )
@@ -262,9 +278,9 @@ def build_app(
         def selected_app(study, **selection):
             return build_app(None, **selection, variant=variant, cache_mb=cache_mb,
                              verify_integrity=verify_integrity, blind=blind, access_token=token,
-                             allowed_hosts=allowed_hosts, desktop_study=study)
+                             allowed_hosts=allowed_hosts, desktop_study=study, dialogs=dialogs)
 
-        register_launcher(app, desktop_study, selected_app, manual)
+        register_launcher(app, desktop_study, selected_app, manual, first=first, dialogs=dialogs)
     elif desktop_study is not None:
         from radiomicviz.viewer.launcher import register_study_guard
 

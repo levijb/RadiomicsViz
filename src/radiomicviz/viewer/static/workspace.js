@@ -200,21 +200,23 @@ const viewerNotices = (() => {
     folded = folded ? null : warnings();
     update();
   });
-  // Notice text arrives through setViewerNotice. The space for it changes with the window and the readout.
+  // Notice text arrives through setViewerNotice. The space for it changes with the window.
   const resized = new ResizeObserver(update);
   resized.observe(slot.closest(".topbar"));
-  resized.observe(document.getElementById("background-readout"));
   return {update};
 })();
 
 // Controls that open a file dialog. They are disabled while one is open, because the server shows one at a time.
 const viewerPickers = "[data-pick], #manual-background, #manual-map-add, #manual-map-shortcut";
 let viewerDialogOpen = false;
+// A viewer that other computers can reach opens no dialogs, and keeps the files that it started with.
+const viewerDialogsOff = document.body.dataset.dialogs === "off";
+if (viewerDialogsOff) for (const control of document.querySelectorAll(viewerPickers)) control.disabled = true;
 
 function setControlAvailable(control, available) {
   if (control.matches(viewerPickers)) {
     control.dataset.available = String(available);
-    available &&= !viewerDialogOpen;
+    available &&= !viewerDialogOpen && !viewerDialogsOff;
   }
   control.disabled = !available;
 }
@@ -223,7 +225,7 @@ function setViewerDialogOpen(open) {
   viewerDialogOpen = open;
   for (const control of document.querySelectorAll(viewerPickers)) {
     if (open) control.dataset.available = String(!control.disabled);
-    control.disabled = open || control.dataset.available === "false";
+    control.disabled = open || viewerDialogsOff || control.dataset.available === "false";
   }
 }
 
@@ -338,20 +340,35 @@ function scheduleLayerRedraw(viewer) {
 }
 
 function createWorkspaceReadout(isVisible = () => true) {
-  const readout = document.getElementById("readout");
+  // Under the image: the background's name and value, then a line for each layer over it. The crosshair's
+  // place stands above the boxes that move it.
+  const readout = document.getElementById("readout"), position = document.getElementById("position");
+  // A message about the RAS boxes takes the position's line (results.css). It has said its piece once the
+  // crosshair is somewhere else.
+  const refusal = document.getElementById("world-status");
   const name = document.getElementById("image-name");
   const intensity = document.getElementById("background-voxel-value");
   let displayed = new Map();
-  let background;
+  let background, rows = [], beside = "", located = false;
   function clear() {
     displayed.clear();
     background = undefined;
-    readout.textContent = "";
+    rows = [];
+    located = false;
+    readout.textContent = position.textContent = "";
     name.textContent = intensity.textContent = "";
     name.title = "";
   }
+  function write() {
+    readout.textContent = [...rows, ...(located && beside ? [beside] : [])].join("\n");
+  }
   return {
     clear,
+    // One more line, for the image that is shown beside the others.
+    setBeside(text) {
+      beside = text;
+      write();
+    },
     setLayers(layers) {
       displayed = new Map(layers.map(layer => [layer.volume.id, layer]));
       background = layers.find(layer => layer.kind === "image");
@@ -362,7 +379,11 @@ function createWorkspaceReadout(isVisible = () => true) {
     show(location) {
       if (!displayed.size) return;
       const mm = Array.from(location.mm).slice(0, 3).map(value => Number(value.toFixed(3)));
-      const rows = ["Position (RAS mm)  " + mm.join(", ")];
+      const place = "Position (RAS mm)  " + mm.join(", ");
+      if (position.textContent && position.textContent !== place) refusal.textContent = "";
+      position.textContent = place;
+      rows = [];
+      located = true;
       let value;
       for (const sample of location.values) {
         const layer = displayed.get(sample.id);
@@ -374,16 +395,16 @@ function createWorkspaceReadout(isVisible = () => true) {
           rows.push(layer.name + "  |  " + quantity + ": " + formatValue(sample.value, layer.volume));
         }
       }
-      readout.textContent = rows.join("\n");
+      write();
       intensity.textContent = value === undefined ? "" : "  |  Voxel intensity: " + value;
     },
   };
 }
 
-function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom} = {}) {
+function bindWorkspaceControls(viewer, {initialZoom = 1, onZoom, beside} = {}) {
   const get = id => document.getElementById(id);
   const multi = get("results-multi"), render3d = get("results-3d"), zoom = get("results-zoom");
-  const clearLocalZoom = bindWorkspacePanes(viewer, get("results-crosshairs"));
+  const clearLocalZoom = bindWorkspacePanes(viewer, get("results-crosshairs"), {beside});
   let center = [0, 0, 0];
 
   function setViewMode(is3D) {

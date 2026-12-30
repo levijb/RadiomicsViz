@@ -76,6 +76,7 @@ function keepFiniteMapMinimumVisible(volume) {
   const minimum = Math.min(volume.global_min, volume.cal_min);
   const lower = Math.fround(minimum - Math.max(1, Math.abs(minimum)) * 1e-6);
   if (Number.isFinite(lower) && lower < minimum) setDisplayRange(volume, lower, volume.cal_max);
+  return minimum;
 }
 
 function createFrameNavigation(nv, onFrame, worldFor3D = false) {
@@ -191,6 +192,37 @@ function voxelInLayer(volume, voxel) {
   return voxel.every((value, axis) => value >= 0 && value < volume.dimsRAS[axis + 1]);
 }
 
+function describeGrid({title, size, affine, units}) {
+  // An image's grid in words: its size, where it starts in RAS, its voxel size, and which way its axes run.
+  if (!affine) return title;
+  const [r, a, s] = affine;
+  const fmt = value => Number(value.toFixed(6));
+  // Divide by the exact spacing. A rounded one makes an aligned image look tilted.
+  const spacing = r.slice(0, 3).map((_, i) => Math.hypot(r[i], a[i], s[i]));
+  const direction = affine.map(row => row.slice(0, 3).map((n, i) => fmt(n / spacing[i])).join(" "));
+  return title + " · " + size.join(" × ") + (units ? " · " + units : "")
+    + "\nOrigin RAS " + [r[3], a[3], s[3]].map(fmt).join(", ")
+    + "\nSpacing " + spacing.map(fmt).join(", ") + "\nOrientation\n" + direction.join("\n");
+}
+
+function volumeGrid(title, volume) {
+  // The same facts from the header that the browser received, for a page that is told no others. The header
+  // does not say which units the file itself named.
+  const {dims, affine} = volume.hdr;
+  return {title, size: Array.from(dims).slice(1, 4), affine: Array.from(affine).slice(0, 3).map(row => Array.from(row))};
+}
+
+function createGridDetails() {
+  // "Spatial geometry information", closed until it is asked for.
+  const node = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Spatial geometry information";
+  const text = document.createElement("pre");
+  node.className = "grid-details";
+  node.append(summary, text);
+  return {node, text};
+}
+
 function gridDetails(layer) {
   const comparison = layer.comparison;
   if (!comparison) return "";
@@ -210,8 +242,9 @@ function gridWarning(layer, classification) {
       ? "mask" : "segmentation";
   const grids = differences.some(name => name !== "unspecified spatial units")
     ? "Image and " + type + " grids differ. " : "";
-  const units = differences.includes("unspecified spatial units") ? "Spatial units are unspecified. " : "";
-  return grids + units + "Check alignment visually.";
+  const units = differences.includes("unspecified spatial units") ? "Spatial units are unspecified." : "";
+  // Units alone leave nothing to look for that the grids do not show.
+  return grids ? grids + (units && units + " ") + "Check alignment visually." : units;
 }
 
 function crosshairMoved(world, name, otherSpace = false) {
@@ -274,22 +307,37 @@ function createFrameRenderer(nv, displayed, readout,
             colorbarVisible: false, ignoreZeroVoxels: discrete});
           measureRange(volume, role !== "image", discrete);
           if (layer.sequence && !layer.saved_range && !discrete) volume.rangeSharedBy = layer.title || layer.name;
+          // What the contrast controls start from. "full" is measured when they need it.
+          let ranges = null;
           if (discrete) {
             setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
-          } else if (role === "map") {
-            keepFiniteMapMinimumVisible(volume);
+          } else {
+            const {cal_min, cal_max} = volume.hdr;
+            // Lowest first. NiiVue has its pairs the other way round for a file that scales its values by a
+            // negative number.
+            const ordered = (...pair) => pair.sort((a, b) => a - b);
+            ranges = {opened: ordered(volume.cal_min, volume.cal_max),
+              saved: Number.isFinite(cal_min) && Number.isFinite(cal_max) && cal_min < cal_max};
+            if (role === "map") {
+              keepFiniteMapMinimumVisible(volume);
+              ranges.full = ordered(volume.global_min, volume.global_max);
+              ranges.opened[0] = Math.min(ranges.opened[0], ranges.full[0]);
+            }
           }
           const classification = layer.categorical || (layer.role && discrete)
             ? prepareCategorical(volume, layer.sequence) : null;
           return {key, volume, name: layer.title || layer.name, filename: layer.filename,
-            kind: role, id: layer.id, space: layer.space, classification};
+            kind: role, id: layer.id, space: layer.space, classification,
+            gradient: colors[role], ranges, sequence: Boolean(layer.sequence), overlay: Boolean(background)};
         },
         commit(layers, savedWorld = null, scope = "") {
           if (ticket !== generation) return false;
           const volume = layers[0]?.volume;
           const [previous] = active.values();
-          if (volume && previous?.id === layers[0].id && previous.volume !== volume && !layers[0].classification) {
+          if (volume && previous?.id === layers[0].id && previous.volume !== volume && !layers[0].classification
+              && !layers[0].toned) {
             // A new frame of the same layer keeps the contrast that the right mouse button set.
+            // A page with contrast controls has set it already (applyTone in display.js).
             const {cal_min, cal_max, robust_min, robust_max} = previous.volume;
             if (cal_min !== robust_min || cal_max !== robust_max) Object.assign(volume, {cal_min, cal_max});
           }

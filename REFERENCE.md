@@ -1,7 +1,9 @@
 # RadiomicsViz viewer reference
 
 [Start the viewer](#start-the-viewer) · [Masks and labels](#masks-and-labels) ·
-[Quantitative maps](#quantitative-maps) · [Alignment checks](#alignment-checks) ·
+[Quantitative maps](#quantitative-maps) · [Contrast, threshold and color bar](#contrast-threshold-and-color-bar) ·
+[Two scans side by side](#two-scans-side-by-side) · [Save a picture](#save-a-picture) ·
+[Alignment checks](#alignment-checks) ·
 [Moving around](#moving-around) · [Results bundles](#results-bundles) ·
 [Published MRI datasets](#published-mri-datasets) · [4D frames](#4d-frames) ·
 [Regions manifest](#regions-manifest) · [Privacy and remote access](#privacy-and-remote-access) ·
@@ -20,7 +22,7 @@ and [output formats](docs/output-formats.md) for compatible inputs.
 
 | Input | Options |
 | --- | --- |
-| Images | `--image`, with optional `--mask`, `--labels` or `--map` overlays. Repeat an overlay option to add more layers. |
+| Images | `--image`, with optional `--mask`, `--labels` or `--map` overlays. Repeat an overlay option to add more layers. `--simple` opens the plain page instead of the Multi viewer. |
 | Results bundle | `--results`, with `--source-root NAME=PATH` for external images |
 | Published MRI dataset | `--dataset` |
 | Regions manifest | `--manifest` |
@@ -32,11 +34,26 @@ radiomicviz view --dataset published
 radiomicviz view --manifest out/manifest/regions_manifest.csv
 ```
 
-`--image` opens a simpler page that shows one overlay at a time. The empty
-workspace can combine several layers. There, use **File** or the **+** buttons to
-open local files in the Multi viewer. The dialogs run on the computer hosting the viewer. Windows
-uses system file dialogs and other desktops use Tk. On a headless host, supply
-`--results`, `--image`, `--dataset`, or `--manifest` directly.
+`--image` opens the Multi viewer on the files you name, as if you had picked
+them from the **File** menu. Every `--mask` and `--labels` file is on display as
+a mask / segmentation, and so is the first `--map`. More maps wait under
+**Individual maps**. From there on the choices are yours: the page keeps what you
+change, and **File** or the **+** buttons add more files. If one of the named
+files cannot be shown, for example a mask that lies outside the image, the
+command stops and names it. A 4D overlay on a 4D image waits, like a picked one,
+until you confirm that its frames are in the same order.
+
+Add `--simple` for the plain page of earlier versions, which shows one overlay
+at a time. It starts even if an overlay cannot be shown, and says so beside it.
+
+The dialogs of **File** run on the computer hosting the viewer. Windows uses
+system file dialogs and other desktops use Tk. On a headless host, supply
+`--results`, `--image`, `--dataset`, or `--manifest` directly. With
+`--allow-remote` on another interface than this computer's own, **File** and the
+**+** buttons are off. Their dialogs would open where the user is not, and no
+user should change or empty what the others see. The viewer keeps the files that
+it was started with, and each browser confirms the frame order of a 4D overlay
+for itself.
 
 **File → Clear workspace** forgets the picked files and frame confirmations. If
 another tab changes the active study, reload when prompted.
@@ -55,13 +72,104 @@ color when it disappears and returns. Above the limit the viewer shows a
 diagnostic and uses a solid color. Voxel readouts retain the original IDs in
 both modes.
 
+Beside **Show layer**, each mask has two buttons. **Filled** paints its voxels.
+**Outline** draws lines along the edges of its voxels in the three slices and
+leaves the inside clear, so that the tissue stays visible. The lines surround exactly the voxels
+that Filled would paint, take the mask's color and opacity, and are 1 to 5
+pixels wide. The 3D view has no such lines and shows an outlined mask filled. A
+mask that is shown on its own, without a background, is always filled.
+
 ## Quantitative maps
 
-Open continuous or probability data through **Quantitative map**. Add a single
-file to display it immediately or add a folder to list its top-level NIfTI and
-NRRD maps. Browsing another folder leaves the current map in place. The
+Open continuous or probability data through **Quantitative map**. Use **Add
+folder or file**: a single file is displayed immediately, and a folder lists its
+top-level NIfTI and NRRD maps. The lists of folders and maps appear once there
+is a map to choose. Browsing another folder leaves the current map in place. The
 **Displayed** line names its folder and feature. Choose a feature to load and
 display it. Maps have 12 gradient choices and use Viridis by default.
+
+## Contrast, threshold and color bar
+
+The Multi viewer has **Contrast** controls for the background and for each
+quantitative map. **Low** and **High** are the values that get the first and the
+last color. Drag the two handles or type the numbers.
+
+| Button | Range |
+| --- | --- |
+| **Auto** | The range that the viewer measures: the 2nd to 98th percentile of the values, and for a map from its lowest value. For a sequence it is the range that all frames share |
+| **Full** | From the lowest to the highest value |
+| **Reset** | The range the layer opened with. That is the range saved in the file (`cal_min` and `cal_max`) if it has one, and the Auto range if not |
+
+The right mouse button and a double-click set the same range for the background
+(see [Moving around](#moving-around)). A map's **Lock** keeps its range for the
+maps you choose next, so that one color means one value in all of them.
+
+Contrast never hides a value. A map's values below Low get its first color. To
+leave values out, switch on **Threshold** and choose a number from zero up.
+
+| Choice | Effect |
+| --- | --- |
+| **Hide** | Values at or below the threshold are not painted |
+| **Fade** | Values below the threshold fade towards zero: their opacity is the layer's, times (value ÷ threshold)². Zero and the values below it are not painted. A map without a background fades to black |
+| **Own colors for negatives** | Values below zero are painted too, in a second gradient, by their distance from zero. Hide and Fade apply to that distance as well. The gradient covers the same range as Low and High, or its mirror image if that range lies below zero |
+
+For a map that is zero outside the region, a threshold of 0 shows the scan
+around it again. The colors of the remaining values don't change with the
+threshold.
+
+**Color bar**, under View mode, shows which color means which value: for the map
+on display, or for the background if there is none. A marker shows the value at
+the crosshair. Checks mark the values that are not painted. The bar has a strip
+of its own beside the image, and windows up to 650 px wide leave it out.
+
+These settings change only how values are painted. Readouts show the stored
+values, and every range that the viewer measures is viewer-derived. The manual
+workspace keeps the settings with the background for as long as the tab is open,
+and the results workspace until the page is reloaded.
+
+## Two scans side by side
+
+**Compare with** shows a second scan beside the background, for example T1 with
+FLAIR, or a first visit with its follow-up. In the manual workspace, choose one
+of the scans you picked before, or browse for another with **+**. In a results
+bundle, choose among the other images of the same visit that declare the same
+`space`.
+
+The two viewers are linked. A click, a scroll, the zoom, a drag with the middle
+button and the view mode in either one go to the other, so that both show the
+same place at the same size. Places are matched by the files' own RAS
+coordinates. The viewer does not register images, so check that the two scans
+are aligned. Where the second scan does not reach, its viewer dims and the
+readout says so. The first scan's edge is as far as the crosshair goes.
+
+**Linked**, on the line between the two viewers, is a switch. Press it, and it
+reads **Unlinked**: each scan then has a crosshair of its own, which a click, a
+scroll or a key moves in that viewer alone. The second scan's line under the
+image gives its own RAS position, and **Go to RAS** moves the first scan. Zoom,
+panning and the view mode stay the same in both. Press the switch again, and the
+second scan returns to the first one's place.
+
+Each viewer gives the axial slice the most room, with the coronal and sagittal
+slices below it. Each scan has its own contrast controls, and the lines under
+the image show both values at the crosshair. Masks, maps and the color bar stay with the first
+viewer. The second scan must be a 3D image that overlaps the background. A 4D
+sequence is refused there, and so is a scan that lies elsewhere.
+
+## Save a picture
+
+**Save picture…**, at the right of the header, saves what the Multi viewer shows
+as a PNG: the slices and the 3D view with their layers and mask outlines, and
+both viewers when two scans lie side by side. Tick whether the picture has the
+direction letters, the crosshairs and the color bar. At **1×** it is as large as
+on the page. **2×** and **4×** draw the views again with two or four times as
+many pixels each way. A size that the window is too large for is greyed out, and
+the popup says so if the browser could not make a picture. The preview follows
+the views while the popup is open.
+
+The file is named after the background, such as `radiomicviz-T1.png`, and your
+browser saves it where it saves downloads. The viewer itself writes nothing. In
+blind mode the name is the pseudonym, but the picture still shows the anatomy,
+so review it before you share it.
 
 ## Alignment checks
 
@@ -79,6 +187,13 @@ would place it differently.
 Sequences have separate controls for temporal correspondence and independent
 inspection.
 
+In the Multi viewer, every image has **Spatial geometry information** in its
+panel: the background, a second scan, each mask and each map. Open it to read
+the image's size, where its grid starts in RAS, its voxel spacing and the
+direction of its axes. A mask or map also lists the background's grid and how
+the two differ. In a results bundle these facts come from the file's header as
+the browser received it.
+
 ## Moving around
 
 Returning to a previously picked background restores that tab's layer
@@ -88,21 +203,53 @@ between images that declare the same `space`. If the location is outside the new
 image, or the declared space differs, the crosshair moves to the image center
 and a message says so.
 
-The footer's R, A, and S targets start at 0 mm. Use **Go to RAS** or Enter to
-move the crosshair from its initial image center. The live cursor and layer
-values appear next to the target controls.
+Under the image, at the left, each file has a line with its value at the
+crosshair: the background first, then the layers over it. At the right, the
+crosshair's RAS position stands above the R, A and S boxes. The boxes start at
+0 mm. Use **Go to RAS** or Enter to move the crosshair there.
 
-In Multi, **Shift+wheel** temporarily zooms the slice under the pointer.
-Ordinary wheel scrolling restores the shared zoom before moving the slice.
-Changing the shared zoom or opening a different subject or reference grid
-clears the temporary zoom. **Reset zoom** also returns shared zoom to 1×.
+In Multi, the wheel moves through the slices of the pane under the pointer, one
+at a time, and five at a time with **Shift**. **Ctrl+wheel**, or a pinch on a
+touchpad, zooms that slice around the pointer. It stays zoomed while you move
+through its slices. Changing the shared zoom or opening a different subject or
+reference grid returns it to the shared zoom, and so does **Reset zoom**, which
+also sets the shared zoom to 1×. Over the 3D view, the wheel and a pinch zoom
+that view. The words **Zoom (Ctrl + scroll)** in the sidebar say the same when
+you point at them.
 
 Drag a box on a slice with the right mouse button to set the background's
 contrast from the values inside the box. The contrast stays when you change the
 frame, and a double-click restores it. Drag with the middle button to move the
-slices, and use **Reset zoom** to move them back. The `--image`, `--dataset` and
+slices, and use **Reset zoom** to move them back. The `--simple`, `--dataset` and
 `--manifest` pages have **Reset view** instead, which restores the contrast,
 crosshair, position and zoom together.
+
+### Keyboard shortcuts
+
+The Multi viewer has keys for what you do most. Press **?**, or the **?** button
+at the right of the header, to see them on the page.
+
+| Key | What it does |
+| --- | --- |
+| ↑ ↓ | Next or previous slice of the pane under the pointer |
+| ← → | One voxel left or right in that pane |
+| Shift + wheel | Five slices at a time |
+| Ctrl + wheel, or a pinch | Zooms the slice under the pointer |
+| , . | Previous or next frame of a 4D image |
+| 1 2 | Multi view or 3D view |
+| H | Hides the overlays for as long as you hold it |
+| C | Crosshairs on or off |
+| + − | Zoom in or out |
+| R | Reset zoom, which also moves the slices back |
+| ? | Shows or hides the list of keys |
+
+A step is one voxel of the background. With the pointer away from the image, the
+arrows stay with the pane they used last. With two scans side by side they act
+on the viewer under the pointer, and the other one follows.
+
+Keys are not shortcuts while you type in a field, use a list or a slider, hold
+Ctrl or Alt, or have the File menu or a popup open. Click the image to give the
+keys back to it.
 
 ## Results bundles
 
@@ -161,9 +308,10 @@ same order after session confirmation.
 All frames of a layer share one display range, so a color means the same value in
 every frame. If the file has no saved range, the viewer measures one, using a
 sample of the voxels in a large file. The Frame slider's tooltip shows that range
-and labels it viewer-derived. To set the range yourself, save it in the NIfTI
-header (`cal_min` and `cal_max`). If a map has values below `cal_min`, its range
-starts at the lowest one, so that no value is hidden.
+and labels it viewer-derived. To set the range yourself, use the
+[Contrast controls](#contrast-threshold-and-color-bar), which keep it from frame
+to frame, or save it in the NIfTI header (`cal_min` and `cal_max`). If a map has
+values below `cal_min`, its range starts at the lowest one, so that no value is hidden.
 
 ### Frame limits
 

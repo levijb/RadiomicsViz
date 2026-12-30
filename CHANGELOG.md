@@ -4,6 +4,45 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 
 ## 0.4.0.dev6 (unreleased) — viewer-only repository
 
+- Added contrast controls to the Multi viewer. The background and each
+  quantitative map have Low and High values as handles and numbers, with Auto,
+  Full and Reset. A map's Lock keeps its range for the maps chosen next. The
+  right mouse button and a double-click change the same range.
+- Added a threshold for quantitative maps. Values at or below it can be hidden,
+  or fade towards zero, and negative values can have a gradient of their own.
+  Contrast alone never hides a value.
+- Added a color bar beside the image, for the map on display or the background,
+  with a marker at the crosshair's value.
+- `radiomicviz view --image` now opens the Multi viewer on the named files,
+  with every mask and label map and the first map on display. A file that
+  cannot be shown stops the command, which names it. `--simple` opens the plain
+  page of earlier versions.
+- Contrast controls: a map sequence keeps its settings in a frame that has one
+  value, and a file that scales its values by a negative number has its lowest
+  value at the low end.
+- Added keyboard shortcuts to the Multi viewer: arrows for slices and voxels,
+  comma and full stop for frames, 1 and 2 for the view mode, H to hide the
+  overlays while held, C for crosshairs, + and − for zoom, R to reset it, and ?
+  for the list.
+- In the Multi viewer, the wheel with Ctrl, or a pinch on a touchpad, zooms the
+  slice under the pointer, and the slice stays zoomed while you move through it.
+  The wheel with Shift, which zoomed before, moves five slices at a time.
+- In the Multi viewer, the background's name and value now stand at the bottom
+  left with the other layers' values, and the crosshair's RAS position above
+  the R, A and S boxes. The lists of quantitative maps appear once there is a
+  map to choose, a mask's Filled and Outline buttons share a line with Show
+  layer, and the note about unspecified units has one line. Every image has
+  "Spatial geometry information" in its panel, also the background and a second
+  scan.
+- Added "Save picture" to the Multi viewer: a PNG of the views at one, two or
+  four times their size, with or without direction letters, crosshairs and the
+  color bar.
+- Added outlines for masks and segmentations. The slices show lines along the
+  edges of the voxels and nothing inside, and the 3D view stays filled.
+- Added two scans side by side. "Compare with" shows a second scan in a viewer
+  of its own, linked to the first by position, zoom and view mode, with its own
+  contrast. Places are matched by RAS coordinates, without registration. A
+  switch between the two gives each scan a crosshair of its own.
 - Licensed RadiomicsViz under Apache 2.0. The package carries the license texts,
   including those of the bundled NiiVue code, and its metadata names them all.
 - Moved the scientific producer, environments and extraction tests to the

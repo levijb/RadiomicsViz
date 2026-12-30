@@ -4,27 +4,35 @@
     <select id="manual-background" disabled autocomplete="off"><option value="">None</option></select>
     <button class="pick-add" type="button" data-pick="image" aria-label="Browse for background">+</button>
   </div>
+  <label for="manual-compare">Compare with</label>
+  <div class="manual-pick">
+    <select id="manual-compare" disabled autocomplete="off"><option value="">None</option></select>
+    <button class="pick-add" type="button" data-pick="compare" data-overlay disabled
+            aria-label="Browse for a scan to show side by side" autocomplete="off">+</button>
+  </div>
   <span id="manual-mask-label">Mask / Segmentation</span>
   <div class="manual-pick">
     <button id="manual-masks" class="select-trigger" type="button" popovertarget="manual-mask-options"
             aria-labelledby="manual-mask-label manual-mask-count" data-overlay disabled autocomplete="off"><span id="manual-mask-count">None</span></button>
     <button class="pick-add" type="button" data-pick="segmentation" data-overlay disabled aria-label="Browse for mask or segmentation" autocomplete="off">+</button>
   </div>
-  <div class="manual-map-heading">
-    <label for="manual-map">Quantitative map</label>
-    <button id="manual-map-shortcut" type="button" data-overlay disabled autocomplete="off">Add folder or file</button>
-  </div>
-  <label class="manual-map-collection" for="manual-map-collection">
-    Folder
-    <select id="manual-map-collection" class="map-select" data-overlay disabled autocomplete="off"></select>
-  </label>
-  <div class="manual-pick">
-    <select id="manual-map" class="map-select" disabled autocomplete="off">
-      <button><selectedcontent></selectedcontent></button>
-      <option value="">Select a map</option>
-    </select>
-    <button id="manual-map-add" class="pick-add" type="button" popovertarget="manual-map-actions"
-            data-overlay disabled aria-label="Browse for quantitative map" autocomplete="off">+</button>
+  <div id="manual-map-area" class="manual-map-area">
+    <div class="manual-map-heading">
+      <label for="manual-map">Quantitative map</label>
+      <button id="manual-map-shortcut" type="button" data-overlay disabled autocomplete="off">Add folder or file</button>
+    </div>
+    <label id="manual-map-folders" class="manual-map-collection" for="manual-map-collection" hidden>
+      Folder
+      <select id="manual-map-collection" class="map-select" data-overlay disabled autocomplete="off"></select>
+    </label>
+    <div id="manual-map-choice" class="manual-pick" hidden>
+      <select id="manual-map" class="map-select" disabled autocomplete="off">
+        <button><selectedcontent></selectedcontent></button>
+        <option value="">Select a map</option>
+      </select>
+      <button id="manual-map-add" class="pick-add" type="button" popovertarget="manual-map-actions"
+              data-overlay disabled aria-label="Browse for quantitative map" autocomplete="off">+</button>
+    </div>
   </div>
   <div id="manual-map-displayed" class="manual-map-displayed" hidden>
     <span id="manual-map-description" role="status"></span>

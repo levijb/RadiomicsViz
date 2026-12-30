@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import click_world, observe_renderer, page_at, server
+from browser import click_world, observe_renderer, page_at, position, server
 from fixtures import snapshot_tree
 from zone_fixtures import (
     ALTERNATE_TABLE, BLOCKED, FEATURE, KEY, PRIMARY_TABLE, SHORT_ID_REASON, alternate_rows, indexed,
@@ -78,7 +78,7 @@ def central(page, fixture, modality="T1"):
 
 def assert_voxel(page, label, x):
     text = f"{x}, 3, 4"
-    expect(page.locator("#readout")).to_contain_text(text)
+    expect(position(page)).to_contain_text(text)
     expect(page.locator("#readout")).to_contain_text(
         re.compile(r"(?:habitat fixed_k2: |Fixed k2  \|  Label: )" + str(label) + r"(?!\d)")
     )
