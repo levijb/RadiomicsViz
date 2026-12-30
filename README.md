@@ -14,7 +14,7 @@ uploaded, and your files are never changed. Research software, not for clinical 
 [4D feature maps](#4d-feature-maps) · [Viewer reference](REFERENCE.md) · [Installation](INSTALLATION_DETAILS.md)
 
 <p align="center">
-  <img src="docs/images/tumor-regions.png" width="100%" alt="The viewer showing a brain MRI from three sides and in 3D. A tumor in the right hemisphere is colored by region: necrotic core in red, enhancing tumor in yellow and edema in cyan. The sidebar lists the measurements recorded for the enhancing tumor.">
+  <img src="docs/images/tumor-regions.png" width="100%" alt="The viewer showing a brain MRI from three sides and in 3D. A tumor in the right hemisphere is colored by region: necrotic core in red, enhancing tumor in yellow and edema in cyan. The sidebar lists the measurements recorded for the enhancing tumor, and a gray color bar marks the scan's value at the crosshair.">
   <br><sub>Tumor regions on a brain MRI, with the measurements recorded for the selected region.
   Scan and regions: <a href="https://doi.org/10.18112/openneuro.ds007045.v3.0.0">OpenNeuro ds007045</a>, CC0
   (<a href="#credits">credits</a>).</sub>
@@ -40,9 +40,9 @@ uploaded, and your files are never changed. Research software, not for clinical 
 <sub>Scan and map, frame by frame</sub>
 </td>
 <td width="25%" align="center" valign="top">
-<img src="docs/images/tile-3d.png" alt="3D view of the brain with the tumor regions inside"><br>
+<img src="docs/images/tile-3d.png" alt="3D view of the brain, cut open to show the tumor regions inside"><br>
 <b>3D view</b><br>
-<sub>See where a region sits</sub>
+<sub>Cut it open to see inside</sub>
 </td>
 </tr>
 </table>
@@ -122,8 +122,9 @@ stored values at the crosshair in every frame. The crosshair stays at the same
 place in the brain, so you can follow one spot over time.
 
 <p align="center">
-  <img src="docs/images/4d-feature-map.png" width="100%" alt="The viewer showing frame 5 of 12 of a 4D feature map in the Viridis palette, from purple through teal to yellow. The rim of the tumor is brightest. The sidebar has the frame slider, the opacity slider and the color menu.">
-  <br><sub>Frame 5 of 12: a first-order mean map in Viridis, one of 12 color palettes. Simulated contrast on the scan above.</sub>
+  <img src="docs/images/4d-feature-map.png" width="100%" alt="The viewer showing frame 5 of 12 of a 4D feature map in the Viridis palette, from purple through teal to yellow. The rim of the tumor is brightest, also in the 3D view, which is cut open. The sidebar has the frame slider with a play button, and curves of the scan and the map at the crosshair, which rise as the contrast arrives. A color bar shows the map's scale.">
+  <br><sub>Frame 5 of 12: a first-order mean map in Viridis, one of 12 color palettes. Simulated contrast on the scan above.
+  <br>The curves on the left follow the spot under the crosshair, in the tumor's rim.</sub>
 </p>
 
 <p align="center">
