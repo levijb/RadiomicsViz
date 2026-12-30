@@ -156,8 +156,8 @@ All notable changes to RadiomicsViz are recorded here. Versions follow PEP 440.
 - Gave the workspace's readout more room in windows up to 900 px wide.
 - Fixed the contrast box of the right mouse button for files whose voxels do not
   run from left to right, back to front and bottom to top. It measured another
-  part of the image, often the mirrored one. The box now also counts the voxels
-  on all of its edges.
+  part of the image, often the mirrored one, and in tilted scans also voxels
+  beside the box. The range is now that of all voxels that the box touches.
 - Showed the stored values of a NIfTI file whose header has an intercept but no
   slope, as the NIfTI standard says. The intercept was added to the value under
   the image, while the curve at the crosshair left it out. In the manifest viewer

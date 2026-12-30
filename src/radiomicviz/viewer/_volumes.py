@@ -141,7 +141,11 @@ def read_array(path: Path) -> tuple[np.ndarray, Geometry]:
     if array.shape[::-1] != geometry.size:
         raise VolumeError("unreadable", "the volume data do not match the header")
     if is_nifti(path) and has_stray_intercept(nifti_header(path)):
-        stored = np.asanyarray(nib.load(path, mmap=False).dataobj)
+        try:
+            stored = np.asanyarray(nib.load(path, mmap=False).dataobj)
+        except (OSError, EOFError, ValueError, zlib.error, nib.filebasedimages.ImageFileError,
+                nib.spatialimages.HeaderDataError):
+            raise VolumeError("unreadable", "the volume data cannot be read") from None
         return np.ascontiguousarray(stored.reshape(geometry.size, order="F")), geometry
     return np.ascontiguousarray(np.transpose(array, (2, 1, 0))), geometry
 
