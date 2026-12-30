@@ -29,9 +29,9 @@ def write(path, data, *, timing=False, slope=None, inter=0.0, affine=AFFINE):
     if timing:
         image.header["pixdim"][4] = 2.5
         image.header["toffset"] = 1.25
-    if slope:
+    if slope is not None:
         # Written by hand, because nibabel would choose a scaling of its own.
-        image.header.set_slope_inter(slope, inter)
+        image.header["scl_slope"], image.header["scl_inter"] = slope, inter
         image.header.set_data_offset(352)
         path.write_bytes(image.header.binaryblock + bytes(4) + data.tobytes(order="F"))
     else:
@@ -62,6 +62,7 @@ def make_files(root):
     return {
         "dynamic": write(root / "Dynamic.nii.gz", dynamic, timing=True),
         "scaled": write(root / "Scaled.nii", dynamic, slope=0.25, inter=-10.0),
+        "unscaled": write(root / "Unscaled.nii", dynamic, slope=0, inter=50),
         "map": write(root / "Map.nii", scaled[5:15, 5:13, 3:9], affine=small),
         "still": write(root / "Still.nii", dynamic[..., 0]),
         "single": write(root / "Single.nii", dynamic[..., :1]),
@@ -273,6 +274,11 @@ def curve(page, files):
     page.wait_for_timeout(300)
     assert len(asked) == 1
 
+    # An intercept without a slope means nothing.
+    pick(page, "Open background image…")
+    ready(page, "Unscaled.nii")
+    check((8, 9, 6), data[8, 9, 6].tolist())
+
     # A recorded scaling applies, and a map in the same order gets a curve of its own.
     pick(page, "Open background image…")
     ready(page, "Scaled.nii")
@@ -422,7 +428,7 @@ def main(exe, python, *selected):
                   frame_map={"source": "t1", "overlay_frame_by_source_frame": [6, None, 0, 1, 2, 4, 5, 3]}),
         ])
         plans = {play: {"image": ["dynamic", "scaled", "single", "still"], "segmentation": ["mask"]},
-                 curve: {"image": ["dynamic", "scaled", "endless", "damaged"], "map": ["map"]}}
+                 curve: {"image": ["dynamic", "unscaled", "scaled", "endless", "damaged"], "map": ["map"]}}
         # Whole while it is being added.
         files["damaged"].write_bytes(files["scaled"].read_bytes())
         browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])

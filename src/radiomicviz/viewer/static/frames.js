@@ -5,7 +5,38 @@ function createNiivue(options) {
   // what the mouse does, behind the page's own controls and keys.
   const viewer = new niivue.Niivue({...options, dragAndDropEnabled: false});
   viewer.keyDownListener = viewer.keyUpListener = () => {};
+  viewer.calculateNewRange = () => setRangeFromBox(viewer);
   return viewer;
+}
+
+function setRangeFromBox(viewer) {
+  // The range of the voxels in the box that the right mouse button drew, with those on its edges. NiiVue's own function
+  // counts voxels along the patient's axes but reads them in the order of the file, so it measured another place.
+  const [volume] = viewer.volumes;
+  const {dragStart, dragEnd} = viewer.uiData;
+  if (!volume?.img || (dragStart[0] === dragEnd[0] && dragStart[1] === dragEnd[1])) return;
+  const ends = [dragStart, dragEnd].map(([x, y]) => viewer.canvasPos2frac([x, y]));
+  if (ends.some(end => end[0] < 0)) return; // Beside the slices, or on the 3D view.
+  const {img, dimsRAS, img2RASstart: start, img2RASstep: step} = volume;
+  const [xs, ys, zs] = [0, 1, 2].map(axis => {
+    const count = dimsRAS[axis + 1];
+    const [first, last] = ends.map(end => Math.min(Math.floor(end[axis] * count), count - 1)).sort((a, b) => a - b);
+    return Array.from({length: last - first + 1}, (_, i) => start[axis] + (first + i) * step[axis]);
+  });
+  let low = Infinity, high = -Infinity;
+  for (const z of zs) {
+    for (const y of ys) {
+      for (const x of xs) {
+        const value = img[x + y + z];
+        if (value < low) low = value;
+        if (value > high) high = value;
+      }
+    }
+  }
+  if (!(low < high)) return;
+  volume.cal_min = volume.intensityRaw2Scaled(low);
+  volume.cal_max = volume.intensityRaw2Scaled(high);
+  viewer.onIntensityChange(volume);
 }
 
 // The browser would leave the viewer to open a file dropped elsewhere on the page. Where the viewer takes dropped files,

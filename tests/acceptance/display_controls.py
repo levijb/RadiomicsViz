@@ -41,6 +41,11 @@ def make_files(root):
     image.to_filename(root / "Saved.nii")
     cine = volume(root, "Cine.nii", np.stack([columns(SCAN_VALUES + 20 * frame) for frame in range(3)], axis=-1)
                   .astype(np.int16))
+    # Values of their own on every side, and the same scan stored in another order: from left, foot and front.
+    slanted = (100 + np.indices(SHAPE).T @ [1, 30, 900]).T.astype(np.int16)
+    slanted = volume(root, "Slanted.nii", slanted)
+    turned = nib.load(slanted).as_reoriented([[1, 1], [2, -1], [0, -1]])
+    turned.to_filename(root / "Turned.nii")
     # Zero around a narrow band of high values, as a map of a region has.
     narrow = volume(root, "Narrow.nii", columns(np.where(X < 8, 0, 1000 + (X - 8) * 10 / 15)).astype(np.float32))
     below = volume(root, "Below zero.nii", columns(-5 + X / 6).astype(np.float32))
@@ -70,7 +75,7 @@ def make_files(root):
     # 1000 at the left edge down to 520 at the right one, and a map from 0 down to -12.
     falling = scaled("Falling.nii", columns(X * 10).astype(np.int16), -2, 1000)
     falling_map = scaled("Falling map.nii", columns(X).astype(np.float32), -0.5, 0)
-    return {"scan": scan, "signed": signed, "other": other, "flat": flat, "saved": root / "Saved.nii", "cine": cine,
+    return {"slanted": slanted, "turned": root / "Turned.nii", "scan": scan, "signed": signed, "other": other, "flat": flat, "saved": root / "Saved.nii", "cine": cine,
             "narrow": narrow, "below": below, "outlier": outlier, "infinite": infinite, "sinking": sinking,
             "pulse": pulse, "falling": falling, "falling_map": falling_map, "large": large}
 
@@ -459,6 +464,26 @@ def large_values(page, files):
     print("Values up to 4.8e8: below the range they keep the first color.")
 
 
+def turned_scan(page, files):
+    """The mouse's box measures the voxels that it is drawn over, in whatever order the file has them."""
+    for name in ("Slanted.nii", "Turned.nii"):
+        pick(page, "Open background image…")
+        shown(page, name)
+        for radiological in (False, True):
+            page.locator("#results-radiological").set_checked(radiological)
+            settled(page)
+            # From the middle of voxel 4, 6 to that of voxel 15, 20, and back again.
+            corners = [((column + 0.5) / 25, (row + 0.5) / 25) for column, row in ((4, 6), (15, 20))]
+            for start, end in (corners, corners[::-1]):
+                page.mouse.dblclick(*image_point(page, 0.5, 0.5))
+                page.locator("#world-go").click()
+                drag(page, start, end, "right")
+                settled(page)
+                low, high = (100 + column + 30 * row + 900 * 12 for column, row in ((4, 6), (15, 20)))
+                assert page.evaluate(FIELDS) == [[low, high]], (name, radiological, page.evaluate(FIELDS), low, high)
+    print("The mouse's box: the same range for a scan stored in another order, in both views.")
+
+
 def endless_scan(page, files):
     """A box drawn over an infinite value leaves the contrast as it was."""
     pick(page, "Open background image…")
@@ -779,7 +804,7 @@ def results_layers(page, _):
 
 def main(exe, python, *selected):
     manual = {check.__name__: check for check in (scan_contrast, map_threshold, map_ranges, narrow_range, below_zero,
-                                                    large_values, endless_scan, map_frames, flat_frame, negative_scale,
+                                                    large_values, turned_scan, endless_scan, map_frames, flat_frame, negative_scale,
                                                     color_bar,
                                                     frames_keep_range)}
     failures = []
@@ -793,6 +818,7 @@ def main(exe, python, *selected):
             "narrow_range": {"image": ["scan"], "map": ["narrow", "outlier"]},
             "below_zero": {"image": ["scan"], "map": ["below"]},
             "large_values": {"image": ["scan"], "map": ["large"]},
+            "turned_scan": {"image": ["slanted", "turned"]},
             "endless_scan": {"image": ["infinite"]},
             "map_frames": {"image": ["cine"], "map": ["sinking"]},
             "flat_frame": {"image": ["cine"], "map": ["pulse"]},

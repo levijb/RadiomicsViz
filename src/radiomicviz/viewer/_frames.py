@@ -210,7 +210,13 @@ def browser_header(header, affine):
 
     A qform is always replaced. NiiVue takes the root of what its quaternion leaves of 1, and if rounding makes that
     negative, it draws the volume straight and at the origin.
+
+    With a slope of 0 or none, a file's values are not scaled, but NiiVue would still add the intercept.
     """
+    slope, intercept = (np.nan_to_num(header[name], posinf=np.inf, neginf=-np.inf) for name in ("scl_slope", "scl_inter"))
+    if slope == 0 and intercept != 0:
+        header = header.copy()
+        header["scl_inter"] = 0
     if header["qform_code"] <= header["sform_code"] and np.allclose(header.get_sform(), affine, rtol=0, atol=1e-5):
         return header
     header = header.copy()
