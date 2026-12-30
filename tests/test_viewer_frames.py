@@ -17,7 +17,7 @@ import pytest
 
 from radiomicviz.viewer import _frames, server as viewer_server
 from radiomicviz.viewer._frames import FrameStore
-from radiomicviz.viewer._volumes import VolumeError
+from radiomicviz.viewer._volumes import VolumeError, VolumeStore
 from radiomicviz.viewer.app import build_app
 from radiomicviz.viewer.inputs import spatial_grid
 from radiomicviz.viewer.manual import ManualFiles
@@ -223,6 +223,30 @@ def write_series(path, data, **header):
     raw = image.header.binaryblock + bytes(4) + data.tobytes(order="F")
     path.write_bytes(gzip.compress(raw, 1) if path.suffix == ".gz" else raw)
     return spatial_grid(path).series
+
+
+@pytest.mark.parametrize("slope", [0, np.nan])
+def test_an_intercept_without_a_slope_scales_nothing(tmp_path, slope):
+    """NiiVue would add it all the same, unlike the curve, the labels and the NIfTI standard."""
+    data = np.arange(2 * 3 * 4 * 2, dtype=np.int16).reshape(2, 3, 4, 2)
+    path = tmp_path / "series.nii"
+    series = write_series(path, data, scl_slope=slope, scl_inter=50)
+    with FrameStore(64).response(path, "layer", series, 1, kind="image", validate=lambda: None) as response:
+        frame = response.get_data()
+    write_series(path, data[..., 0], scl_slope=slope, scl_inter=50)
+    original = path.read_bytes()
+    kind, volume, _ = VolumeStore(64).layer(path)
+    assert kind == "bytes" and path.read_bytes() == original
+    for sent, stored in ((frame, data[..., 1]), (volume, data[..., 0])):
+        assert nib.Nifti1Header(sent[:348])["scl_inter"] == 0
+        assert np.array_equal(np.asanyarray(nib.Nifti1Image.from_bytes(sent).dataobj), stored)
+    # The manifest viewer's range and a mask's center come from what ITK reads. ITK adds the intercept too.
+    ranges = VolumeStore(64).stats(path, "image")
+    assert data.min() <= ranges["cal_min"] < ranges["cal_max"] <= data.max()
+    assert VolumeStore(64).centroid(path, int(data[1, 2, 3, 0])) == [1, 2, 3]
+    # NiiVue takes an intercept that is not a number for 0. The file can be sent as it is.
+    write_series(path, data[..., 0], scl_slope=slope, scl_inter=np.nan)
+    assert VolumeStore(64).layer(path)[:2] == ("file", path)
 
 
 def displayed_ranges(path, data, kind="image", frames=None, limits=None, **header):

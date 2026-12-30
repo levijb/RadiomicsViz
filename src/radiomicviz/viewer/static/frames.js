@@ -5,7 +5,63 @@ function createNiivue(options) {
   // what the mouse does, behind the page's own controls and keys.
   const viewer = new niivue.Niivue({...options, dragAndDropEnabled: false});
   viewer.keyDownListener = viewer.keyUpListener = () => {};
+  viewer.calculateNewRange = () => setRangeFromBox(viewer);
   return viewer;
+}
+
+function setRangeFromBox(viewer) {
+  // The range of the voxels that the right mouse button's box touches, in the slice where it was begun. NiiVue's own
+  // function counts voxels along the patient's axes but reads them in the order of the file, so it measured elsewhere.
+  // It also took the whole block between two corners, which in a tilted scan is not what lies under the box.
+  const [volume] = viewer.volumes;
+  const {dragStart, dragEnd} = viewer.uiData;
+  if (!volume?.img || (dragStart[0] === dragEnd[0] && dragStart[1] === dragEnd[1])) return;
+  const [tile, last] = [dragStart, dragEnd].map(([x, y]) => viewer.screenSlices.findIndex(
+    (_, index) => viewer.screenXY2TextureFrac(x, y, index)[0] >= 0));
+  if (tile < 0 || last < 0) return; // Not on a slice.
+  const {img, dimsRAS, img2RASstart: start, img2RASstep: step} = volume;
+  const [left, top] = [0, 1].map(axis => Math.min(dragStart[axis], dragEnd[axis]));
+  const [width, height] = [0, 1].map(axis => Math.abs(dragStart[axis] - dragEnd[axis]));
+  // A slice is flat on screen, also in a tilted scan. So three points of its pane say which voxel is drawn where.
+  const {axCorSag, leftTopWidthHeight: [paneX, paneY, paneWidth, paneHeight]} = viewer.screenSlices[tile];
+  const voxel = (x, y) => {
+    const place = viewer.screenXY2TextureFrac(paneX + x * paneWidth, paneY + y * paneHeight, tile, false);
+    return [0, 1, 2].map(axis => place[axis] * dimsRAS[axis + 1]);
+  };
+  const anchor = voxel(0.25, 0.25);
+  const across = voxel(0.75, 0.25).map((value, axis) => (value - anchor[axis]) / (paneWidth / 2));
+  const along = voxel(0.25, 0.75).map((value, axis) => (value - anchor[axis]) / (paneHeight / 2));
+  const corner = anchor.map((value, axis) => value + (left - paneX - paneWidth / 4) * across[axis]
+    + (top - paneY - paneHeight / 4) * along[axis]);
+  const depth = 2 - axCorSag;
+  const [i, j] = [0, 1, 2].filter(axis => axis !== depth);
+  const within = (index, axis) => Math.min(Math.max(index, 0), dimsRAS[axis + 1] - 1);
+  const span = axis => [Math.min, Math.max].map(end => within(Math.floor(
+    corner[axis] + end(0, width * across[axis]) + end(0, height * along[axis])), axis));
+  // Back from voxels to the screen, and how far a voxel reaches from its middle there.
+  const area = across[i] * along[j] - across[j] * along[i];
+  const halfWidth = (Math.abs(along[i]) + Math.abs(along[j])) / Math.abs(2 * area);
+  const halfHeight = (Math.abs(across[i]) + Math.abs(across[j])) / Math.abs(2 * area);
+  // A crosshair on the border between two slices belongs to one of them only by its rounding. Take the one it reads.
+  const crosshair = viewer.scene.crosshairPos[depth] * dimsRAS[depth + 1];
+  const level = Math.floor(Math.abs(corner[depth] - crosshair) < 0.001 ? crosshair : corner[depth]);
+  const slice = start[depth] + within(level, depth) * step[depth];
+  const [firstI, lastI] = span(i), [firstJ, lastJ] = span(j);
+  let low = Infinity, high = -Infinity;
+  for (let b = firstJ; b <= lastJ; b++) {
+    for (let a = firstI; a <= lastI; a++) {
+      const di = a + 0.5 - corner[i], dj = b + 0.5 - corner[j];
+      const x = (along[j] * di - along[i] * dj) / area, y = (across[i] * dj - across[j] * di) / area;
+      if (x < -halfWidth || x > width + halfWidth || y < -halfHeight || y > height + halfHeight) continue;
+      const value = img[slice + start[i] + a * step[i] + start[j] + b * step[j]];
+      if (value < low) low = value;
+      if (value > high) high = value;
+    }
+  }
+  if (!(low < high)) return;
+  volume.cal_min = volume.intensityRaw2Scaled(low);
+  volume.cal_max = volume.intensityRaw2Scaled(high);
+  viewer.onIntensityChange(volume);
 }
 
 // The browser would leave the viewer to open a file dropped elsewhere on the page. Where the viewer takes dropped files,

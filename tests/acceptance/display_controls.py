@@ -18,6 +18,9 @@ from stray_input import drag, image_point
 X = np.arange(SHAPE[0])
 SCAN_VALUES = 40 + 10 * X          # 40 to 280 from left to right
 MAP_VALUES = (X - 12) * 5          # -60 to 60, and 0 in the middle column
+# The scan's grid, turned by 30 degrees around its middle voxel.
+TURN = np.array([[np.sqrt(0.75), -0.5, 0], [0.5, np.sqrt(0.75), 0], [0, 0, 1]])
+TILTED = nib.affines.from_matvec(TURN, -TURN @ [12, 12, 12])
 FIELDS = "() => window.nativeAcceptanceViewer.volumes.map(volume => [volume.cal_min, volume.cal_max])"
 
 
@@ -41,6 +44,14 @@ def make_files(root):
     image.to_filename(root / "Saved.nii")
     cine = volume(root, "Cine.nii", np.stack([columns(SCAN_VALUES + 20 * frame) for frame in range(3)], axis=-1)
                   .astype(np.int16))
+    # Values of their own on every side, and the same scan stored in another order: from left, foot and front.
+    values = slanted_values(*np.indices(SHAPE)).astype(np.int16)
+    slanted = volume(root, "Slanted.nii", values)
+    turned = nib.load(slanted).as_reoriented([[1, 1], [2, -1], [0, -1]])
+    turned.to_filename(root / "Turned.nii")
+    tilted = nib.Nifti1Image(values, TILTED)
+    tilted.header.set_xyzt_units("mm")
+    tilted.to_filename(root / "Tilted.nii")
     # Zero around a narrow band of high values, as a map of a region has.
     narrow = volume(root, "Narrow.nii", columns(np.where(X < 8, 0, 1000 + (X - 8) * 10 / 15)).astype(np.float32))
     below = volume(root, "Below zero.nii", columns(-5 + X / 6).astype(np.float32))
@@ -70,7 +81,8 @@ def make_files(root):
     # 1000 at the left edge down to 520 at the right one, and a map from 0 down to -12.
     falling = scaled("Falling.nii", columns(X * 10).astype(np.int16), -2, 1000)
     falling_map = scaled("Falling map.nii", columns(X).astype(np.float32), -0.5, 0)
-    return {"scan": scan, "signed": signed, "other": other, "flat": flat, "saved": root / "Saved.nii", "cine": cine,
+    return {"slanted": slanted, "turned": root / "Turned.nii", "tilted": root / "Tilted.nii",
+            "scan": scan, "signed": signed, "other": other, "flat": flat, "saved": root / "Saved.nii", "cine": cine,
             "narrow": narrow, "below": below, "outlier": outlier, "infinite": infinite, "sinking": sinking,
             "pulse": pulse, "falling": falling, "falling_map": falling_map, "large": large}
 
@@ -459,6 +471,49 @@ def large_values(page, files):
     print("Values up to 4.8e8: below the range they keep the first color.")
 
 
+def slanted_values(column, row, slice):
+    """Every voxel has a value of its own, higher towards the right, the front and the top."""
+    return 100 + column + 30 * row + 900 * slice
+
+
+def tilted_box():
+    """Two corners of a box on the central slice of the tilted scan, and the lowest and highest value under it."""
+    ends = np.array([[-4.4, -6.4], [6.5, 5.7]])
+    turn = TILTED[:2, :2]
+
+    def values(margin):
+        x, y = (np.arange(low - margin, high + margin, 0.02) for low, high in ends.T)
+        points = np.stack([axis.ravel() for axis in np.meshgrid(x, y)])
+        column, row = np.rint(np.linalg.solve(turn, points - TILTED[:2, 3:])).astype(int)
+        found = slanted_values(column, row, 12)
+        return found.min(), found.max()
+
+    # No corner of a voxel is so close to the box that a fraction of a pixel would matter.
+    assert values(-0.2) == values(0.2)
+    corners = [(np.linalg.solve(turn, end - TILTED[:2, 3]) + 0.5) / 25 for end in ends]
+    return corners, values(0)
+
+
+def turned_scan(page, files):
+    """The mouse's box measures the voxels that it is drawn over, in whatever order and direction the file has them."""
+    # From the middle of voxel 4, 6 to that of voxel 15, 20.
+    straight = [((4.5 / 25, 6.5 / 25), (15.5 / 25, 20.5 / 25)), (slanted_values(4, 6, 12), slanted_values(15, 20, 12))]
+    for name, (corners, expected) in (("Slanted.nii", straight), ("Turned.nii", straight), ("Tilted.nii", tilted_box())):
+        pick(page, "Open background image…")
+        shown(page, name)
+        for radiological in (False, True):
+            page.locator("#results-radiological").set_checked(radiological)
+            settled(page)
+            for start, end in (corners, corners[::-1]):
+                page.mouse.dblclick(*image_point(page, 0.5, 0.5))
+                page.locator("#world-go").click()
+                drag(page, tuple(map(float, start)), tuple(map(float, end)), "right")
+                settled(page)
+                assert page.evaluate(FIELDS) == [list(map(int, expected))], (
+                    name, radiological, page.evaluate(FIELDS), expected)
+    print("The mouse's box: the range of the voxels under it, in a scan stored in another order and in a tilted one too.")
+
+
 def endless_scan(page, files):
     """A box drawn over an infinite value leaves the contrast as it was."""
     pick(page, "Open background image…")
@@ -779,7 +834,7 @@ def results_layers(page, _):
 
 def main(exe, python, *selected):
     manual = {check.__name__: check for check in (scan_contrast, map_threshold, map_ranges, narrow_range, below_zero,
-                                                    large_values, endless_scan, map_frames, flat_frame, negative_scale,
+                                                    large_values, turned_scan, endless_scan, map_frames, flat_frame, negative_scale,
                                                     color_bar,
                                                     frames_keep_range)}
     failures = []
@@ -793,6 +848,7 @@ def main(exe, python, *selected):
             "narrow_range": {"image": ["scan"], "map": ["narrow", "outlier"]},
             "below_zero": {"image": ["scan"], "map": ["below"]},
             "large_values": {"image": ["scan"], "map": ["large"]},
+            "turned_scan": {"image": ["slanted", "turned", "tilted"]},
             "endless_scan": {"image": ["infinite"]},
             "map_frames": {"image": ["cine"], "map": ["sinking"]},
             "flat_frame": {"image": ["cine"], "map": ["pulse"]},

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import hashlib
 import json
 import os
 import shutil
+import struct
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
@@ -270,6 +272,22 @@ def test_odd_identifiers_and_empty_manifest_open_without_errors(tmp_path):
     client = _client(empty)
     assert client.get("/api/status").get_json()["regions"] == []
     assert client.get("/").status_code == 200
+
+
+def test_a_damaged_mask_does_not_keep_its_region_from_opening(tmp_path):
+    """An intercept without a slope has the mask read a second time. Its data offset is too low for this format."""
+    manifest = support.write_handmade_manifest(tmp_path, [("sub-001", "ses-01", "lesion_001")])
+    mask = tmp_path / "data/roi-0.nii.gz"
+    raw = bytearray(gzip.decompress(mask.read_bytes()))
+    raw[108:120] = struct.pack("<3f", 348, 0, 50)  # vox_offset, scl_slope and scl_inter
+    mask.write_bytes(gzip.compress(raw))
+    client = _client(manifest)
+    rid = _first_region(client)
+    detail = client.get(f"/api/region/{rid}")
+    assert detail.status_code == 200
+    layer = next(item for item in detail.get_json()["layers"] if item["kind"] == "region_mask")
+    assert layer["centroid_mm"] is None
+    assert client.get(f"/api/region/{rid}/layer/{layer['id']}").get_json()["message"] == "the volume data offset is invalid"
 
 
 def test_status_filter_without_a_stage_matches_any_stage(tmp_path):
