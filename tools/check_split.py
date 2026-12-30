@@ -25,13 +25,14 @@ OWNED = {
     "viewer/static/vendor/niivue/VENDOR.json", "viewer/static/vendor/niivue/niivue.umd.js",
     "viewer/results-v1.schema.json", "viewer/results_index.py", "viewer/zones.py", "viewer/static/results.js", "viewer/static/results.css",
     "viewer/static/zone_selection.js", "viewer/templates/results.html", "viewer/templates/zone_selection.html",
-    "viewer/_frames.py", "viewer/static/frames.js", "viewer/templates/frame_controls.html",
+    "viewer/_frames.py", "viewer/static/frames.js", "viewer/static/series.js", "viewer/templates/frame_controls.html",
     "viewer/published.py", "viewer/launcher.py", "viewer/desktop_picker.py",
-    "viewer/templates/direct_controls.html", "viewer/static/open.js", "viewer/static/workspace.js",
+    "viewer/templates/direct_controls.html", "viewer/static/open.js", "viewer/static/drop.js", "viewer/_dropped.py",
+    "viewer/static/workspace.js",
     "viewer/static/study.js", "viewer/static/manual.js", "viewer/static/colors.js", "viewer/static/panes.js",
     "viewer/manual.py", "viewer/templates/manual_controls.html", "viewer/templates/ras_controls.html",
     "viewer/static/display.js", "viewer/static/compare.js", "viewer/static/outlines.js",
-    "viewer/static/picture.js", "viewer/static/shortcuts.js",
+    "viewer/static/picture.js", "viewer/static/cut.js", "viewer/static/sheet.js", "viewer/static/shortcuts.js",
 }
 
 
@@ -166,7 +167,12 @@ def check_installed_wheel(check):
                     ("pane_navigation", exe, python), ("stray_input", exe, python),
                     ("missing_script", exe), ("display_controls", exe, python), ("compare_view", exe, python),
                     ("mask_outlines", exe, python), ("save_picture", exe, python), ("command_line", exe, python),
-                    ("shortcuts", exe, python),
+                    ("shortcuts", exe, python), ("large_view", exe, python),
+                    ("radiological_view", exe, python),
+                    ("play_and_curve", exe, python),
+                    ("cut_view", exe, python),
+                    ("slice_sheet", exe, python),
+                    ("drop_files", exe, python),
                 )], cwd=work, env=env)
             # The viewer and browser proof above runs before installing any test-only dependencies.
             run([*pip, "pytest>=7.4"], cwd=work, env=env)

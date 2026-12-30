@@ -100,6 +100,16 @@ The [viewer reference](REFERENCE.md) explains every option.
   threshold, and read its values off the [color bar](REFERENCE.md#contrast-threshold-and-color-bar).
 - **Two scans side by side.** [Compare](REFERENCE.md#two-scans-side-by-side) a second scan at the same place
   and zoom. Places are matched by the files' own coordinates.
+- **One large view.** Press the button in a pane's corner, or **F**, to let that pane
+  [fill the viewer](REFERENCE.md#moving-around).
+- **Radiological view.** Show the patient's left on the right, as radiologists
+  [read scans](REFERENCE.md#moving-around).
+- **Drag and drop.** [Drop files](REFERENCE.md#drop-files) on the window to open them
+  as the background, masks, maps or a second scan.
+- **Slice sheet.** See up to 60 slices of a scan on
+  [one page](REFERENCE.md#slice-sheet), each with its place in mm.
+- **3D cut.** Take a part of the 3D view away along any axis, to
+  [see inside](REFERENCE.md#cut-the-3d-view). The cut can follow the crosshair.
 - **Mask outlines.** Draw a mask as a [line](REFERENCE.md#masks-and-labels), so that the scan shows through.
 - **Pictures.** [Save](REFERENCE.md#save-a-picture) the views as a PNG at up to four times their size.
 - **Keys.** The arrows step through slices, **H** hides the overlays while you hold it, and **?** lists
@@ -107,7 +117,8 @@ The [viewer reference](REFERENCE.md) explains every option.
 
 ## 4D feature maps
 
-Open a 4D scan, add its 4D feature map, and step through both with one slider. The crosshair stays at the same
+Open a 4D scan, add its 4D feature map, and step through both with one slider, or play them. A curve shows the
+stored values at the crosshair in every frame. The crosshair stays at the same
 place in the brain, so you can follow one spot over time.
 
 <p align="center">

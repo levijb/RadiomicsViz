@@ -81,7 +81,9 @@
     <div><dt><kbd>Shift</kbd>+ scroll</dt><dd>Five slices at a time</dd></div>
     <div><dt><kbd>Ctrl</kbd>+ scroll</dt><dd>Zoom the slice under the pointer, as a pinch on a touchpad does</dd></div>
     <div><dt><kbd>,</kbd><kbd>.</kbd></dt><dd>Previous or next frame of a 4D image</dd></div>
-    <div><dt><kbd>1</kbd><kbd>2</kbd></dt><dd>Multi view or 3D view</dd></div>
+    <div><dt><kbd>P</kbd></dt><dd>Play or pause a 4D image</dd></div>
+    <div><dt><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></dt><dd>Multi view, 3D view or slice sheet</dd></div>
+    <div><dt><kbd>F</kbd></dt><dd>Enlarge the pane under the pointer, or show all of them again, as <kbd>Esc</kbd> does</dd></div>
     <div><dt><kbd>H</kbd></dt><dd>Hide the overlays while held</dd></div>
     <div><dt><kbd>C</kbd></dt><dd>Crosshairs on or off</dd></div>
     <div><dt><kbd>+</kbd><kbd>−</kbd></dt><dd>Zoom in or out</dd></div>
@@ -114,12 +116,56 @@
       <div class="results-mode">
         <button id="results-multi" type="button" aria-pressed="true">Multi</button>
         <button id="results-3d" type="button" aria-pressed="false" {% if source == "manual" %}data-ready disabled{% endif %} autocomplete="off">3D</button>
+        <button id="results-sheet" type="button" aria-pressed="false" title="Many slices on one page" {% if source == "manual" %}data-ready disabled{% endif %} autocomplete="off">Sheet</button>
       </div>
       {% if source == "manual" %}
         {% include "manual_controls.html" %}
       {% endif %}
       <label class="results-check"><input id="results-crosshairs" type="checkbox" checked autocomplete="off"> Crosshairs</label>
+      <label class="results-check" title="Shows the patient's left on the right of the axial and coronal slices, as radiologists read scans."><input id="results-radiological" type="checkbox" autocomplete="off"> Radiological view (left on right)</label>
       <label class="results-check"><input id="results-colorbar" type="checkbox" checked autocomplete="off"> Color bar</label>
+      <div id="sheet-controls" class="view-part" hidden>
+        <div class="tone-row">
+          <span id="sheet-title" class="tone-title">Slices</span>
+          <span class="tone-pair" role="group" aria-labelledby="sheet-title">
+            <button type="button" data-plane="0" aria-pressed="true">Axial</button>
+            <button type="button" data-plane="1" aria-pressed="false">Coronal</button>
+            <button type="button" data-plane="2" aria-pressed="false">Sagittal</button>
+          </span>
+        </div>
+        <div class="results-range tone-row">
+          <label for="sheet-count">Count</label>
+          <input id="sheet-count" type="range" min="4" max="60" step="1" value="24" autocomplete="off">
+          <output id="sheet-number" for="sheet-count"></output>
+        </div>
+        <div class="tone-row">
+          <label for="sheet-first">From</label><input id="sheet-first" class="tone-number" type="number" step="any" autocomplete="off">
+          <label for="sheet-last">to</label><input id="sheet-last" class="tone-number" type="number" step="any" autocomplete="off">
+          <span>mm</span>
+        </div>
+        <p id="sheet-note" class="sheet-note"></p>
+      </div>
+      <div id="cut" class="view-part">
+        <div class="tone-row">
+          <span id="cut-title" class="tone-title" title="Takes a part of the head away, so that the 3D view shows its inside">Cut 3D view</span>
+          <span class="tone-pair" role="group" aria-labelledby="cut-title">
+            {% for axis, name, label in [("", "Off", "No cut"), ("0", "L–R", "Cut from left to right"), ("1", "P–A", "Cut from back to front"), ("2", "I–S", "Cut from bottom to top")] %}
+            <button type="button" data-cut="{{ axis }}" aria-pressed="{{ 'false' if axis else 'true' }}" aria-label="{{ label }}" title="{{ label }}" {% if source == "manual" %}data-ready disabled{% endif %} autocomplete="off">{{ name }}</button>
+            {% endfor %}
+          </span>
+        </div>
+        <div id="cut-controls" hidden>
+          <div class="results-range">
+            <input id="cut-depth" type="range" min="0" max="1" step="1" value="0" aria-label="Place of the cut" autocomplete="off">
+            <output id="cut-place" for="cut-depth"></output>
+          </div>
+          <div class="cut-options">
+            <label class="results-check"><input id="cut-follow" type="checkbox" autocomplete="off"> Follow the crosshair</label>
+            <button id="cut-flip" type="button">Flip side</button>
+          </div>
+          <label class="results-check"><input id="cut-overlays" type="checkbox" autocomplete="off"> Cut the overlays too</label>
+        </div>
+      </div>
       <div class="zoom-heading">
         <label for="results-zoom" title="Ctrl + scroll, or a pinch on a touchpad, zooms the slice under the pointer. Shift + scroll moves 5 slices at a time.">Zoom <span class="zoom-hint">(Ctrl + scroll)</span></label>
         <button id="results-zoom-reset" type="button">Reset zoom</button>
@@ -187,7 +233,7 @@
     </div>
     <button id="compare-link" type="button" aria-pressed="true" hidden autocomplete="off">Linked</button>
     {% set idle = source == "manual" and not background %}
-    <p id="canvas-status"{% if not idle %} class="is-loading"{% endif %}>{{ "Click File to begin." if idle else "Loading…" }}</p>
+    <p id="canvas-status"{% if not idle %} class="is-loading"{% endif %}>{{ "Drop a file here, or click File to begin." if idle else "Loading…" }}</p>
     <div id="color-bar" role="group" aria-label="Color bar" hidden>
       <p id="color-bar-name"></p>
       <div id="color-bar-scale">
@@ -200,6 +246,24 @@
             aria-label="Hide sidebar" title="Hide sidebar">‹</button>
   </div>
 </main>
+{% if desktop_study and dialogs %}
+<div id="drop-zones" popover="manual">
+  <h2></h2>
+  <div class="drop-targets">
+    <div data-drop="image">Background image<small>{{ "Replaces the scan on display" if background else "NIfTI or NRRD" }}</small></div>
+    <div data-drop="segmentation">Mask / segmentation<small>One or more files</small></div>
+    <div data-drop="map">Quantitative map<small>One or more files</small></div>
+    <div data-drop="compare">Compare with<small>A second scan, side by side</small></div>
+  </div>
+  <p>Your file stays as it is. The viewer opens a temporary copy, and deletes it when you clear the workspace or close
+    the viewer.</p>
+</div>
+<div id="drop-progress" popover="manual">
+  <span role="status"></span>
+  <progress max="1" value="0" aria-label="Copied so far"></progress>
+  <button type="button">Cancel</button>
+</div>
+{% endif %}
 <footer class="results-status">
   <div class="footer-readouts" aria-live="polite">
     <div id="background-readout" class="readout">
@@ -218,8 +282,12 @@
   <script src="{{ url_for('static', filename='vendor/niivue/niivue.umd.js') }}"></script>
   <script src="{{ url_for('static', filename='colors.js') }}"></script>
   <script src="{{ url_for('static', filename='frames.js') }}"></script>
+  {% if desktop_study and dialogs %}<script src="{{ url_for('static', filename='drop.js') }}"></script>{% endif %}
+  <script src="{{ url_for('static', filename='series.js') }}"></script>
   <script src="{{ url_for('static', filename='display.js') }}"></script>
   <script src="{{ url_for('static', filename='panes.js') }}"></script>
+  <script src="{{ url_for('static', filename='cut.js') }}"></script>
+  <script src="{{ url_for('static', filename='sheet.js') }}"></script>
   <script src="{{ url_for('static', filename='outlines.js') }}"></script>
   <script src="{{ url_for('static', filename='compare.js') }}"></script>
   <script src="{{ url_for('static', filename='picture.js') }}"></script>

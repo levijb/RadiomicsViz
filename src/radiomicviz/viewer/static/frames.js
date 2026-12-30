@@ -8,8 +8,9 @@ function createNiivue(options) {
   return viewer;
 }
 
-// The browser would leave the viewer to open a file dropped elsewhere on the page.
-for (const type of ["dragover", "drop"]) {
+// The browser would leave the viewer to open a file dropped elsewhere on the page. Where the viewer takes dropped files,
+// drop.js says so after this.
+for (const type of ["dragenter", "dragover", "drop"]) {
   window.addEventListener(type, event => {
     if (!event.dataTransfer?.types.includes("Files")) return;
     event.preventDefault();
@@ -79,6 +80,12 @@ function keepFiniteMapMinimumVisible(volume) {
   return minimum;
 }
 
+function frameTime(layer, frame) {
+  // When a frame was measured, if the file says so.
+  const time = layer?.time;
+  return time ? Number((time.origin + frame * time.step).toPrecision(8)) + " " + time.unit : "";
+}
+
 function createFrameNavigation(nv, onFrame, worldFor3D = false) {
   const sliderControls = document.getElementById("frame-controls");
   const ras = document.getElementById("ras-controls");
@@ -88,6 +95,8 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
   const status = document.getElementById("world-status");
   const coordinates = ["r", "a", "s"].map(axis => document.getElementById("world-" + axis));
   let driver, paused = null;
+  // Told when another sequence is chosen ("chosen"), and when a frame is on display ("shown") or cannot be ("failed").
+  let watch = () => {};
   const same = (a, b) => a?.id === b?.id && a?.revision === b?.revision;
   slider.addEventListener("input", onFrame);
   function navigate() {
@@ -126,9 +135,13 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
     for (const input of coordinates) input.disabled = !enabled;
   }
   return {
+    // While a sequence plays, its frames follow each other without a word about loading.
+    playing: false,
+    watch(listener) { watch = listener; },
     choose(layer, inspecting = false, mapping = null) {
       let frame = Number(slider.value);
-      if (!same(driver, layer)) {
+      const other = !same(driver, layer);
+      if (other) {
         // Inspecting an overlay on its own starts at the frame it was shown with, and leaving it goes back to the
         // background's frame. An overlay with the same order shares that number.
         const shared = paused && !driver.same_order ? paused.frame : frame;
@@ -145,23 +158,26 @@ function createFrameNavigation(nv, onFrame, worldFor3D = false) {
       slider.value = String(frame);
       sliderControls.hidden = !driver?.sequence;
       ras.hidden = !driver?.sequence && !worldFor3D;
+      if (other) watch("chosen", frame, driver);
       return Number(slider.value);
     },
     display(frame) {
       slider.value = String(frame);
-      const time = driver?.time;
-      const timing = time ? " · " + Number((time.origin + frame * time.step).toPrecision(8)) + " " + time.unit : "";
-      position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + timing : "";
+      const time = frameTime(driver, frame);
+      position.textContent = driver?.sequence ? (frame + 1) + " / " + driver.frames + (time && " · " + time) : "";
       sliderControls.title = nv.volumes.map(sharedRange).filter(Boolean).join("\n");
       ready(Boolean(driver));
+      watch("shown", frame, driver);
     },
     pending() {
+      if (this.playing) return;
       position.textContent = "Loading frame " + (Number(slider.value) + 1);
       ready(false);
     },
     failed() {
       sliderControls.title = "";
       position.textContent = "Frame " + (Number(slider.value) + 1) + " unavailable";
+      watch("failed", Number(slider.value), driver);
     },
   };
 }
@@ -311,6 +327,8 @@ function createFrameRenderer(nv, displayed, readout,
           let ranges = null;
           if (discrete) {
             setDisplayRange(volume, 0.5, Math.max(1, volume.global_max));
+            // Its values are numbers of labels, and not more or less of anything (sheet.js).
+            volume.hasLabels = true;
           } else {
             const {cal_min, cal_max} = volume.hdr;
             // Lowest first. NiiVue has its pairs the other way round for a file that scales its values by a

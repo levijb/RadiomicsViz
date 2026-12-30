@@ -115,6 +115,9 @@ def manual(page, base, alternate, long_mask, map_name):
     expect(page.locator("#position")).to_have_text("Position (RAS mm)  -2, 1, 0")
     expect(readout).to_contain_text(f"{long_mask}  |  Label: 7")
     expect(readout).to_contain_text(f"{map_name}  |  Voxel value: 35")
+    # The click's own request for the curve goes out a moment after it.
+    expect(page.locator(".frame-curve")).to_have_count(1)
+    expect(page.locator(".frame-curve.is-waiting")).to_have_count(0)
     before = readout.text_content()
     state = view_state(page)
     ratio = aspect(page, world)

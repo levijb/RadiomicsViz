@@ -286,7 +286,30 @@
 }
 #results-sidebar input[type=range], #results-sidebar input[type=checkbox] { accent-color: var(--accent); }
 #frame-index { width: 100%; min-width: 0; margin: 0; }
-.results-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.frame-heading { display: flex; justify-content: space-between; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
+.frame-heading output { flex: none; font: 11px/1.5 Consolas, monospace; color: var(--fg); }
+#frame-play { flex: none; width: 30px; height: 26px; padding: 0; font-size: 11px; }
+#results-sidebar #frame-speed { flex: none; width: auto; padding: 3px 2px; font-size: 11px; }
+#frame-curves summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+#frame-curve-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 5px; }
+.frame-curve .frame-heading span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame-curve svg { display: block; width: 100%; height: 92px; cursor: pointer; }
+.frame-curve [hidden] { display: none; }
+.frame-curve.is-waiting svg { opacity: .45; }
+.frame-curve text { fill: var(--muted); font: 10px Consolas, monospace; }
+.frame-curve p { color: var(--muted); font-size: 11px; }
+.curve-line { fill: none; stroke: #7eb8f7; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.curve-axis { stroke: var(--line); }
+.curve-now { stroke: #ffd34d; }
+.curve-pointer { stroke: var(--muted); stroke-dasharray: 2 2; }
+.curve-dot { fill: #ffd34d; stroke: #0b0e19; stroke-width: 1.5; }
+.results-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.view-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+.sheet-note { margin: 0; color: var(--muted); font-size: 11px; }
+#cut-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#results-sidebar #cut-place { width: auto; min-width: 9ch; white-space: nowrap; }
+.cut-options { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cut-options button { padding: 2px 7px; font-size: 11px; }
 .results-range { display: flex; align-items: center; gap: 6px; }
 .results-range input { flex: 1; min-width: 0; margin: 0; }
 .results-range output { width: 5ch; text-align: right; font: 11px Consolas, monospace; }
@@ -313,9 +336,23 @@
 .results-canvas { --color-bar-width: 92px; }
 .results-canvas:not(.has-color-bar) { --color-bar-width: 0px; }
 /* NiiVue sizes its canvas to 100% of its parent, so the parent leaves the room for the color bar. */
-.view { position: absolute; inset: 0 var(--color-bar-width) 0 0; }
+.view { position: absolute; inset: 0 var(--color-bar-width) 0 0; isolation: isolate; }
 .view canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #slice-crosshairs, #slice-crosshairs-compare { pointer-events: none; }
+.viewer-workspace .pane-button {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: #a9b6d0;
+  background: #0b0e19b3;
+}
+.viewer-workspace .pane-button:is(:hover, :focus-visible) { color: #fff; background: #172a53; }
+.is-dragged > .pane-button { pointer-events: none; }
+.pane-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; pointer-events: none; }
 /* Two viewers side by side share the room that the color bar leaves. */
 .results-canvas.is-comparing #view-main { right: calc((100% + var(--color-bar-width)) / 2 + 1px); }
 #view-compare {
@@ -370,6 +407,48 @@
   font-size: clamp(1.8rem, 7vw, 52px);
   line-height: 1.12;
 }
+/* While a file is dragged over the page. */
+#drop-zones {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 16px;
+  color: var(--fg);
+  background: #060912d9;
+  border: 0;
+}
+#drop-zones:popover-open { display: grid; place-content: safe center; justify-items: center; gap: 14px; }
+#drop-zones h2 { margin: 0; font-size: 19px; }
+#drop-zones p { margin: 0; max-width: 660px; color: var(--muted); font-size: 12.5px; text-align: center; }
+/* The files are over the frame or over its words. Either way they are over the frame. */
+#drop-zones [data-drop] * { pointer-events: none; }
+.drop-targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; width: min(660px, 100vw - 32px); }
+.drop-targets [data-drop] {
+  padding: 24px 18px;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: center;
+  background: #0f1630;
+  border: 2px dashed #4b659c;
+  border-radius: 10px;
+}
+.drop-targets [data-drop][hidden] { display: none; }
+.drop-targets small { display: block; margin-top: 4px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.drop-targets .is-target { background: #1a3265; border-color: var(--accent); border-style: solid; }
+#drop-progress {
+  width: min(360px, 100vw - 32px);
+  padding: 14px 16px;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px #000a;
+}
+#drop-progress:popover-open { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+#drop-progress span { grid-column: 1 / -1; overflow-wrap: anywhere; }
+#drop-progress progress { width: 100%; accent-color: var(--accent); }
 #results-sidebar-toggle {
   position: absolute;
   inset: 50% auto auto 0;

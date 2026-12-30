@@ -121,7 +121,7 @@ def check(python):
         try:
             with viewer_process([python, "-I", "-c", PICKER_DRIVER, choices, work / "calls"], work) as url, page_at(browser, url) as page:
                 canvas_status = page.locator("#canvas-status")
-                expect(canvas_status).to_have_text("Click File to begin.")
+                expect(canvas_status).to_have_text("Drop a file here, or click File to begin.")
                 idle_size = float(canvas_status.evaluate("node => getComputedStyle(node).fontSize").removesuffix("px"))
                 assert idle_size == 13
                 pending = []

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -9,6 +10,7 @@ import nibabel as nib
 import numpy as np
 import pytest
 
+from radiomicviz.viewer import results_index
 from radiomicviz.viewer._tables import ColumnTable, RowLookupError
 from radiomicviz.viewer.app import build_app
 from radiomicviz.viewer.results_index import ResultsIndex, ResultsIndexError
@@ -131,3 +133,39 @@ def test_layers_need_a_common_extent_but_not_declared_units(tmp_path):
     assert client.get(mask).status_code == 200
     refused = client.get(distant)
     assert (refused.status_code, refused.get_json()["error"]) == (422, "space")
+
+
+def test_a_curve_checks_the_integrity_of_a_file_once(tmp_path, monkeypatch):
+    """The crosshair asks for a curve wherever it rests, and the check reads the whole file."""
+    path = tmp_path / "series.nii"
+    data = np.arange(4 * 5 * 6 * 3, dtype=np.int16).reshape(4, 5, 6, 3)
+    image = nib.Nifti1Image(data, np.eye(4))
+    image.header.set_xyzt_units("mm")
+    nib.save(image, path)
+    recorded = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "size_bytes": path.stat().st_size}
+    document = example()
+    document["regions"] = [{"subject": "sub-1", "session": "ses-1", "roi": "roi-1", "artifacts": [
+        {"id": "image", "role": "image", "path": path.name, "space": "native", "frames": 3, "modality": "T1",
+         "producer_fingerprint": recorded}]}]
+    client = build_app(None, results=index_file(tmp_path, document), access_token="test-token").test_client()
+    client.get("/?token=test-token")
+    region, = client.get("/api/results").get_json()["regions"]
+    layer, = region["layers"]
+    checks = []
+    monkeypatch.setattr(results_index, "_matches_source", lambda *args, check=results_index._matches_source:
+                        checks.append(args) or check(*args))
+
+    def curve(x):
+        return client.get(f"/api/results/{region['id']}/layer/{layer['id']}/curve?revision={layer['revision']}&at={x},1,2")
+
+    for x in range(3):
+        assert curve(x).get_json() == {"values": data[x, 1, 2].tolist()}
+    assert len(checks) == 1
+    client.post("/api/results")
+    checks.clear()
+    assert curve(0).status_code == 200 and len(checks) == 1
+    # A file that has changed is not used.
+    path.write_bytes(path.read_bytes()[:-2] + b"??")
+    os.utime(path, ns=(1, 1))
+    assert curve(0).status_code == 404 and "integrity" in curve(0).get_json()["message"]
+    assert client.get(f"/api/results/{region['id']}/layer/unknown/curve").status_code == 404

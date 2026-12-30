@@ -56,8 +56,8 @@ def state(page):
     return page.evaluate(STATE)
 
 
-def check_drop(page, path):
-    """Drag a real file onto the image and onto the page beside it."""
+def check_drop(page, path, *places):
+    """Drag a real file onto the image and onto the page beside it, or onto these places."""
     page.evaluate("""() => {
       window.openedByNiivue = 0;
       window.niivue.Niivue.prototype.handleFilesDrop = async () => { window.openedByNiivue++; };
@@ -65,7 +65,7 @@ def check_drop(page, path):
     session = page.context.new_cdp_session(page)
     data = {"items": [], "files": [str(path)], "dragOperationsMask": 1}
     before, address = state(page), page.url
-    for selector in ("#gl", "h1"):
+    for selector in places or ("#gl", "h1"):
         box = page.locator(selector).bounding_box()
         point = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
         for kind in ("dragEnter", "dragOver", "drop"):
@@ -123,7 +123,8 @@ def manual(browser, python, work, dropped):
         ready(page, "T1.nii")
         pick(page, "Add mask / segmentation…")
         displayed(page, "Sparse segmentation.nii")
-        check_drop(page, dropped)
+        # This page takes files, but not at its edge (drop_files.py).
+        check_drop(page, dropped, "h1")
         expect(page.locator("#image-name")).to_have_text("T1.nii")
         check_keys(page, WORKSPACE_KEYS)
         check_mouse(page, page.get_by_role("button", name="Reset zoom"))
@@ -131,7 +132,7 @@ def manual(browser, python, work, dropped):
         page.get_by_role("button", name="3D", exact=True).click()
         check_keys(page, WORKSPACE_KEYS, solid=True)
         expect(page.get_by_role("button", name="3D", exact=True)).to_have_attribute("aria-pressed", "true")
-    print("File menu: a dropped file, NiiVue's keys and panning leave no change behind.")
+    print("File menu: a file dropped at the edge, NiiVue's keys and panning leave no change behind.")
 
 
 def results(browser, exe, work, dropped):

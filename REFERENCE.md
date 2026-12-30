@@ -1,6 +1,6 @@
 # RadiomicsViz viewer reference
 
-[Start the viewer](#start-the-viewer) · [Masks and labels](#masks-and-labels) ·
+[Start the viewer](#start-the-viewer) · [Drop files](#drop-files) · [Masks and labels](#masks-and-labels) ·
 [Quantitative maps](#quantitative-maps) · [Contrast, threshold and color bar](#contrast-threshold-and-color-bar) ·
 [Two scans side by side](#two-scans-side-by-side) · [Save a picture](#save-a-picture) ·
 [Alignment checks](#alignment-checks) ·
@@ -57,6 +57,24 @@ for itself.
 
 **File → Clear workspace** forgets the picked files and frame confirmations. If
 another tab changes the active study, reload when prompted.
+
+### Drop files
+
+In a workspace with the **File** menu you can also drag files from a folder onto
+the window. Frames show what they can be opened as: the background, masks, maps
+or a second scan to compare with. Drop the files on the one you want. Without a
+background there is only one choice, and the whole window takes the file. Masks
+and maps can be several files at once. Folders and results bundles open from the
+**File** menu.
+
+A browser does not tell a page where a dropped file is, only what is in it. So
+the viewer opens a temporary copy, in a folder of its own among your system's
+temporary files. The copies are deleted when you clear the workspace, stop the
+viewer or close its terminal window. If the viewer ends in another way, as when
+the computer loses power, they are deleted the next time a viewer starts. Your
+own files stay as they are, and a copy does not follow later changes to them.
+Files that you pick from the **File** menu are read where they are, without a
+copy, which suits very large files. A drop needs free disk space for the copy.
 
 ## Masks and labels
 
@@ -167,9 +185,9 @@ the popup says so if the browser could not make a picture. The preview follows
 the views while the popup is open.
 
 The file is named after the background, such as `radiomicviz-T1.png`, and your
-browser saves it where it saves downloads. The viewer itself writes nothing. In
-blind mode the name is the pseudonym, but the picture still shows the anatomy,
-so review it before you share it.
+browser saves it where it saves downloads. In blind mode the name is the
+pseudonym, but the picture still shows the anatomy, so review it before you
+share it.
 
 ## Alignment checks
 
@@ -217,12 +235,65 @@ also sets the shared zoom to 1×. Over the 3D view, the wheel and a pinch zoom
 that view. The words **Zoom (Ctrl + scroll)** in the sidebar say the same when
 you point at them.
 
+The small button in the corner of each pane makes that pane fill the viewer, and
+the same button then brings all of them back. **F** does the same for the pane
+under the pointer, and **Esc** brings them back too. The 3D view on its own is the
+**3D** view mode. With two scans side by side, both viewers show the same pane.
+
+The slices open with the patient's left on the left of the screen. Tick
+**Radiological view (left on right)** to see the axial and coronal slices as
+radiologists read them, with the patient's left on the right. The **L** and **R**
+letters always say which side is which. The sagittal slice, the 3D view and every
+coordinate and value stay the same. The choice lasts for as long as the tab is
+open. The `--manifest` page has **Radiological convention** instead.
+
 Drag a box on a slice with the right mouse button to set the background's
 contrast from the values inside the box. The contrast stays when you change the
 frame, and a double-click restores it. Drag with the middle button to move the
 slices, and use **Reset zoom** to move them back. The `--simple`, `--dataset` and
 `--manifest` pages have **Reset view** instead, which restores the contrast,
 crosshair, position and zoom together.
+
+### Slice sheet
+
+The **Sheet** view mode shows many slices of the background on one page, with all
+masks and maps on display. The label of each slice is its place in RAS mm.
+
+- **Axial**, **Coronal** and **Sagittal** choose the direction of the slices.
+- **Count** sets how many there are, from 4 to 60. The sheet never shows a slice
+  twice, so a short range has fewer.
+- **From** and **to** set the range in mm, and each direction has its own. It starts
+  with the slices that have something brighter than the dark end of the contrast in
+  them. The line below says how far apart the slices are.
+
+A yellow frame marks the slice nearest to the crosshair, and the crosshair is drawn
+in that slice. Click in a slice to go to that place. Double-click a slice, or press
+**F** with the pointer on it, to let it fill the viewer. **Esc**, **F** and the
+button in its corner bring the sheet back.
+
+The wheel moves the crosshair to the next slice of the image, and zooming zooms all
+slices together. Saved pictures show the sheet as it is. With two scans side by
+side, both sheets show the same places, and a place outside a scan stays empty.
+
+### Cut the 3D view
+
+**Cut 3D view** in the sidebar takes a part of the 3D view away, so that you can
+see inside. Choose **L–R**, **P–A** or **I–S** for the direction in which the
+slider moves the cut, and **Off** to see all of it again. A new cut starts at the
+crosshair and opens the side that you are looking at.
+
+- The slider moves the cut by one voxel of the background. The number beside it is
+  the place of the last voxels that stay, in RAS mm. The 3D view draws the cut to
+  within about one voxel, so read exact places from the slices.
+- **Follow the crosshair** keeps the cut at the crosshair. Moving the slider turns
+  it off.
+- **Flip side** shows the other part instead.
+- **Cut the overlays too** cuts masks and maps in the same place. Otherwise they
+  stay whole, so you can see all of a mask inside the cut head.
+
+A double-click on the cut moves the crosshair to that place. The slices and all
+values stay as they are. Saved pictures show the cut, and two scans side by side
+are cut in the same place.
 
 ### Keyboard shortcuts
 
@@ -236,7 +307,10 @@ at the right of the header, to see them on the page.
 | Shift + wheel | Five slices at a time |
 | Ctrl + wheel, or a pinch | Zooms the slice under the pointer |
 | , . | Previous or next frame of a 4D image |
-| 1 2 | Multi view or 3D view |
+| P | Play or pause a 4D image |
+| 1 2 3 | Multi view, 3D view or slice sheet |
+| F | Enlarges the pane under the pointer, or shows all of them again |
+| Esc | Shows all panes again |
 | H | Hides the overlays for as long as you hold it |
 | C | Crosshairs on or off |
 | + − | Zoom in or out |
@@ -305,6 +379,22 @@ the header supplies temporal units. Indexed overlays follow their declared
 frame maps. Direct sequences can be inspected independently or paired in the
 same order after session confirmation.
 
+**▶** plays the frames from the one on display, and starts over after the last
+one. Choose at most 2, 5 or 10 frames per second. A large or compressed file can
+be slower, because every frame is shown. Playing ends when you pause it, choose a
+frame yourself or open another image, or when a frame cannot be read.
+
+**Curve at the crosshair** draws the stored values of the voxel at the crosshair in
+all frames, with the scaling that the file records, so each one is the value that
+stands under the image. The yellow line marks the frame on display. Point at the
+curve to read another frame, and click to go there. A 4D map that is paired with
+the image has a curve of its own. A value that is not a finite number leaves a gap.
+Close the panel to stop reading curves. A click in another slice of a large
+compressed file takes a while, because the viewer has to read through the file: about
+half a second for 126 MB of expanded data on the test computer. A curve holds up to
+20,000 frames, and of a compressed file only those that can also be shown. The
+`--dataset` and `--simple` pages have the slider alone.
+
 All frames of a layer share one display range, so a color means the same value in
 every frame. If the file has no saved range, the viewer measures one, using a
 sample of the voxels in a large file. The Frame slider's tooltip shows that range
@@ -368,6 +458,10 @@ read the data. Use `--no-browser` for a remote session.
 is a display aid, not de-identification: it does not alter image anatomy or
 arbitrary metadata embedded in source files. Use de-identified inputs and review
 screenshots before sharing them.
+
+The viewer never writes into your data folders. [Dropped files](#drop-files) are
+the one thing it copies, to your account's temporary files on the computer that
+runs the viewer, and it deletes those copies again.
 
 ## Python API
 
